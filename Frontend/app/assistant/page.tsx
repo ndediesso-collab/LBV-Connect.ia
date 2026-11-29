@@ -488,13 +488,15 @@ export default function AssistantWorkspacePage() {
               <div className="mt-7 grid gap-5">
                 <label className="grid gap-2 text-sm font-medium">Nom public de la boutique ou du service
                   <input required minLength={2} maxLength={80} value={editor.name} onChange={e => setEditor(v => ({ ...v, name: e.target.value }))} placeholder="Ex. Gabon Drive Location" className="w-full rounded-xl border border-border bg-background px-4 py-3 font-normal outline-none focus:border-foreground" />
+                  <span className="text-xs font-normal leading-5 text-muted">Indique le nom de ton entreprise, boutique, marque, association ou service. C’est le nom que les visiteurs verront lorsqu’ils discuteront avec l’assistant.</span>
                 </label>
                 <label className="grid gap-2 text-sm font-medium">Description affichée aux visiteurs
-                  <textarea rows={2} maxLength={300} value={editor.description} onChange={e => setEditor(v => ({ ...v, description: e.target.value }))} placeholder="Explique en une phrase ce que fait ton assistant." className="w-full resize-y rounded-xl border border-border bg-background px-4 py-3 font-normal outline-none focus:border-foreground" />
+                  <textarea rows={2} maxLength={300} value={editor.description} onChange={e => setEditor(v => ({ ...v, description: e.target.value }))} placeholder="Ex. Nous proposons la location de véhicules à Libreville et dans ses environs." className="w-full resize-y rounded-xl border border-border bg-background px-4 py-3 font-normal outline-none focus:border-foreground" />
+                  <span className="text-xs font-normal leading-5 text-muted">Présente brièvement ton activité et ce que les visiteurs peuvent demander. Cette description apparaît sur la page publique de ton assistant ; elle doit être compréhensible dès la première lecture.</span>
                 </label>
                 <label className="grid gap-2 text-sm font-medium">Instructions et rôle
-                  <textarea required minLength={10} maxLength={12000} rows={11} value={editor.instructions} onChange={e => setEditor(v => ({ ...v, instructions: e.target.value }))} placeholder="Décris précisément sa mission, son domaine, son ton, ses limites et la manière dont il doit répondre." className="w-full resize-y rounded-xl border border-border bg-background px-4 py-3 font-normal leading-6 outline-none focus:border-foreground" />
-                  <span className="text-xs font-normal text-muted">Ces instructions sont conservées côté serveur et appliquées à chaque conversation.</span>
+                  <textarea required minLength={10} maxLength={12000} rows={11} value={editor.instructions} onChange={e => setEditor(v => ({ ...v, instructions: e.target.value }))} placeholder="Décris ton activité, tes produits ou services, tes tarifs, horaires, zones desservies, conditions, étapes de réservation ou d'achat, questions fréquentes et règles à respecter…" className="w-full resize-y rounded-xl border border-border bg-background px-4 py-3 font-normal leading-6 outline-none focus:border-foreground" />
+                  <span className="text-xs font-normal leading-5 text-muted">C’est ici que tu transmets à l’IA les informations qui lui permettront de comprendre ton activité : ce que tu proposes, à qui, à quels tarifs, comment cela fonctionne, tes horaires, tes conditions et les réponses aux questions fréquentes. Plus les informations sont précises, concrètes et à jour, plus l’assistant pourra répondre de façon pertinente aux clients, sans devoir deviner. Tu peux aussi préciser le ton à adopter et les sujets sur lesquels il doit demander une confirmation ou rester prudent.</span>
                 </label>
                 <div className="rounded-2xl border border-border p-4 sm:p-5">
                   <div>
@@ -504,29 +506,33 @@ export default function AssistantWorkspacePage() {
                   <div className="mt-4 grid gap-4 sm:grid-cols-2">
                     <label className="grid gap-2 text-sm font-medium sm:col-span-2">Nom de l'entreprise
                       <input type="text" maxLength={120} value={editor.business_name} onChange={e => setEditor(v => ({ ...v, business_name: e.target.value }))} placeholder="Ex. Société Exemple" className="w-full rounded-xl border border-border bg-background px-4 py-3 font-normal outline-none focus:border-foreground" />
-                      <span className="text-xs font-normal text-muted">Utilisé dans l'historique de consommation des crédits.</span>
+                      <span className="text-xs font-normal leading-5 text-muted">Renseigne le nom officiel ou commercial de l’organisation. Il permet d’identifier clairement l’entreprise dans les informations communiquées et le suivi interne.</span>
                     </label>
                     <label className="grid gap-2 text-sm font-medium">E-mail professionnel
                       <input type="email" maxLength={254} value={editor.business_email} onChange={e => setEditor(v => ({ ...v, business_email: e.target.value }))} placeholder="contact@entreprise.com" className="w-full rounded-xl border border-border bg-background px-4 py-3 font-normal outline-none focus:border-foreground" />
+                      <span className="text-xs font-normal leading-5 text-muted">Adresse à laquelle ORIA peut transmettre les nouvelles demandes et que l’assistant peut communiquer aux visiteurs.</span>
                     </label>
                     <label className="grid gap-2 text-sm font-medium">Téléphone de l&apos;entreprise
                       <input type="tel" maxLength={40} value={editor.business_phone} onChange={e => setEditor(v => ({ ...v, business_phone: e.target.value }))} placeholder="+241 01 23 45 67" className="w-full rounded-xl border border-border bg-background px-4 py-3 font-normal outline-none focus:border-foreground" />
+                      <span className="text-xs font-normal leading-5 text-muted">Numéro professionnel que les clients peuvent utiliser pour joindre directement ton équipe. Ajoute l’indicatif pays.</span>
                     </label>
                     <label className="grid gap-2 text-sm font-medium sm:col-span-2">WhatsApp (facultatif)
                       <input type="tel" maxLength={40} value={editor.whatsapp_number} onChange={e => setEditor(v => ({ ...v, whatsapp_number: e.target.value }))} placeholder="+241 06 12 34 56" className="w-full rounded-xl border border-border bg-background px-4 py-3 font-normal outline-none focus:border-foreground" />
+                      <span className="text-xs font-normal leading-5 text-muted">Ajoute le numéro WhatsApp de l’activité si tu souhaites proposer ce canal de contact. Utilise un numéro avec son indicatif pays.</span>
                     </label>
                   </div>
                 </div>
                 <label className="grid gap-2 text-sm font-medium">Consignes de collecte des demandes
                   <textarea rows={7} maxLength={8000} value={editor.collection_instructions} onChange={e => setEditor(v => ({ ...v, collection_instructions: e.target.value }))} placeholder="Exemple : Pour une demande de carte bancaire, demande le type de carte, puis les renseignements utiles prévus par l’entreprise. Termine par le nom et le numéro de téléphone. Ne demande aucun document ni code secret." className="w-full resize-y rounded-xl border border-border bg-background px-4 py-3 font-normal leading-6 outline-none focus:border-foreground" />
-                  <span className="text-xs font-normal leading-5 text-muted">Rédige librement les situations qui doivent déclencher une demande de recontact et les renseignements utiles à recueillir. ORIA demandera aussi le nom et le téléphone du client. Ne demande jamais de documents, codes secrets ou données bancaires sensibles.</span>
+                  <span className="text-xs font-normal leading-5 text-muted">Explique dans quels cas l’assistant doit transmettre une demande à ton équipe et quelles informations il doit recueillir avant de l’envoyer. Par exemple : date souhaitée, produit ou service recherché, quantité, budget ou lieu. ORIA demandera aussi le nom et le téléphone du client. Ne demande jamais de mot de passe, code secret, numéro de carte ou autre donnée bancaire sensible.</span>
                 </label>
                 <label className="grid gap-2 text-sm font-medium">Message d&apos;accueil
-                  <textarea rows={2} maxLength={500} value={editor.welcome_message} onChange={e => setEditor(v => ({ ...v, welcome_message: e.target.value }))} className="w-full resize-y rounded-xl border border-border bg-background px-4 py-3 font-normal outline-none focus:border-foreground" />
+                  <textarea rows={2} maxLength={500} value={editor.welcome_message} onChange={e => setEditor(v => ({ ...v, welcome_message: e.target.value }))} placeholder="Ex. Bonjour et bienvenue ! Que puis-je faire pour vous aujourd’hui ?" className="w-full resize-y rounded-xl border border-border bg-background px-4 py-3 font-normal outline-none focus:border-foreground" />
+                  <span className="text-xs font-normal leading-5 text-muted">C’est le premier message que les visiteurs verront en ouvrant l’assistant. Accueille-les simplement et indique comment il peut les aider.</span>
                 </label>
                 <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-border p-4">
                   <input type="checkbox" checked={editor.is_public} onChange={e => setEditor(v => ({ ...v, is_public: e.target.checked }))} className="mt-1 size-4 accent-current" />
-                  <span><span className="block text-sm font-semibold">Rendre cet assistant public</span><span className="mt-1 block text-xs leading-5 text-muted">Toute personne disposant du lien pourra discuter avec lui. Les réponses seront facturées sur ton portefeuille ORIA. Désactiver la publication révoque le lien actuel.</span></span>
+                  <span><span className="block text-sm font-semibold">Rendre cet assistant public</span><span className="mt-1 block text-xs leading-5 text-muted">Active cette option pour permettre à toute personne disposant du lien de discuter avec l’assistant. Les réponses consomment les crédits de ton portefeuille ORIA. Si l’assistant reste privé, les visiteurs ne pourront pas utiliser son lien public.</span></span>
                 </label>
               </div>
 

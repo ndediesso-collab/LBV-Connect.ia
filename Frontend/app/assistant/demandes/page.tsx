@@ -24,6 +24,8 @@ type AssistantRequest = {
   messages?: Array<{ id: string; role: string; content: string; created_at?: string }>;
 };
 
+const PAGE_SIZE = 25;
+
 const STATUS_LABELS: Record<RequestStatus, string> = {
   new: "Nouvelle",
   in_progress: "En cours",
@@ -53,6 +55,10 @@ export default function AssistantRequestsPage() {
   const [selected, setSelected] = useState<AssistantRequest | null>(null);
   const [assistantFilter, setAssistantFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [searchInput, setSearchInput] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [total, setTotal] = useState(0);
+  const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
   const [savingStatus, setSavingStatus] = useState(false);
@@ -80,8 +86,12 @@ export default function AssistantRequestsPage() {
     setLoading(true);
     setError("");
     try {
+      const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
+      if (searchQuery) params.set("q", searchQuery);
+      if (assistantFilter !== "all") params.set("assistant_id", assistantFilter);
+      if (statusFilter !== "all") params.set("status", statusFilter);
       const [requestsPayload, assistantsPayload] = await Promise.all([
-        api("/assistant/requests"),
+        api(`/assistant/requests/search?${params.toString()}`),
         api("/assistant/assistants"),
       ]);
       const nextRows = Array.isArray(requestsPayload.requests) ? requestsPayload.requests as AssistantRequest[] : [];
@@ -89,14 +99,20 @@ export default function AssistantRequestsPage() {
         ? (assistantsPayload.assistants as Array<{ id: string; name: string }>).map((item) => ({ id: item.id, name: item.name }))
         : [];
       setRows(nextRows);
+      setTotal(Number(requestsPayload.total || 0));
       setAssistants(nextAssistants);
-      setSelected((current) => current ? (nextRows.find((item) => item.id === current.id) || null) : null);
+      setSelected((current) => current ? (nextRows.find((item) => item.id === current.id) || current) : null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossible de charger les demandes.");
     } finally {
       setLoading(false);
     }
-  }, [api]);
+  }, [api, assistantFilter, offset, searchQuery, statusFilter]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => { setSearchQuery(searchInput.trim()); setOffset(0); }, 300);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => { void load(); }, 0);
@@ -142,6 +158,7 @@ export default function AssistantRequestsPage() {
       const updated = { ...selected, ...(payload.request as AssistantRequest) };
       setSelected(updated);
       setRows((current) => current.map((item) => item.id === updated.id ? { ...item, ...updated } : item));
+      await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Modification du statut impossible.");
     } finally {
@@ -149,10 +166,7 @@ export default function AssistantRequestsPage() {
     }
   };
 
-  const visibleRows = rows.filter((item) =>
-    (assistantFilter === "all" || item.assistant_id === assistantFilter)
-    && (statusFilter === "all" || item.status === statusFilter)
-  );
+  const visibleRows = rows;
 
   return (
     <main className="min-h-screen bg-background text-foreground">
@@ -179,29 +193,38 @@ export default function AssistantRequestsPage() {
             <h1 className="mt-2 text-2xl font-semibold tracking-tight">Demandes clients</h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">Les visiteurs ont autorisé la transmission de ces informations. À vous de vérifier et de traiter chaque demande.</p>
           </div>
-          <div className="rounded-2xl border border-border bg-surface px-4 py-3 text-sm"><span className="font-semibold tabular-nums">{rows.length}</span><span className="ml-2 text-muted">demande(s) reçue(s)</span></div>
+          <div className="rounded-2xl border border-border bg-surface px-4 py-3 text-sm"><span className="font-semibold tabular-nums">{total}</span><span className="ml-2 text-muted">demande(s) correspondant aux filtres</span></div>
         </div>
 
         {error && <p role="alert" className="mb-5 rounded-xl border border-border-strong bg-surface-secondary px-4 py-3 text-sm">{error}</p>}
 
         <div className="grid gap-5 lg:grid-cols-[minmax(300px,0.85fr)_minmax(0,1.4fr)]">
           <section className="min-w-0 overflow-hidden rounded-2xl border border-border bg-surface">
-            <div className="grid gap-3 border-b border-border p-4 sm:grid-cols-2">
-              <label className="grid gap-1.5 text-xs font-medium text-muted">Assistant
-                <select value={assistantFilter} onChange={(event) => setAssistantFilter(event.target.value)} className="w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none">
-                  <option value="all">Tous les assistants</option>
-                  {assistants.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-                </select>
+            <div className="grid gap-3 border-b border-border p-4">
+              <label className="grid gap-1.5 text-xs font-medium text-muted">Rechercher une demande
+                <span className="flex items-center gap-2 rounded-xl border border-border bg-background px-3 py-2.5">
+                  <Search size={15} className="shrink-0 text-muted" />
+                  <input value={searchInput} onChange={(event) => setSearchInput(event.target.value)} placeholder="Nom, téléphone, e-mail, type ou contenu…" className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted" />
+                </span>
               </label>
-              <label className="grid gap-1.5 text-xs font-medium text-muted">Statut
-                <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none">
-                  <option value="all">Tous</option>
-                  <option value="new">Nouvelles</option>
-                  <option value="in_progress">En cours</option>
-                  <option value="treated">Traitées</option>
-                  <option value="cancelled">Annulées</option>
-                </select>
-              </label>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="grid gap-1.5 text-xs font-medium text-muted">Assistant
+                  <select value={assistantFilter} onChange={(event) => { setAssistantFilter(event.target.value); setOffset(0); }} className="w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none">
+                    <option value="all">Tous les assistants</option>
+                    {assistants.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  </select>
+                </label>
+                <label className="grid gap-1.5 text-xs font-medium text-muted">Statut de traitement
+                  <select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setOffset(0); }} className="w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none">
+                    <option value="all">Toutes les demandes</option>
+                    <option value="pending">À traiter · nouvelles et en cours</option>
+                    <option value="new">Nouvelles</option>
+                    <option value="in_progress">En cours</option>
+                    <option value="treated">Traitées</option>
+                    <option value="cancelled">Annulées</option>
+                  </select>
+                </label>
+              </div>
             </div>
             <div className="max-h-[720px] overflow-y-auto">
               {loading ? <div className="flex items-center justify-center gap-2 p-8 text-sm text-muted"><LoaderCircle size={17} className="animate-spin" /> Chargement des demandes…</div>
@@ -216,6 +239,13 @@ export default function AssistantRequestsPage() {
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[10px] text-muted"><span>{item.assistant_name}</span><span>{dateLabel(item.created_at)}</span></div>
                   </button>
                 ))}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-3">
+              <p className="text-[11px] text-muted">{total === 0 ? "0 résultat" : `${offset + 1}–${Math.min(offset + rows.length, total)} sur ${total}`}</p>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => setOffset((value) => Math.max(0, value - PAGE_SIZE))} disabled={loading || offset === 0} className="rounded-lg border border-border px-3 py-2 text-xs font-semibold disabled:opacity-40">Précédent</button>
+                <button type="button" onClick={() => setOffset((value) => value + PAGE_SIZE)} disabled={loading || offset + rows.length >= total} className="rounded-lg border border-border px-3 py-2 text-xs font-semibold disabled:opacity-40">Suivant</button>
+              </div>
             </div>
           </section>
 

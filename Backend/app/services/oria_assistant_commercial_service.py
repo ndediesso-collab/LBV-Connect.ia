@@ -286,6 +286,17 @@ def _contact_metrics(requests: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+
+def _theoretical_gain_by_currency(sales: list[dict[str, Any]]) -> dict[str, Decimal]:
+    """Sum quoted estimates on open/won opportunities; explicitly exclude lost deals."""
+    totals: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+    for row in sales:
+        if row.get("outcome") not in {"open", "won"}:
+            continue
+        currency = str(row.get("currency") or "XAF").upper()
+        totals[currency] += _decimal(row.get("quoted_amount"))
+    return dict(totals)
+
 def _aggregate_one_assistant(
     owner_user_id: str, assistant: dict[str, Any], start: date, end: date,
 ) -> dict[str, Any]:
@@ -312,6 +323,7 @@ def _aggregate_one_assistant(
         owner_user_id, assistant_id, start_utc, end_utc,
     )
     sales = _fetch_sales_rows(owner_user_id, assistant_id, start, end, start_utc, end_utc)
+    theoretical_gains = _theoretical_gain_by_currency(sales)
 
     completed_runs = [row for row in runs if row.get("status") == "completed"]
     visitor_messages = [row for row in messages if row.get("role") == "user"]
@@ -365,6 +377,7 @@ def _aggregate_one_assistant(
             "opportunities_open": bucket["opportunities_open"],
             "tracked_request_outcomes": tracked,
             "quoted_total": _money(bucket["quoted_total"]),
+            "theoretical_gain_total": _money(theoretical_gains.get(currency, Decimal("0"))),
             "collected_total": _money(bucket["collected_total"]),
             "outstanding_total": _money(bucket["outstanding_total"]),
             "average_won_quoted": _money(bucket["won_quoted"] / bucket["won_quote_count"]) if bucket["won_quote_count"] else None,
@@ -430,12 +443,13 @@ def _aggregate_one_assistant(
 
 def _merge_currency_buckets(items: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     merged: dict[str, dict[str, Any]] = {}
-    keys_decimal = ("quoted_total", "collected_total", "outstanding_total")
+    keys_decimal = ("quoted_total", "theoretical_gain_total", "collected_total", "outstanding_total")
     for item in items:
         for currency, bucket in item.get("sales", {}).get("by_currency", {}).items():
             target = merged.setdefault(currency, {
                 "sales_won": 0, "sales_lost": 0, "opportunities_open": 0,
                 "tracked_request_outcomes": 0, "quoted_total": Decimal("0"),
+                "theoretical_gain_total": Decimal("0"),
                 "collected_total": Decimal("0"), "outstanding_total": Decimal("0"),
                 "_won_quote_total": Decimal("0"), "_won_quote_count": 0,
                 "_won_collected_total": Decimal("0"), "_won_collected_count": 0,
@@ -557,7 +571,7 @@ def _comparison(current: dict[str, Any], previous: dict[str, Any]) -> dict[str, 
     # Finance comparisons remain separated by ISO currency; never sum XAF and USD.
     current_currencies = current.get("sales", {}).get("by_currency", {})
     previous_currencies = previous.get("sales", {}).get("by_currency", {})
-    monetary_fields = ("quoted_total", "collected_total", "outstanding_total")
+    monetary_fields = ("quoted_total", "theoretical_gain_total", "collected_total", "outstanding_total")
     count_fields = ("sales_won", "sales_lost", "opportunities_open")
     for currency in sorted(set(current_currencies) | set(previous_currencies)):
         now = current_currencies.get(currency, {})
@@ -698,7 +712,7 @@ def _analysis_instructions() -> str:
         "Tu es l'analyste commercial d'ORIA Assistant. Analyse uniquement les indicateurs et tendances fournis. "
         "Ne recalcule pas les chiffres, ne les modifie pas et n'invente aucune vente, paiement, origine de trafic, "
         "satisfaction client ou cause non mesurée. Le chiffre d'affaires encaissé est exclusivement celui déclaré "
-        "dans les agrégats. Distingue toujours devis, opportunités et encaissements. Les montants de devises différentes "
+        "dans les agrégats. Distingue toujours les gains théoriques (devis renseignés sur les opportunités en cours et gagnées, hors dossiers perdus), les devis saisis tous statuts confondus et les encaissements réellement déclarés. Les gains théoriques ne sont jamais du chiffre d'affaires encaissé. Les montants de devises différentes "
         "ne doivent jamais être additionnés. Explique les limites lorsque des données sont absentes. "
         "Réponds en français avec Markdown structuré : synthèse exécutive, diagnostic, tendances observées, "
         "opportunités fondées sur les chiffres et recommandations hiérarchisées et justifiées."

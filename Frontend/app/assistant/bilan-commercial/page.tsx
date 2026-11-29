@@ -29,6 +29,7 @@ type CurrencyBucket = {
   opportunities_open: number;
   tracked_request_outcomes: number;
   quoted_total: string;
+  theoretical_gain_total: string;
   collected_total: string;
   outstanding_total: string;
   average_won_quoted: string | null;
@@ -258,6 +259,10 @@ export default function AssistantCommercialDashboardPage() {
   const [unavailableModels, setUnavailableModels] = useState<NonNullable<ModelCatalog["unavailable_due_to_billing_config"]>>([]);
   const [requests, setRequests] = useState<RequestRow[]>([]);
   const [requestSearch, setRequestSearch] = useState("");
+  const [requestStatusFilter, setRequestStatusFilter] = useState("all");
+  const [requestsTotal, setRequestsTotal] = useState(0);
+  const [requestOffset, setRequestOffset] = useState(0);
+  const [requestsLoading, setRequestsLoading] = useState(false);
   const [selectedRequest, setSelectedRequest] = useState<RequestRow | null>(null);
   const [sale, setSale] = useState<Sale | null>(null);
   const [saleDraft, setSaleDraft] = useState<SaleDraft>(emptySaleDraft);
@@ -313,10 +318,9 @@ export default function AssistantCommercialDashboardPage() {
   const loadBase = useCallback(async () => {
     setError("");
     setModelError("");
-    const [assistantResult, modelResult, requestResult] = await Promise.allSettled([
+    const [assistantResult, modelResult] = await Promise.allSettled([
       api("/assistant/assistants"),
       api("/assistant/commercial/models"),
-      api("/assistant/requests"),
     ]);
     if (assistantResult.status === "fulfilled") {
       setAssistants(Array.isArray(assistantResult.value.assistants) ? assistantResult.value.assistants as AssistantOption[] : []);
@@ -336,23 +340,44 @@ export default function AssistantCommercialDashboardPage() {
       setModels([]);
       setModel("");
     }
-    if (requestResult.status === "fulfilled") {
-      setRequests(Array.isArray(requestResult.value.requests) ? requestResult.value.requests as RequestRow[] : []);
-    }
   }, [api]);
+
+  const loadRequests = useCallback(async () => {
+    setRequestsLoading(true);
+    try {
+      const params = new URLSearchParams({ limit: "12", offset: String(requestOffset) });
+      if (requestSearch.trim()) params.set("q", requestSearch.trim());
+      if (selectedAssistant !== "all") params.set("assistant_id", selectedAssistant);
+      if (requestStatusFilter !== "all") params.set("status", requestStatusFilter);
+      const payload = await api(`/assistant/requests/search?${params.toString()}`);
+      setRequests(Array.isArray(payload.requests) ? payload.requests as RequestRow[] : []);
+      setRequestsTotal(Number(payload.total || 0));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de rechercher les demandes commerciales.");
+      setRequests([]);
+      setRequestsTotal(0);
+    } finally {
+      setRequestsLoading(false);
+    }
+  }, [api, requestOffset, requestSearch, requestStatusFilter, selectedAssistant]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => { void loadRequests(); }, 250);
+    return () => window.clearTimeout(timer);
+  }, [loadRequests]);
 
   const refreshAll = useCallback(async (showSpinner = true) => {
     if (showSpinner) setRefreshing(true);
     setError("");
     try {
-      await Promise.all([loadSummary(), loadReports()]);
+      await Promise.all([loadSummary(), loadReports(), loadRequests()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossible de charger les indicateurs commerciaux.");
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [loadSummary, loadReports]);
+  }, [loadSummary, loadReports, loadRequests]);
 
   useEffect(() => {
     let active = true;
@@ -470,13 +495,7 @@ export default function AssistantCommercialDashboardPage() {
     }
   };
 
-  const visibleRequests = useMemo(() => {
-    const value = requestSearch.trim().toLocaleLowerCase("fr-FR");
-    const scoped = requests.filter((item) => selectedAssistant === "all" || item.assistant_id === selectedAssistant);
-    if (!value) return scoped;
-    return scoped.filter((item) => [item.customer_name, item.request_type, item.summary, item.assistant_name]
-      .some((field) => String(field || "").toLocaleLowerCase("fr-FR").includes(value)));
-  }, [requests, requestSearch, selectedAssistant]);
+  const visibleRequests = requests;
 
   const trendOptions = useMemo(() => ({
     tooltip: { trigger: "axis" },
@@ -536,7 +555,7 @@ export default function AssistantCommercialDashboardPage() {
         <section className="rounded-2xl border border-border bg-surface p-4 sm:p-5">
           <div className="grid gap-4 lg:grid-cols-[1.1fr_1.2fr_1fr]">
             <label className="grid gap-1.5 text-xs font-medium text-muted">Périmètre des assistants
-              <select value={selectedAssistant} onChange={(event) => setSelectedAssistant(event.target.value)} className="w-full rounded-xl border border-border bg-background px-3 py-3 text-sm text-foreground outline-none focus:border-border-strong">
+              <select value={selectedAssistant} onChange={(event) => { setSelectedAssistant(event.target.value); setRequestOffset(0); }} className="w-full rounded-xl border border-border bg-background px-3 py-3 text-sm text-foreground outline-none focus:border-border-strong">
                 <option value="all">Tous les assistants · consolidé</option>
                 {assistants.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
@@ -604,12 +623,12 @@ export default function AssistantCommercialDashboardPage() {
                   {currencyEntries.map(([currency, bucket]) => <div key={currency} className="rounded-xl border border-border p-4">
                     <div className="flex items-center justify-between"><span className="text-xs font-semibold">{currency}</span><span className="rounded-full bg-surface-secondary px-2 py-1 text-[10px] text-muted">{numberLabel(bucket.tracked_request_outcomes)} dossiers suivis</span></div>
                     <p className="mt-3 text-[11px] text-muted">Total encaissé</p><p className="mt-1 text-2xl font-semibold tracking-tight tabular-nums">{amountLabel(bucket.collected_total, currency)}</p>
-                    <div className="mt-4 grid grid-cols-2 gap-3 border-t border-border pt-3"><div><p className="text-[10px] text-muted">Devis saisis</p><p className="mt-1 text-sm font-semibold tabular-nums">{amountLabel(bucket.quoted_total, currency)}</p></div><div><p className="text-[10px] text-muted">Solde estimé à encaisser</p><p className="mt-1 text-sm font-semibold tabular-nums">{amountLabel(bucket.outstanding_total, currency)}</p></div></div>
+                    <div className="mt-4 grid grid-cols-1 gap-3 border-t border-border pt-3 sm:grid-cols-3">                  <div><p className="text-[10px] text-muted">Gains théoriques</p><p className="mt-1 text-sm font-semibold tabular-nums">{amountLabel(bucket.theoretical_gain_total, currency)}</p></div><div><p className="text-[10px] text-muted">Devis saisis · tous statuts</p><p className="mt-1 text-sm font-semibold tabular-nums">{amountLabel(bucket.quoted_total, currency)}</p></div><div><p className="text-[10px] text-muted">Reste estimé à encaisser</p><p className="mt-1 text-sm font-semibold tabular-nums">{amountLabel(bucket.outstanding_total, currency)}</p></div></div>
                     <div className="mt-3 border-t border-border pt-3"><p className="text-[10px] text-muted">Panier moyen encaissé sur ventes gagnées</p><p className="mt-1 text-sm font-semibold tabular-nums">{amountLabel(bucket.average_won_collected, currency)}</p></div>
                     <div className="mt-3 flex flex-wrap gap-3 text-[10px] text-muted"><span>{numberLabel(bucket.sales_won)} gagnées</span><span>{numberLabel(bucket.opportunities_open)} ouvertes</span><span>{numberLabel(bucket.sales_lost)} perdues</span></div>
                   </div>)}
                 </div> : <div className="mt-5 rounded-xl bg-surface-secondary p-6 text-center text-sm text-muted">Aucune donnée financière déclarée sur cette période.</div>}
-                <div className="mt-4 rounded-xl bg-surface-secondary p-3 text-xs leading-5 text-muted">Aucun bénéfice net n'est calculé : les charges complètes ne sont pas gérées dans cette version. Les montants de devises différentes ne sont jamais additionnés.</div>
+                <div className="mt-4 rounded-xl bg-surface-secondary p-3 text-xs leading-5 text-muted">Les gains théoriques additionnent les devis renseignés sur les dossiers commerciaux en cours ou gagnés, en excluant les dossiers perdus. Ils ne représentent pas de l'argent encaissé. Aucun bénéfice net n'est calculé car les charges complètes ne sont pas suivies. Les devises différentes restent séparées.</div>
               </div>
               <div className="rounded-2xl border border-border bg-surface p-4 sm:p-5">
                 <div className="flex items-start justify-between gap-3"><div><h2 className="text-sm font-semibold">Origine des demandes</h2><p className="mt-1 text-xs text-muted">Répartition par type déclaré</p></div><BarChart3 size={18} className="text-muted" /></div>
@@ -639,17 +658,30 @@ export default function AssistantCommercialDashboardPage() {
             <Link href="/assistant/demandes" className="text-xs font-semibold underline underline-offset-4">Ouvrir toutes les demandes</Link>
           </div>
           <div data-oria-fix="ORIA_COMMERCIAL_ENTRY_GUIDANCE_V2" className="mt-4 rounded-xl bg-surface-secondary p-3 text-xs leading-5 text-muted"><strong className="font-semibold text-foreground">Comment déclarer une vente ?</strong> Sélectionne une demande ci-dessous, indique si elle est en cours, gagnée ou perdue, puis renseigne le produit ou service, le montant du devis et le cumul réellement encaissé. Termine par « Enregistrer le résultat ». Les chiffres seront repris dans les indicateurs et les prochains bilans.</div>
-          <label className="mt-4 flex items-center gap-2 rounded-xl border border-border px-3 py-2.5"><Search size={15} className="shrink-0 text-muted" /><input value={requestSearch} onChange={(event) => setRequestSearch(event.target.value)} placeholder="Rechercher une demande récente…" className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted" /></label>
+          <div className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_230px]">
+            <label className="flex min-w-0 items-center gap-2 rounded-xl border border-border px-3 py-2.5"><Search size={15} className="shrink-0 text-muted" /><input value={requestSearch} onChange={(event) => { setRequestSearch(event.target.value); setRequestOffset(0); }} placeholder="Client, téléphone, e-mail, demande, assistant…" className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted" /></label>
+            <label className="grid gap-1 text-[10px] font-medium text-muted">Statut de traitement
+              <select value={requestStatusFilter} onChange={(event) => { setRequestStatusFilter(event.target.value); setRequestOffset(0); }} className="w-full rounded-xl border border-border bg-background px-3 py-2.5 text-xs text-foreground">
+                <option value="all">Toutes les demandes</option><option value="pending">À traiter · nouvelles et en cours</option><option value="new">Nouvelles</option><option value="in_progress">En cours</option><option value="treated">Traitées</option><option value="cancelled">Annulées</option>
+              </select>
+            </label>
+          </div>
           <div className="mt-3 grid gap-2 md:grid-cols-2">
-            {visibleRequests.slice(0, 12).map((item) => <button type="button" key={item.id} onClick={() => void openSaleEditor(item)} className={`rounded-xl border p-3 text-left transition hover:bg-surface-secondary ${selectedRequest?.id === item.id ? "border-foreground bg-surface-secondary" : "border-border"}`}>
+            {requestsLoading ? <div className="flex items-center gap-2 rounded-xl bg-surface-secondary p-4 text-xs text-muted md:col-span-2"><LoaderCircle size={14} className="animate-spin" /> Recherche des demandes…</div> : visibleRequests.map((item) => <button type="button" key={item.id} onClick={() => void openSaleEditor(item)} className={`rounded-xl border p-3 text-left transition hover:bg-surface-secondary ${selectedRequest?.id === item.id ? "border-foreground bg-surface-secondary" : "border-border"}`}>
               <div className="flex items-start justify-between gap-2"><span className="min-w-0 truncate text-xs font-semibold">{item.customer_name || "Client non renseigné"}</span><span className="shrink-0 rounded-full border border-border px-2 py-0.5 text-[9px] text-muted">{REQUEST_STATUS_LABELS[item.status] || item.status}</span></div>
               <p className="mt-1 truncate text-[11px] text-muted">{item.request_type} · {item.assistant_name}</p>
               <p className="mt-2 line-clamp-2 text-[11px] leading-5 text-muted">{item.summary}</p>
               <p className="mt-2 text-[10px] text-muted">{dateLabel(item.created_at)} · Cliquer pour qualifier</p>
             </button>)}
-            {visibleRequests.length === 0 && <p className="rounded-xl bg-surface-secondary p-4 text-xs leading-5 text-muted md:col-span-2">Aucune demande confirmée à qualifier. La saisie commerciale est rattachée à une demande reçue par votre assistant. Demandez au visiteur de confirmer sa demande, puis revenez ici pour enregistrer le résultat. <Link href="/assistant/demandes" className="font-semibold underline underline-offset-2">Voir les demandes reçues</Link>.</p>}
+            {!requestsLoading && visibleRequests.length === 0 && <p className="rounded-xl bg-surface-secondary p-4 text-xs leading-5 text-muted md:col-span-2">Aucune demande ne correspond à cette recherche ou à ce statut. Modifie les filtres ou ouvre <Link href="/assistant/demandes" className="font-semibold underline underline-offset-2">Demandes reçues</Link>.</p>}
           </div>
-          {visibleRequests.length > 12 && <p className="mt-3 text-[10px] text-muted">12 demandes affichées sur {visibleRequests.length} demandes renvoyées par la liste Assistant. Les indicateurs en haut de page sont calculés par le moteur commercial complet.</p>}
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[10px] text-muted">{requestsTotal === 0 ? "0 résultat" : `${requestOffset + 1}–${Math.min(requestOffset + requests.length, requestsTotal)} sur ${requestsTotal} demandes`}</p>
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={() => setRequestOffset((value) => Math.max(0, value - 12))} disabled={requestsLoading || requestOffset === 0} className="rounded-lg border border-border px-3 py-2 text-[10px] font-semibold disabled:opacity-40">Précédent</button>
+              <button type="button" onClick={() => setRequestOffset((value) => value + 12)} disabled={requestsLoading || requestOffset + requests.length >= requestsTotal} className="rounded-lg border border-border px-3 py-2 text-[10px] font-semibold disabled:opacity-40">Suivant</button>
+            </div>
+          </div>
           {selectedRequest && <div className="mt-5 rounded-2xl border border-border bg-surface-secondary/50 p-4 sm:p-5">
             <div className="flex items-start justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted">Fiche commerciale · {selectedRequest.assistant_name}</p><h3 className="mt-1 text-sm font-semibold">{selectedRequest.customer_name} — {selectedRequest.request_type}</h3><p className="mt-1 text-[11px] text-muted">{selectedRequest.customer_phone || "Téléphone non renseigné"} · demande du {dateLabel(selectedRequest.created_at)}</p></div><button type="button" onClick={() => { setSelectedRequest(null); setSale(null); setSaleNotice(""); }} className="rounded-lg border border-border p-2 text-muted hover:bg-surface"><X size={15} /></button></div>
             {saleLoading ? <div className="flex items-center gap-2 py-8 text-xs text-muted"><LoaderCircle size={15} className="animate-spin" /> Chargement de la fiche…</div> : <>

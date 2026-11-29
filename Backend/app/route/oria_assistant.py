@@ -34,6 +34,7 @@ from app.services.oria_assistant_requests_service import (
     confirm_visitor_request,
     get_owner_request,
     list_owner_requests,
+    list_owner_requests_page,
     update_owner_request_status,
 )
 from app.services.oria_assistant_sales_service import (
@@ -231,6 +232,26 @@ def owner_list_assistant_requests(
     return {"success": True, "requests": list_owner_requests(
         owner_user_id, assistant_id=assistant_id, status=status,
     )}
+
+
+@router.get("/requests/search")
+def owner_search_assistant_requests(
+    q: str | None = Query(default=None, max_length=120),
+    assistant_id: UUID | None = Query(default=None),
+    status: str | None = Query(default=None),
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=1000000),
+    owner_user_id: str = Depends(_owner_headers),
+):
+    page = list_owner_requests_page(
+        owner_user_id,
+        assistant_id=str(assistant_id) if assistant_id else None,
+        status=status,
+        search=q,
+        limit=limit,
+        offset=offset,
+    )
+    return {"success": True, **page}
 
 
 @router.get("/requests/{request_id}")

@@ -292,6 +292,109 @@ def list_owner_requests(
         raise HTTPException(503, "Impossible de charger les demandes. Vérifiez la migration du chantier 2.") from exc
 
 
+
+def _escape_request_search_term(value: str) -> str:
+    """Escape user text for a quoted PostgREST OR/ILIKE expression."""
+    return (
+        value.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("%", "\\%")
+        .replace("_", "\\_")
+        .replace(",", "\\,")
+        .replace("(", "\\(")
+        .replace(")", "\\)")
+    )
+
+
+def list_owner_requests_page(
+    owner_user_id: str, *, assistant_id: str | None = None,
+    status: str | None = None, search: str | None = None,
+    limit: int = 25, offset: int = 0,
+) -> dict[str, Any]:
+    """Search and paginate every owner request without the legacy 200-row cap."""
+    if not 1 <= int(limit) <= 100:
+        raise HTTPException(422, "La taille de page doit être comprise entre 1 et 100.")
+    if int(offset) < 0:
+        raise HTTPException(422, "Le décalage de pagination est invalide.")
+    query = supabase.table("oria_assistant_requests").select("*", count="exact").eq(
+        "owner_user_id", owner_user_id,
+    )
+    if assistant_id:
+        query = query.eq("assistant_id", _uuid(assistant_id, "assistant"))
+    if status:
+        if status == "pending":
+            query = query.in_("status", ["new", "in_progress"])
+        elif status in REQUEST_STATUSES:
+            query = query.eq("status", status)
+        else:
+            raise HTTPException(422, "Statut de demande invalide.")
+
+    term = str(search or "").strip()[:120]
+    if term:
+        escaped = _escape_request_search_term(term)
+        filters = [
+            f'{field}.ilike."%{escaped}%"'
+            for field in ("customer_name", "customer_phone", "customer_email", "request_type", "summary")
+        ]
+        # The assistant name is stored on the assistant, not duplicated on each request.
+        try:
+            owner_assistants = _rows(
+                supabase.table("oria_assistants").select("id,name")
+                .eq("owner_user_id", owner_user_id).execute().data
+            )
+            matching_assistant_ids = [
+                str(item["id"]) for item in owner_assistants
+                if item.get("id") and term.casefold() in str(item.get("name") or "").casefold()
+            ]
+            filters.extend(f"assistant_id.eq.{item}" for item in matching_assistant_ids)
+        except Exception as exc:
+            logger.exception("ORIA Assistant search: assistant-name lookup failed")
+            raise HTTPException(503, "Impossible de rechercher par nom d'assistant pour le moment.") from exc
+        query = query.or_(",".join(filters))
+
+    try:
+        response = (
+            query.order("created_at", desc=True).order("id", desc=True)
+            .range(int(offset), int(offset) + int(limit) - 1).execute()
+        )
+        rows = _rows(response.data)
+        total = int(getattr(response, "count", None) or 0)
+        assistant_ids = list({str(row["assistant_id"]) for row in rows if row.get("assistant_id")})
+        names: dict[str, str] = {}
+        if assistant_ids:
+            assistant_rows = _rows(
+                supabase.table("oria_assistants").select("id,name")
+                .eq("owner_user_id", owner_user_id).in_("id", assistant_ids).execute().data
+            )
+            names = {str(row["id"]): str(row.get("name") or "Assistant") for row in assistant_rows}
+        request_ids = [str(row["id"]) for row in rows if row.get("id")]
+        email_map: dict[str, dict[str, Any]] = {}
+        if request_ids:
+            email_rows = _rows(
+                supabase.table("oria_assistant_email_outbox")
+                .select("request_id,status,attempt_count,sent_at,last_error")
+                .in_("request_id", request_ids).execute().data
+            )
+            email_map = {str(row["request_id"]): row for row in email_rows if row.get("request_id")}
+        for row in rows:
+            row["assistant_name"] = names.get(str(row.get("assistant_id"))) or str(
+                row.get("assistant_name") or "Assistant ORIA"
+            )
+            row["email_delivery"] = email_map.get(str(row["id"]))
+        return {
+            "requests": rows,
+            "total": total,
+            "limit": int(limit),
+            "offset": int(offset),
+            "has_more": int(offset) + len(rows) < total,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("ORIA Assistant paginated request search failed")
+        raise HTTPException(503, "Impossible de rechercher les demandes pour le moment.") from exc
+
+
 def get_owner_request(owner_user_id: str, request_id: str) -> dict[str, Any]:
     request_uuid = _uuid(request_id, "demande")
     row = _first(
