@@ -127,8 +127,18 @@ def _pack_wallet(owner_user_id: str):
 def list_owner_assistants(owner_user_id: str) -> list[dict[str, Any]]:
     response = (
         supabase.table("oria_assistants").select(
-            "id,name,description,instructions,welcome_message,business_name,business_email,business_phone,whatsapp_number,collection_instructions,slug,is_public,timezone,created_at,updated_at"
-        ).eq("owner_user_id", owner_user_id).order("created_at", desc=True).execute()
+            "id,name,description,instructions,welcome_message,business_name,business_email,business_phone,whatsapp_number,collection_instructions,slug,is_public,timezone,created_at,updated_at,archived_at"
+        ).eq("owner_user_id", owner_user_id).is_("archived_at", "null").order("created_at", desc=True).execute()
+    )
+    return [_with_public_url(item) for item in _rows(response.data)]
+
+
+def list_owner_archived_assistants(owner_user_id: str) -> list[dict[str, Any]]:
+    response = (
+        supabase.table("oria_assistants").select(
+            "id,name,description,instructions,welcome_message,business_name,business_email,business_phone,whatsapp_number,collection_instructions,slug,is_public,timezone,created_at,updated_at,archived_at"
+        ).eq("owner_user_id", owner_user_id).not_.is_("archived_at", "null")
+        .order("created_at", desc=True).execute()
     )
     return [_with_public_url(item) for item in _rows(response.data)]
 
@@ -170,8 +180,15 @@ def create_owner_assistant(owner_user_id: str, payload: Mapping[str, Any]) -> di
     return _with_public_url(item)
 
 
+def _ensure_assistant_is_active(assistant: Mapping[str, Any]) -> None:
+    """Reject edits while an assistant is archived."""
+    if assistant.get("archived_at") is not None:
+        raise HTTPException(409, "Cet assistant est archivé. Restaurez-le avant de le modifier.")
+
+
 def update_owner_assistant(owner_user_id: str, assistant_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
     existing = get_owner_assistant(owner_user_id, assistant_id)
+    _ensure_assistant_is_active(existing)
     allowed = {
         "name", "description", "instructions", "welcome_message", "is_public",
         "business_name", "business_email", "business_phone", "whatsapp_number", "collection_instructions", "timezone",
@@ -204,6 +221,7 @@ def update_owner_assistant(owner_user_id: str, assistant_id: str, payload: Mappi
 def regenerate_owner_assistant_link(owner_user_id: str, assistant_id: str) -> dict[str, Any]:
     """Rotate the public URL and immediately invalidate the previous slug."""
     current = get_owner_assistant(owner_user_id, assistant_id)
+    _ensure_assistant_is_active(current)
     new_slug = _new_assistant_slug(str(current["name"]))
     response = (
         supabase.table("oria_assistants").update({"slug": new_slug, "updated_at": _now()})
@@ -216,24 +234,86 @@ def regenerate_owner_assistant_link(owner_user_id: str, assistant_id: str) -> di
     return _with_public_url(item)
 
 
-def delete_owner_assistant(owner_user_id: str, assistant_id: str) -> None:
-    get_owner_assistant(owner_user_id, assistant_id)
+_ASSISTANT_PENDING_RUN_STATUSES = [
+    "preparing", "reserved", "provider_complete", "settled",
+    "settled_pending_persist", "reconciliation_required",
+]
+
+
+def _ensure_no_pending_assistant_runs(assistant_id: str) -> None:
     pending = (
         supabase.table("oria_assistant_runs").select("id")
         .eq("assistant_id", assistant_id)
-        .in_("status", ["preparing", "reserved", "provider_complete", "settled", "settled_pending_persist", "reconciliation_required"])
+        .in_("status", _ASSISTANT_PENDING_RUN_STATUSES)
         .limit(1).execute()
     )
     if _rows(pending.data):
-        raise HTTPException(409, "Cet assistant a une génération ou un règlement à terminer. Réessaie après rapprochement.")
-    supabase.table("oria_assistants").delete().eq("id", assistant_id).eq("owner_user_id", owner_user_id).execute()
+        raise HTTPException(
+            409,
+            "Cet assistant a une génération ou un règlement à terminer. Réessaie après rapprochement.",
+        )
 
+
+def archive_owner_assistant(owner_user_id: str, assistant_id: str) -> dict[str, Any]:
+    """Archive without deleting the assistant row, slug or related history."""
+    assistant = get_owner_assistant(owner_user_id, assistant_id)
+    if assistant.get("archived_at") is not None:
+        return assistant
+
+    _ensure_no_pending_assistant_runs(assistant_id)
+    archived_at = _now()
+    response = (
+        supabase.table("oria_assistants")
+        .update({"archived_at": archived_at, "updated_at": archived_at})
+        .eq("id", assistant_id)
+        .eq("owner_user_id", owner_user_id)
+        .is_("archived_at", "null")
+        .select("*").execute()
+    )
+    item = _first(response.data)
+    if item is None:
+        current = get_owner_assistant(owner_user_id, assistant_id)
+        if current.get("archived_at") is not None:
+            return current
+        raise HTTPException(409, "L'assistant a changé pendant son archivage. Réessaie.")
+    return _with_public_url(item)
+
+
+def restore_owner_assistant(owner_user_id: str, assistant_id: str) -> dict[str, Any]:
+    """Restore the same row and slug; requires a current Pro/Business pack."""
+    assistant = get_owner_assistant(owner_user_id, assistant_id)
+    if assistant.get("archived_at") is None:
+        return assistant
+
+    _pack_wallet(owner_user_id)
+    archived_at = assistant["archived_at"]
+    restored_at = _now()
+    response = (
+        supabase.table("oria_assistants")
+        .update({"archived_at": None, "updated_at": restored_at})
+        .eq("id", assistant_id)
+        .eq("owner_user_id", owner_user_id)
+        .eq("archived_at", archived_at)
+        .select("*").execute()
+    )
+    item = _first(response.data)
+    if item is None:
+        current = get_owner_assistant(owner_user_id, assistant_id)
+        if current.get("archived_at") is None:
+            return current
+        raise HTTPException(409, "L'assistant a changé pendant sa restauration. Réessaie.")
+    return _with_public_url(item)
+
+
+def delete_owner_assistant(owner_user_id: str, assistant_id: str) -> None:
+    """Legacy DELETE compatibility: perform a soft archive, never a SQL DELETE."""
+    archive_owner_assistant(owner_user_id, assistant_id)
 
 def get_public_assistant(slug: str) -> dict[str, Any]:
     response = (
         supabase.table("oria_assistants").select(
             "id,name,description,welcome_message,slug,is_public,owner_user_id"
-        ).eq("slug", slug).eq("is_public", True).limit(1).execute()
+        ).eq("slug", slug).eq("is_public", True).is_("archived_at", "null").limit(1).execute()
     )
     item = _first(response.data)
     if item is None:
@@ -244,7 +324,7 @@ def get_public_assistant(slug: str) -> dict[str, Any]:
 def get_public_assistant_for_generation(slug: str) -> dict[str, Any]:
     response = (
         supabase.table("oria_assistants").select("*")
-        .eq("slug", slug).eq("is_public", True).limit(1).execute()
+        .eq("slug", slug).eq("is_public", True).is_("archived_at", "null").limit(1).execute()
     )
     item = _first(response.data)
     if item is None:

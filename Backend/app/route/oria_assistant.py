@@ -13,9 +13,12 @@ from pydantic import BaseModel, Field, ConfigDict
 
 from app.core.supabase import supabase
 from app.services.oria_assistant_service import (
+    archive_owner_assistant,
     create_owner_assistant,
     delete_owner_assistant,
     get_owner_assistant,
+    list_owner_archived_assistants,
+    restore_owner_assistant,
     get_public_assistant,
     get_public_assistant_for_generation,
     list_owner_assistants,
@@ -162,6 +165,11 @@ def owner_list_assistants(owner_user_id: str = Depends(_owner_headers)):
     return {"success": True, "assistants": list_owner_assistants(owner_user_id)}
 
 
+@router.get("/assistants/archived")
+def owner_list_archived_assistants(owner_user_id: str = Depends(_owner_headers)):
+    return {"success": True, "assistants": list_owner_archived_assistants(owner_user_id)}
+
+
 @router.post("/assistants", status_code=201)
 def owner_create_assistant(
     payload: AssistantCreatePayload,
@@ -195,10 +203,23 @@ def owner_regenerate_assistant_link(assistant_id: UUID, owner_user_id: str = Dep
     return {"success": True, "assistant": assistant}
 
 
+@router.post("/assistants/{assistant_id}/archive")
+def owner_archive_assistant(assistant_id: UUID, owner_user_id: str = Depends(_owner_headers)):
+    assistant = archive_owner_assistant(owner_user_id, str(assistant_id))
+    return {"success": True, "archived": True, "assistant": assistant}
+
+
+@router.post("/assistants/{assistant_id}/restore")
+def owner_restore_assistant(assistant_id: UUID, owner_user_id: str = Depends(_owner_headers)):
+    assistant = restore_owner_assistant(owner_user_id, str(assistant_id))
+    return {"success": True, "restored": True, "assistant": assistant}
+
+
 @router.delete("/assistants/{assistant_id}")
 def owner_delete_assistant(assistant_id: UUID, owner_user_id: str = Depends(_owner_headers)):
+    # Backward compatibility: this legacy route now archives instead of deleting.
     delete_owner_assistant(owner_user_id, str(assistant_id))
-    return {"success": True}
+    return {"success": True, "archived": True}
 
 
 @router.get("/requests")

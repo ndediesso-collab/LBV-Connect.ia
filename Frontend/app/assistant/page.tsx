@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { BellRing, Bot, Check, Copy, ExternalLink, LoaderCircle, Plus, RotateCw, Save, Smartphone, Trash2 } from "lucide-react";
+import { Archive, BellRing, Bot, Check, Copy, ExternalLink, LoaderCircle, Plus, RotateCcw, RotateCw, Save, Smartphone } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
@@ -21,6 +21,7 @@ type Assistant = {
   public_url?: string | null;
   is_public: boolean;
   created_at: string;
+  archived_at?: string | null;
 };
 type Editor = Pick<Assistant, "name" | "description" | "instructions" | "welcome_message" | "is_public"> & {
   business_name: string;
@@ -55,6 +56,10 @@ const emptyEditor: Editor = {
 export default function AssistantWorkspacePage() {
   const supabase = useMemo(() => createClient(), []);
   const [assistants, setAssistants] = useState<Assistant[]>([]);
+  const [archivedAssistants, setArchivedAssistants] = useState<Assistant[]>([]);
+  const [archivedLoading, setArchivedLoading] = useState(false);
+  const [archiveError, setArchiveError] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
   const [selected, setSelected] = useState<Assistant | null>(null);
   const [editor, setEditor] = useState<Editor>(emptyEditor);
   const [creating, setCreating] = useState(false);
@@ -241,6 +246,49 @@ export default function AssistantWorkspacePage() {
   const getPublicUrl = (assistant: Assistant) =>
     assistant.public_url || `https://www.myoriaai.com/a/${encodeURIComponent(assistant.slug)}`;
 
+  const loadArchivedAssistants = async () => {
+    setArchivedLoading(true);
+    setArchiveError("");
+    try {
+      const payload = await api("/assistant/assistants/archived");
+      setArchivedAssistants(Array.isArray(payload.assistants) ? payload.assistants as Assistant[] : []);
+    } catch (err) {
+      setArchiveError(err instanceof Error ? err.message : "Impossible de charger les assistants archivés.");
+    } finally {
+      setArchivedLoading(false);
+    }
+  };
+
+  const toggleArchived = () => {
+    const next = !showArchived;
+    setShowArchived(next);
+    if (next) void loadArchivedAssistants();
+  };
+
+  const restoreArchivedAssistant = async (assistant: Assistant) => {
+    const confirmed = window.confirm(
+      `Restaurer « ${assistant.name} » ?${assistant.is_public ? " Son lien public redeviendra accessible." : ""}`
+    );
+    if (!confirmed) return;
+
+    setSaving(true);
+    setArchiveError("");
+    setError("");
+    setNotice("");
+    try {
+      const payload = await api(`/assistant/assistants/${assistant.id}/restore`, { method: "POST" });
+      const restored = payload.assistant as Assistant;
+      setArchivedAssistants(current => current.filter(item => item.id !== restored.id));
+      setAssistants(current => [restored, ...current.filter(item => item.id !== restored.id)]);
+      openAssistant(restored);
+      setNotice("Assistant restauré. Son identifiant, son lien et son historique ont été conservés.");
+    } catch (err) {
+      setArchiveError(err instanceof Error ? err.message : "Impossible de restaurer cet assistant.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const copyPublicLink = async (assistant: Assistant) => {
     const url = getPublicUrl(assistant);
     try {
@@ -274,17 +322,27 @@ export default function AssistantWorkspacePage() {
     }
   };
 
-  const remove = async () => {
-    if (!selected || !window.confirm(`Supprimer « ${selected.name} » et ses conversations ?`)) return;
+  const archiveSelected = async () => {
+    if (!selected) return;
+    const assistant = selected;
+    const confirmed = window.confirm(
+      `Archiver « ${assistant.name} » ?\n\nIl ne sera plus accessible via son lien public, mais ses conversations et ses données seront conservées. Tu pourras le restaurer depuis les archives.`
+    );
+    if (!confirmed) return;
+
     setSaving(true);
+    setError("");
+    setNotice("");
     try {
-      await api(`/assistant/assistants/${selected.id}`, { method: "DELETE" });
+      await api(`/assistant/assistants/${assistant.id}/archive`, { method: "POST" });
       setSelected(null);
       setCreating(false);
-      setAssistants(current => current.filter(item => item.id !== selected.id));
-      setNotice("Assistant supprimé.");
+      setAssistants(current => current.filter(item => item.id !== assistant.id));
+      setNotice("Assistant archivé. Ses conversations et ses données sont conservées.");
+      setShowArchived(true);
+      await loadArchivedAssistants();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Suppression impossible.");
+      setError(err instanceof Error ? err.message : "Archivage impossible.");
     } finally {
       setSaving(false);
     }
@@ -354,6 +412,50 @@ export default function AssistantWorkspacePage() {
               </button>
             ))}
           </div>
+          <section className="overflow-hidden rounded-2xl border border-border bg-surface" aria-label="Assistants archivés">
+            <button
+              type="button"
+              onClick={toggleArchived}
+              aria-expanded={showArchived}
+              className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-surface-secondary"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <Archive size={16} className="shrink-0 text-muted" />
+                <span className="text-sm font-semibold">Archives</span>
+                <span className="rounded-full bg-surface-secondary px-2 py-0.5 text-[11px] text-muted">{archivedAssistants.length}</span>
+              </span>
+              <span className="text-xs font-medium text-muted">{showArchived ? "Masquer" : "Afficher"}</span>
+            </button>
+            {showArchived && (
+              <div className="border-t border-border">
+                {archiveError && <p role="alert" className="px-4 py-3 text-xs leading-5 text-red-600">{archiveError}</p>}
+                {archivedLoading ? (
+                  <div className="flex items-center gap-2 px-4 py-4 text-sm text-muted"><LoaderCircle size={15} className="animate-spin" /> Chargement des archives…</div>
+                ) : archivedAssistants.length === 0 ? (
+                  <p className="px-4 py-4 text-xs leading-5 text-muted">Aucun assistant archivé pour le moment.</p>
+                ) : archivedAssistants.map(assistant => (
+                  <div key={assistant.id} className="flex items-center justify-between gap-3 border-b border-border p-4 last:border-b-0">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold">{assistant.name}</p>
+                      <p className="mt-1 truncate text-xs text-muted">{assistant.description || "Sans description"}</p>
+                      <p className="mt-2 text-[11px] leading-4 text-muted">
+                        {assistant.archived_at ? `Archivé le ${new Date(assistant.archived_at).toLocaleDateString("fr-FR")}` : "Assistant archivé"}
+                        {assistant.is_public ? " · Lien public suspendu" : " · Assistant privé"}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={saving || archivedLoading}
+                      onClick={() => void restoreArchivedAssistant(assistant)}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-xs font-semibold transition hover:bg-surface-secondary disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <RotateCcw size={13} /> Restaurer
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
           <div className="rounded-2xl border border-border bg-surface-secondary p-4 text-xs leading-5 text-muted">
             <strong className="text-foreground">Facturation des conversations</strong>
             <p className="mt-1">Les réponses envoyées par les visiteurs sont déduites des crédits du propriétaire. Un pack Pro ou Business actif est requis.</p>
@@ -361,6 +463,11 @@ export default function AssistantWorkspacePage() {
         </aside>
 
         <section className="min-w-0">
+          {!creating && !selected && (error || notice) && (
+            <div className="mb-4 rounded-xl border border-border bg-surface-secondary px-4 py-3 text-sm">
+              {error ? <p role="alert">{error}</p> : <p role="status">{notice}</p>}
+            </div>
+          )}
           {!creating && !selected ? (
             <div className="flex min-h-[480px] flex-col items-center justify-center rounded-3xl border border-dashed border-border p-8 text-center">
               <span className="grid size-16 place-items-center rounded-2xl bg-surface-secondary"><Bot size={30} /></span>
@@ -428,7 +535,7 @@ export default function AssistantWorkspacePage() {
 
               <div className="mt-7 flex flex-wrap items-center gap-3">
                 <button disabled={saving} type="submit" className="inline-flex items-center gap-2 rounded-xl bg-foreground px-5 py-3 text-sm font-semibold text-background disabled:opacity-50"><Save size={16} />{saving ? "Enregistrement…" : creating ? "Créer l'assistant" : "Enregistrer"}</button>
-                {selected && <button type="button" disabled={saving} onClick={() => void remove()} className="ml-auto inline-flex items-center gap-2 rounded-xl px-3 py-3 text-sm text-muted hover:bg-surface-secondary hover:text-foreground"><Trash2 size={16} /> Supprimer</button>}
+                {selected && <button type="button" disabled={saving} onClick={() => void archiveSelected()} className="ml-auto inline-flex items-center gap-2 rounded-xl px-3 py-3 text-sm text-muted hover:bg-surface-secondary hover:text-foreground disabled:opacity-50"><Archive size={16} /> Archiver</button>}
               </div>
               {selected && selected.is_public && (
                 <div className="mt-6 rounded-2xl border border-violet-200 bg-gradient-to-br from-violet-50 via-white to-sky-50 p-4 dark:border-violet-900/60 dark:from-violet-950/30 dark:via-surface dark:to-sky-950/20 sm:p-5">
