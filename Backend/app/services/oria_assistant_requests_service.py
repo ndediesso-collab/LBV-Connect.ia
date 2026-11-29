@@ -334,7 +334,7 @@ def list_owner_requests_page(
         escaped = _escape_request_search_term(term)
         filters = [
             f'{field}.ilike."%{escaped}%"'
-            for field in ("customer_name", "customer_phone", "customer_email", "request_type", "summary")
+            for field in ("customer_name", "customer_phone", "customer_email", "request_type", "summary", "access_code")
         ]
         # The assistant name is stored on the assistant, not duplicated on each request.
         try:
@@ -393,6 +393,91 @@ def list_owner_requests_page(
     except Exception as exc:
         logger.exception("ORIA Assistant paginated request search failed")
         raise HTTPException(503, "Impossible de rechercher les demandes pour le moment.") from exc
+
+
+def _assert_after_school_party_request(owner_user_id: str, request_row: dict[str, Any]) -> None:
+    """Keep this event-only workflow away from other ORIA Assistant customers."""
+    assistant_id = request_row.get("assistant_id")
+    assistant = _first(
+        supabase.table("oria_assistants").select("id,name")
+        .eq("id", str(assistant_id or "")).eq("owner_user_id", owner_user_id).limit(1).execute().data
+    )
+    assistant_name = str((assistant or {}).get("name") or "").casefold()
+    if "after school party" not in assistant_name:
+        raise HTTPException(404, "Le contrôle par code est réservé à l’assistant After School Party.")
+
+
+def assign_owner_request_access_code(
+    owner_user_id: str, request_id: str, access_code: str,
+) -> dict[str, Any]:
+    """Store one manually assigned, unique access code for an owner request."""
+    request_uuid = _uuid(request_id, "demande")
+    code = str(access_code or "").strip().upper()
+    if not re.fullmatch(r"[A-Z0-9][A-Z0-9_-]{3,31}", code):
+        raise HTTPException(422, "Le code doit contenir 4 à 32 caractères : lettres, chiffres, tiret ou underscore.")
+
+    existing = _first(
+        supabase.table("oria_assistant_requests").select("id,assistant_id,access_code,access_validated_at")
+        .eq("id", request_uuid).eq("owner_user_id", owner_user_id).limit(1).execute().data
+    )
+    if existing is None:
+        raise HTTPException(404, "Demande introuvable.")
+    _assert_after_school_party_request(owner_user_id, existing)
+    if existing.get("access_validated_at"):
+        raise HTTPException(409, "Cette entrée est déjà validée : le code ne peut plus être modifié.")
+
+    try:
+        row = _first(
+            supabase.table("oria_assistant_requests").update({
+                "access_code": code,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }).eq("id", request_uuid).eq("owner_user_id", owner_user_id)
+            .is_("access_validated_at", "null").select("*").execute().data
+        )
+        if row is None:
+            raise HTTPException(409, "La demande a changé ou son entrée est déjà validée.")
+        return row
+    except HTTPException:
+        raise
+    except Exception as exc:
+        cause = str(exc).lower()
+        if "23505" in cause or "duplicate key" in cause or "oria_assistant_requests_access_code" in cause:
+            raise HTTPException(409, "Ce code est déjà attribué à une autre réservation. Choisis un autre code.") from exc
+        logger.exception("ORIA Assistant access code assignment failed")
+        raise HTTPException(503, "Impossible d'enregistrer le code d'accès pour le moment.") from exc
+
+
+def validate_owner_request_entry(owner_user_id: str, request_id: str) -> dict[str, Any]:
+    """Atomically mark a reservation code as used once."""
+    request_uuid = _uuid(request_id, "demande")
+    existing = _first(
+        supabase.table("oria_assistant_requests").select("id,assistant_id,access_code,access_validated_at")
+        .eq("id", request_uuid).eq("owner_user_id", owner_user_id).limit(1).execute().data
+    )
+    if existing is None:
+        raise HTTPException(404, "Demande introuvable.")
+    _assert_after_school_party_request(owner_user_id, existing)
+    if not existing.get("access_code"):
+        raise HTTPException(409, "Aucun code d'accès n'a été enregistré pour cette réservation.")
+    if existing.get("access_validated_at"):
+        raise HTTPException(409, "Ce code a déjà été utilisé pour valider l'entrée.")
+
+    try:
+        row = _first(
+            supabase.table("oria_assistant_requests").update({
+                "access_validated_at": datetime.now(timezone.utc).isoformat(),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }).eq("id", request_uuid).eq("owner_user_id", owner_user_id)
+            .is_("access_validated_at", "null").select("*").execute().data
+        )
+        if row is None:
+            raise HTTPException(409, "Ce code vient d'être utilisé. Recharge la demande pour vérifier son état.")
+        return row
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("ORIA Assistant entry validation failed")
+        raise HTTPException(503, "Impossible de valider cette entrée pour le moment.") from exc
 
 
 def get_owner_request(owner_user_id: str, request_id: str) -> dict[str, Any]:

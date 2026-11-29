@@ -18,6 +18,8 @@ type AssistantRequest = {
   customer_phone: string;
   customer_email?: string | null;
   customer_details: Record<string, string>;
+  access_code?: string | null;
+  access_validated_at?: string | null;
   status: RequestStatus;
   created_at: string;
   email_delivery?: { status: string; attempt_count: number; sent_at?: string | null } | null;
@@ -62,6 +64,9 @@ export default function AssistantRequestsPage() {
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
   const [savingStatus, setSavingStatus] = useState(false);
+  const [accessCodeInput, setAccessCodeInput] = useState("");
+  const [savingAccessCode, setSavingAccessCode] = useState(false);
+  const [validatingEntry, setValidatingEntry] = useState(false);
   const [error, setError] = useState("");
 
   const api = useCallback(async (path: string, init: RequestInit = {}) => {
@@ -138,7 +143,9 @@ export default function AssistantRequestsPage() {
     setError("");
     try {
       const payload = await api(`/assistant/requests/${encodeURIComponent(item.id)}`);
-      setSelected(payload.request as AssistantRequest);
+      const request = payload.request as AssistantRequest;
+      setSelected(request);
+      setAccessCodeInput(String(request.access_code || ""));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossible de charger cette demande.");
     } finally {
@@ -163,6 +170,44 @@ export default function AssistantRequestsPage() {
       setError(err instanceof Error ? err.message : "Modification du statut impossible.");
     } finally {
       setSavingStatus(false);
+    }
+  };
+
+  const saveAccessCode = async () => {
+    if (!selected || savingAccessCode || selected.access_validated_at) return;
+    setSavingAccessCode(true);
+    setError("");
+    try {
+      const payload = await api(`/assistant/requests/${encodeURIComponent(selected.id)}/access-code`, {
+        method: "PATCH",
+        body: JSON.stringify({ access_code: accessCodeInput }),
+      });
+      const updated = { ...selected, ...(payload.request as AssistantRequest) };
+      setSelected(updated);
+      setAccessCodeInput(String(updated.access_code || ""));
+      setRows((current) => current.map((item) => item.id === updated.id ? { ...item, ...updated } : item));
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Enregistrement du code impossible.");
+    } finally {
+      setSavingAccessCode(false);
+    }
+  };
+
+  const validateEntry = async () => {
+    if (!selected?.access_code || selected.access_validated_at || validatingEntry) return;
+    setValidatingEntry(true);
+    setError("");
+    try {
+      const payload = await api(`/assistant/requests/${encodeURIComponent(selected.id)}/entry/validate`, { method: "POST" });
+      const updated = { ...selected, ...(payload.request as AssistantRequest) };
+      setSelected(updated);
+      setRows((current) => current.map((item) => item.id === updated.id ? { ...item, ...updated } : item));
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Validation de l'entrée impossible.");
+    } finally {
+      setValidatingEntry(false);
     }
   };
 
@@ -204,7 +249,7 @@ export default function AssistantRequestsPage() {
               <label className="grid gap-1.5 text-xs font-medium text-muted">Rechercher une demande
                 <span className="flex items-center gap-2 rounded-xl border border-border bg-background px-3 py-2.5">
                   <Search size={15} className="shrink-0 text-muted" />
-                  <input value={searchInput} onChange={(event) => setSearchInput(event.target.value)} placeholder="Nom, téléphone, e-mail, type ou contenu…" className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted" />
+                  <input value={searchInput} onChange={(event) => setSearchInput(event.target.value)} placeholder="Nom, téléphone, e-mail, code d’accès, type…" className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted" />
                 </span>
               </label>
               <div className="grid gap-3 sm:grid-cols-2">
@@ -236,6 +281,7 @@ export default function AssistantRequestsPage() {
                       <span className="shrink-0 rounded-full border border-border px-2 py-1 text-[10px] font-medium">{STATUS_LABELS[item.status] || item.status}</span>
                     </div>
                     <p className="mt-2 line-clamp-2 text-xs leading-5 text-muted">{item.summary}</p>
+                    {item.access_code && <p className="mt-2 text-xs font-semibold tracking-wide text-foreground">Code : {item.access_code}{item.access_validated_at ? " · Entrée validée" : " · Non utilisé"}</p>}
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[10px] text-muted"><span>{item.assistant_name}</span><span>{dateLabel(item.created_at)}</span></div>
                   </button>
                 ))}
@@ -261,6 +307,41 @@ export default function AssistantRequestsPage() {
                     </select>
                   </label>
                 </div>
+
+                {selected.assistant_name.toLocaleLowerCase("fr").includes("after school party") && <section className="mt-5 rounded-xl border border-border p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h3 className="text-sm font-semibold">Code d’accès à l’événement</h3>
+                      <p className="mt-1 text-xs leading-5 text-muted">Un code unique par réservation. Pour un achat groupé, le code représente toutes les places de cette demande.</p>
+                    </div>
+                    {selected.access_validated_at
+                      ? <span className="rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800">Entrée validée</span>
+                      : <span className="rounded-full border border-border px-2.5 py-1 text-xs font-medium text-muted">En attente</span>}
+                  </div>
+                  <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                    <input
+                      value={accessCodeInput}
+                      onChange={(event) => setAccessCodeInput(event.target.value.toUpperCase())}
+                      disabled={Boolean(selected.access_validated_at) || savingAccessCode}
+                      maxLength={32}
+                      placeholder="Saisir le code unique (4 à 32 caractères)"
+                      aria-label="Code d’accès unique"
+                      className="min-w-0 flex-1 rounded-xl border border-border bg-background px-3 py-2.5 text-sm font-semibold tracking-wider text-foreground outline-none placeholder:font-normal placeholder:tracking-normal"
+                    />
+                    <button type="button" onClick={() => void saveAccessCode()} disabled={savingAccessCode || Boolean(selected.access_validated_at) || accessCodeInput.trim().length < 4} className="inline-flex items-center justify-center gap-2 rounded-xl border border-border px-4 py-2.5 text-xs font-semibold hover:bg-surface-secondary disabled:cursor-not-allowed disabled:opacity-50">
+                      {savingAccessCode ? <LoaderCircle size={14} className="animate-spin" /> : null} Enregistrer le code
+                    </button>
+                  </div>
+                  {selected.access_code && <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-surface-secondary px-3 py-2.5">
+                    <div><p className="text-[10px] font-medium uppercase tracking-wider text-muted">Code enregistré</p><p className="mt-0.5 text-base font-bold tracking-[0.16em]">{selected.access_code}</p></div>
+                    {selected.access_validated_at
+                      ? <p className="text-xs font-medium text-emerald-700">Validé le {dateLabel(selected.access_validated_at)}</p>
+                      : <button type="button" onClick={() => void validateEntry()} disabled={validatingEntry} className="inline-flex items-center justify-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background hover:opacity-90 disabled:opacity-50">
+                          {validatingEntry ? <LoaderCircle size={14} className="animate-spin" /> : null} Valider l’entrée
+                        </button>}
+                  </div>}
+                  <p className="mt-2 text-[11px] leading-5 text-muted">La validation est définitive : un code déjà utilisé ne pourra pas être validé une seconde fois.</p>
+                </section>}
 
                 <div className="mt-5 grid gap-3 sm:grid-cols-2">
                   <div className="rounded-xl border border-border p-3"><p className="text-[11px] font-medium text-muted">Nom du client</p><p className="mt-1 text-sm font-semibold">{selected.customer_name}</p></div>

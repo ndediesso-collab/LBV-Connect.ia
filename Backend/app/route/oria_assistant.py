@@ -36,6 +36,8 @@ from app.services.oria_assistant_requests_service import (
     list_owner_requests,
     list_owner_requests_page,
     update_owner_request_status,
+    assign_owner_request_access_code,
+    validate_owner_request_entry,
 )
 from app.services.oria_assistant_sales_service import (
     create_owner_commercial_sale,
@@ -90,6 +92,11 @@ class VisitorMessagePayload(BaseModel):
 
 class VisitorRequestConfirmationPayload(BaseModel):
     draft_id: UUID
+
+
+class AssistantRequestAccessCodePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    access_code: str = Field(min_length=4, max_length=32)
 
 
 class AssistantRequestStatusPayload(BaseModel):
@@ -257,6 +264,25 @@ def owner_search_assistant_requests(
 @router.get("/requests/{request_id}")
 def owner_get_assistant_request(request_id: UUID, owner_user_id: str = Depends(_owner_headers)):
     return {"success": True, "request": get_owner_request(owner_user_id, str(request_id))}
+
+
+@router.patch("/requests/{request_id}/access-code")
+def owner_assign_assistant_request_access_code(
+    request_id: UUID,
+    payload: AssistantRequestAccessCodePayload,
+    owner_user_id: str = Depends(_owner_headers),
+):
+    request = assign_owner_request_access_code(owner_user_id, str(request_id), payload.access_code)
+    return {"success": True, "request": request}
+
+
+@router.post("/requests/{request_id}/entry/validate")
+def owner_validate_assistant_request_entry(
+    request_id: UUID,
+    owner_user_id: str = Depends(_owner_headers),
+):
+    request = validate_owner_request_entry(owner_user_id, str(request_id))
+    return {"success": True, "request": request}
 
 
 @router.patch("/requests/{request_id}")
