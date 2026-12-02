@@ -10,7 +10,7 @@ alter table public.oria_commerce_invitations
     add constraint oria_commerce_invitations_contact_valid check (
         (contact_type = 'email'
             and contact_normalized = lower(btrim(contact_normalized))
-            and contact_normalized ~ '^[^[:space:]@]+@[^[:space:]@]+\\.[^[:space:]@]+$')
+            and contact_normalized ~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$')
         or (contact_type = 'phone'
             and contact_normalized ~ '^[+][1-9][0-9]{7,14}$')
     );
