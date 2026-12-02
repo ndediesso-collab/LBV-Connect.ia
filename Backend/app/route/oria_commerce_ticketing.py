@@ -78,6 +78,11 @@ def _deliver_ticket_to_whatsapp(user_id: str, event_id: str, order_id: str) -> d
     except CommerceError as exc:
         logger.warning("WhatsApp ticket delivery lookup failed (order_id=%s, status=%s)", order_id, exc.status_code)
         return {"status": "failed", "detail": "Impossible de préparer le billet pour WhatsApp."}
+    except Exception:
+        # The payment is already committed as paid. A delivery issue must not
+        # turn that successful owner action into an HTTP 500 or undo the tickets.
+        logger.exception("Unexpected WhatsApp ticket delivery error (order_id=%s)", order_id)
+        return {"status": "failed", "detail": "Le paiement est confirmé, mais la livraison WhatsApp a échoué."}
 
 
 class EventBody(BaseModel):
