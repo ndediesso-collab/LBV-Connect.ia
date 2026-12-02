@@ -17,6 +17,7 @@ from app.route.free_image_jobs import router as free_image_jobs_router
 from app.route.collaboratif import router as collaboratif_router
 from app.route.oria_commerce import router as oria_commerce_router
 from app.route.oria_commerce_customers import router as oria_commerce_customers_router
+from app.route.oria_commerce_ticketing import router as oria_commerce_ticketing_router, public_router as oria_commerce_public_ticketing_router
 from app.route.collab_profiles import router as collab_profiles_router
 from app.route.collab_recharges import router as collab_recharges_router
 from app.route.collab_private import router as collab_private_router
@@ -191,6 +192,8 @@ app.include_router(collab_share_invites_router)
 app.include_router(collab_push_router)
 app.include_router(oria_commerce_router)
 app.include_router(oria_commerce_customers_router)
+app.include_router(oria_commerce_ticketing_router)
+app.include_router(oria_commerce_public_ticketing_router)
 
 # ORIA 6B2D - Garde des anciennes routes mono-equipe en multi-adhesion.
 # OFF par defaut. Le gate DOIT etre actif avant le DROP INDEX de staging.
