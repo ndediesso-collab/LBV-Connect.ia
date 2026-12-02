@@ -334,7 +334,7 @@ begin
         when p_identity_type in ('email', 'handle') then lower(v_display)
         else v_display
     end;
-    if p_identity_type = 'email' and v_normalized !~ '^[^[:space:]@]+@[^[:space:]@]+.[^[:space:]@]+$' then
+    if p_identity_type = 'email' and v_normalized !~ '^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$' then
         raise exception 'Invalid identity email' using errcode = '22023';
     end if;
     if p_identity_type = 'phone' and v_normalized !~ '^[+][1-9][0-9]{7,14}$' then
