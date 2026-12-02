@@ -12,7 +12,6 @@ from cryptography.fernet import Fernet, InvalidToken
 from fastapi import HTTPException
 
 from app.core.supabase import supabase
-from app.services.oria_assistant_service import _pack_wallet, get_owner_assistant
 from app.services.oria_commerce_service import CommerceError, OriaCommerceService
 
 logger = logging.getLogger("oria.whatsapp.connections")
@@ -108,6 +107,8 @@ def _validate_id(value: object, label: str) -> str:
 
 
 def _check_owner_resources(owner_user_id: str, business_id: str, assistant_id: str) -> dict[str, Any]:
+    from app.services.oria_assistant_service import _pack_wallet, get_owner_assistant
+
     try:
         context = commerce_service.get_context(owner_user_id, business_id)
     except CommerceError as exc:
