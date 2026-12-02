@@ -280,17 +280,24 @@ def start_embedded_signup(
     # Subscribe ORIA's Meta app to the customer's messaging account before activation.
     _meta_request("POST", f"{messaging_id}/subscribed_apps", token=token)
 
-    phone_info: dict[str, Any] = {}
-    try:
-        phone_info = _meta_request(
-            "GET", phone_id,
-            token=token,
-            params={"fields": "display_phone_number,verified_name"},
+    # Do not trust phone_number_id supplied by the browser on its own.
+    # Verify that the exchanged business token can see this phone under the
+    # Messaging Account selected during Embedded Signup.
+    phone_listing = _meta_request(
+        "GET", f"{messaging_id}/phone_numbers",
+        token=token,
+        params={"fields": "id,display_phone_number,verified_name", "limit": 100},
+    )
+    phone_rows = phone_listing.get("data")
+    phone_info = next(
+        (item for item in phone_rows if isinstance(item, dict) and str(item.get("id")) == phone_id),
+        None,
+    ) if isinstance(phone_rows, list) else None
+    if not isinstance(phone_info, dict):
+        raise HTTPException(
+            403,
+            "Meta n'a pas confirmé que ce numéro appartient au compte WhatsApp sélectionné.",
         )
-    except WhatsAppConnectionError:
-        # Signup's session data is sufficient to keep the flow; the display name
-        # is cosmetic and can be refreshed later.
-        logger.info("WhatsApp phone profile lookup skipped after successful signup")
 
     current = get_owner_connection(owner_user_id, business_id)
     payload = {
