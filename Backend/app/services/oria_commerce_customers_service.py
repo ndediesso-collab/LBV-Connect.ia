@@ -93,12 +93,24 @@ class OriaCommerceCustomerService:
         channel = fields.get("source_channel", "manual")
         if channel not in CHANNELS:
             raise CommerceError(422, "Canal d’origine invalide.")
+
+        # Optional form fields arrive as empty strings from the browser.
+        # Normalize them to NULL before calling SQL: company_name has a
+        # non-empty constraint whenever it is not NULL.
+        company_name = fields.get("company_name")
+        if company_name is not None:
+            company_name = str(company_name).strip() or None
+
+        notes = fields.get("notes")
+        if notes is not None:
+            notes = str(notes).strip() or None
+
         return self._object_rpc("oria_commerce_customer_create_v1", {
             "p_user_id": _uuid(user_id, "utilisateur"),
             "p_business_id": _uuid(business_id, "entreprise"),
             "p_display_name": str(fields["display_name"]).strip(),
-            "p_company_name": fields.get("company_name"),
-            "p_notes": fields.get("notes"),
+            "p_company_name": company_name,
+            "p_notes": notes,
             "p_source_channel": channel,
         })
 
