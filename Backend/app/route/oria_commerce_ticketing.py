@@ -86,6 +86,7 @@ class ManualOrderBody(BaseModel):
 
 class ValidatePaymentBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    payment_reference: str | None = Field(default=None, min_length=3, max_length=120)
     note: str | None = Field(default=None, max_length=1000)
 
 
@@ -195,7 +196,11 @@ def validate_order_payment(
     user_id: str = Depends(authenticated_user),
 ):
     # Event ownership is enforced again by the RPC via order.business_id and membership.
-    order = _run(ticketing_service.validate_payment, user_id, str(event_id), str(order_id), body.note)
+    order = _run(
+        ticketing_service.validate_payment,
+        user_id, str(event_id), str(order_id),
+        body.payment_reference, body.note,
+    )
     result = {"order": order}
     result["whatsapp_url"] = ticketing_service.whatsapp_confirmation_url(
         order.get("buyer_phone", ""), order.get("event_title", "votre événement"),
