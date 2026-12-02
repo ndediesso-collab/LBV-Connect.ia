@@ -72,6 +72,11 @@ jobs:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_commerce_c1_foundation.sql
 
+      - name: Apply C1 phone regex hotfix migration
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_commerce_c1_phone_regex_fix.sql
+
       - name: Apply C2 CRM migration
         env:
           PGPASSWORD: postgres
