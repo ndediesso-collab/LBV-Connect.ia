@@ -23,7 +23,6 @@ from app.services.oria_whatsapp_cloud_service import (
     send_whatsapp_pdf,
     whatsapp_cloud_ready,
 )
-from app.services.oria_commerce_ticket_pdf import build_ticket_pdf
 
 
 logger = logging.getLogger("oria.commerce.ticketing")
@@ -54,6 +53,7 @@ def _deliver_ticket_to_whatsapp(user_id: str, event_id: str, order_id: str) -> d
     if not whatsapp_cloud_ready():
         return {"status": "not_configured", "detail": "WhatsApp Cloud API n'est pas encore configurée."}
     try:
+        from app.services.oria_commerce_ticket_pdf import build_ticket_pdf
         payload = ticketing_service.get_order_for_manager(user_id, event_id, order_id)
         order = payload.get("order") or {}
         event = payload.get("event") or {}
