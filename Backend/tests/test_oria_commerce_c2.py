@@ -68,9 +68,25 @@ class CustomerServiceTests(unittest.TestCase):
         self.assertEqual(params["p_user_id"], USER_ID)
         self.assertEqual(params["p_business_id"], BUSINESS_ID)
         self.assertEqual(params["p_display_name"], "Awa")
-        self.assertEqual(params["p_company_name"], " Atelier ")
+        self.assertEqual(params["p_company_name"], "Atelier")
         self.assertEqual(params["p_source_channel"], "whatsapp")
         self.assertEqual(result["id"], CUSTOMER_ID)
+
+    def test_create_customer_normalizes_blank_optional_fields_to_null(self):
+        self.client.responses["oria_commerce_customer_create_v1"] = {
+            "id": CUSTOMER_ID, "business_id": BUSINESS_ID, "display_name": "Orel",
+        }
+        self.crm.create_customer(USER_ID, BUSINESS_ID, {
+            "display_name": " Orel ",
+            "company_name": "   ",
+            "notes": "",
+            "source_channel": "other",
+        })
+        params = self.client.calls[0][1]
+        self.assertEqual(params["p_display_name"], "Orel")
+        self.assertIsNone(params["p_company_name"])
+        self.assertIsNone(params["p_notes"])
+        self.assertEqual(params["p_source_channel"], "other")
 
     def test_search_and_status_are_passed_to_tenant_scoped_rpc(self):
         self.client.responses["oria_commerce_customer_list_v1"] = [{"id": CUSTOMER_ID}]
