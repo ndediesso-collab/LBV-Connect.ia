@@ -56,12 +56,15 @@ def verify_webhook_signature(raw_body: bytes, signature: str | None, app_secret:
 
 
 def normalize_whatsapp_recipient(value: str) -> str:
-    digits = re.sub(r"\D", "", str(value or ""))
+    digits = re.sub(r"\\D", "", str(value or ""))
+    # ORIA's initial ticketing market is Gabon. Accept the common local format
+    # (e.g. 077xxxxxx) and convert it to an international destination.
+    default_country = re.sub(r"\\D", "", _env("ORIA_WHATSAPP_DEFAULT_COUNTRY_CODE", "241"))
+    if digits.startswith("0") and 8 <= len(digits) <= 10 and 1 <= len(default_country) <= 4:
+        digits = default_country + digits
     if not 8 <= len(digits) <= 15 or digits.startswith("0"):
         raise WhatsAppCloudError("Le numéro WhatsApp du client doit être au format international.")
     return digits
-
-
 def _graph_url(path: str) -> str:
     return f"https://graph.facebook.com/{graph_api_version()}/{path.lstrip('/')}"
 
@@ -222,6 +225,8 @@ def _whatsapp_session(assistant: Mapping[str, Any], phone_number_id: str, wa_id:
     try:
         created = start_visitor_conversation(assistant, visitor_token=visitor_token)
         return str(created["conversation_id"]), visitor_token
+    except HTTPException:
+        raise
     except Exception as exc:
         # Concurrent first messages may race to insert the same stable session.
         try:
@@ -265,10 +270,21 @@ def process_whatsapp_incoming_message(
         logger.warning("Ignoring WhatsApp message for an unconfigured phone number id")
         return
     assistant = get_public_assistant_for_generation(slug)
-    conversation_id, visitor_token = _whatsapp_session(assistant, phone_number_id, wa_id)
+    try:
+        conversation_id, visitor_token = _whatsapp_session(assistant, phone_number_id, wa_id)
+    except HTTPException as exc:
+        if exc.status_code in {402, 403}:
+            send_whatsapp_text(
+                wa_id,
+                "L'assistant IA de cette entreprise n'est pas disponible avec sa configuration actuelle. "
+                "Vous pouvez utiliser le formulaire de réservation ou contacter directement l'organisateur.",
+                phone_number_id=phone_number_id,
+            )
+            return
+        raise
     clean = str(message_text or "").strip()
     if not clean:
-        send_whatsapp_text(wa_id, "Je peux traiter les messages écrits pour le moment. Décris-moi ce dont tu as besoin.")
+        send_whatsapp_text(wa_id, "Je peux traiter les messages écrits pour le moment. Décris-moi ce dont tu as besoin.", phone_number_id=phone_number_id)
         return
 
     command = re.sub(r"[^a-zà-ÿ]", "", clean.casefold())
