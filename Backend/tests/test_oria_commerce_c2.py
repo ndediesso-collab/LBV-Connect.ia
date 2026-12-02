@@ -279,6 +279,10 @@ class CustomerSqlContractTests(unittest.TestCase):
         self.assertIn("where is_primary = true", self.sql)
         self.assertIn("identifiers across channels are never auto-merged", self.sql)
 
+    def test_phone_identity_regex_uses_postgresql_literal_plus_character_class(self):
+        self.assertIn("v_normalized !~ '^[+][1-9]", self.sql)
+        self.assertNotIn("v_normalized !~ '^+[1-9]", self.sql)
+
     def test_activity_history_is_tenant_scoped_and_paged(self):
         body = self.function("oria_commerce_customer_activities_list_v1")
         self.assertIn("limit p_limit offset p_offset", body)
