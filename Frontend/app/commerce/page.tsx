@@ -8,7 +8,6 @@ import {
   Check,
   Clock3,
   Globe,
-  Instagram,
   LoaderCircle,
   Mail,
   MessageCircle,
@@ -124,7 +123,7 @@ function formatDate(value?: string | null) {
 
 function channelIcon(channel: string) {
   if (channel === "whatsapp") return <MessageCircle size={15} />;
-  if (channel === "instagram") return <Instagram size={15} />;
+  if (channel === "instagram") return <span className="text-xs font-bold" aria-label="Instagram">@</span>;
   if (channel === "email") return <Mail size={15} />;
   if (channel === "web") return <Globe size={15} />;
   return <UserRound size={15} />;
