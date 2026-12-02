@@ -29,13 +29,17 @@ jobs:
       - name: Install minimal HTTP route test dependencies
         run: python -m pip install fastapi==0.136.0 httpx==0.28.1 pydantic==2.12.5
 
-      - name: Run C1 and C2 offline regression tests
+      - name: Run Commerce offline regression tests
         working-directory: Backend
         run: python -m unittest discover -s tests -p "test_oria_commerce_c*.py" -v
 
-      - name: Compile ticketing API and PDF modules
+      - name: Run WhatsApp Cloud API offline tests
         working-directory: Backend
-        run: python -m py_compile app/route/oria_commerce_ticketing.py app/services/oria_commerce_ticketing_service.py app/services/oria_commerce_ticket_pdf.py
+        run: python -m unittest discover -s tests -p "test_oria_whatsapp_cloud.py" -v
+
+      - name: Compile ticketing, assistant and WhatsApp modules
+        working-directory: Backend
+        run: python -m py_compile app/route/oria_commerce_ticketing.py app/services/oria_commerce_ticketing_service.py app/services/oria_commerce_ticket_pdf.py app/route/oria_whatsapp.py app/services/oria_whatsapp_cloud_service.py app/services/oria_assistant_service.py
 
       - name: Compile opt-in Supabase integration test
         working-directory: Backend
