@@ -259,7 +259,8 @@ begin
     if coalesce(p_set_notes, false) and p_notes is not null and char_length(p_notes) > 4000 then
         raise exception 'Invalid customer notes' using errcode = '22023';
     end if;
-    if coalesce(p_set_status, false) and p_status not in ('lead', 'customer', 'inactive', 'archived') then
+    if coalesce(p_set_status, false) and
+       (p_status is null or p_status not in ('lead', 'customer', 'inactive', 'archived')) then
         raise exception 'Invalid customer status' using errcode = '22023';
     end if;
 
