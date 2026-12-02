@@ -124,7 +124,7 @@ export default function TicketingEventPage() {
     formEvent.preventDefault();
     setBusy(true); setError(""); setNotice("");
     try {
-      const result = await api<{ order: Order; whatsapp_url?: string }>(`/commerce/events/${eventId}/orders/manual`, {
+      const result = await api<{ order: Order; whatsapp_url?: string; delivery?: { status: string; detail?: string } }>(`/commerce/events/${eventId}/orders/manual`, {
         method: "POST",
         body: JSON.stringify({
           ...saleForm,
@@ -133,9 +133,14 @@ export default function TicketingEventPage() {
       });
       setShowManualForm(false);
       setSaleForm({ ticket_type_id: types[0]?.id || "", quantity: "1", buyer_name: "", buyer_phone: "", payment_method: "cash", payment_note: "" });
-      setNotice(result.order.payment_status === "paid" ? "Vente enregistrée et billets émis." : "Commande enregistrée. Elle reste en attente de vérification.");
+      const deliveryStatus = result.delivery?.status;
+      setNotice(result.order.payment_status !== "paid"
+        ? "Commande enregistrée. Elle reste en attente de vérification."
+        : deliveryStatus === "sent"
+          ? "Vente enregistrée. Les billets sont émis et envoyés sur WhatsApp."
+          : "Vente enregistrée et billets émis. L'envoi WhatsApp automatique n'a pas abouti ; utilise le lien de secours.");
       await load();
-      if (result.whatsapp_url) window.open(result.whatsapp_url, "_blank", "noopener,noreferrer");
+      if (result.whatsapp_url && deliveryStatus !== "sent") window.open(result.whatsapp_url, "_blank", "noopener,noreferrer");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossible d'enregistrer la vente.");
     } finally { setBusy(false); }
@@ -161,16 +166,21 @@ export default function TicketingEventPage() {
     }
     setBusy(true); setError(""); setNotice("");
     try {
-      const result = await api<{ order: Order; whatsapp_url: string }>(`/commerce/events/${eventId}/orders/${order.id}/validate-payment`, {
+      const result = await api<{ order: Order; whatsapp_url: string; delivery?: { status: string; detail?: string } }>(`/commerce/events/${eventId}/orders/${order.id}/validate-payment`, {
         method: "POST",
         body: JSON.stringify({
           payment_reference: paymentReference || null,
           note: "Encaissement vérifié par l'organisateur.",
         }),
       });
-      setNotice("Paiement confirmé. Les billets QR sont émis.");
+      const deliveryStatus = result.delivery?.status;
+      setNotice(deliveryStatus === "sent"
+        ? "Paiement confirmé. Les billets QR sont émis et envoyés automatiquement sur WhatsApp."
+        : deliveryStatus === "not_configured"
+          ? "Paiement confirmé et billets émis. Connecte WhatsApp Cloud API pour activer la livraison automatique."
+          : "Paiement confirmé et billets émis. L'envoi automatique WhatsApp n'a pas abouti ; le lien manuel va s'ouvrir.");
       await load();
-      if (result.whatsapp_url) window.open(result.whatsapp_url, "_blank", "noopener,noreferrer");
+      if (result.whatsapp_url && deliveryStatus !== "sent") window.open(result.whatsapp_url, "_blank", "noopener,noreferrer");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossible de confirmer le paiement.");
     } finally { setBusy(false); }
