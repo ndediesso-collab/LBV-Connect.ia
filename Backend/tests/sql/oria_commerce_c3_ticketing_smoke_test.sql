@@ -87,12 +87,16 @@ begin
     if v_submitted ->> 'payment_status' <> 'payment_submitted' then
         raise exception 'Payment reference was not submitted';
     end if;
+    if v_submitted ->> 'payment_reference' <> 'AIR-REF-123456' then
+        raise exception 'Submitted Airtel reference was not persisted';
+    end if;
     if v_submitted ? 'access_token_sha256' then
         raise exception 'Payment submission response must not expose access-token hash';
     end if;
 
     select public.oria_commerce_order_validate_payment_v1(
-        v_owner, v_event_id, v_order_id, 'Airtel Money vérifié dans le compte marchand'
+        v_owner, v_event_id, v_order_id, null,
+        'Airtel Money vérifié dans le compte marchand'
     ) into v_confirmed;
     if v_confirmed ->> 'payment_status' <> 'paid' then
         raise exception 'Manual payment validation did not mark the order paid';
