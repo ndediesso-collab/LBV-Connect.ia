@@ -35,12 +35,16 @@ def graph_api_version() -> str:
 def public_signup_config() -> dict[str, str | bool]:
     app_id = _env("ORIA_WHATSAPP_META_APP_ID")
     config_id = _env("ORIA_WHATSAPP_META_CONFIG_ID")
+    try:
+        _fernet()
+        encryption_ready = True
+    except WhatsAppConnectionError:
+        encryption_ready = False
     ready = bool(
-        app_id and config_id
+        app_id and config_id and encryption_ready
         and _env("ORIA_WHATSAPP_APP_SECRET")
         and _env("ORIA_WHATSAPP_WEBHOOK_VERIFY_TOKEN")
         and _env("ORIA_WHATSAPP_SESSION_SECRET")
-        and _env("ORIA_WHATSAPP_TOKEN_ENCRYPTION_KEY")
     )
     return {
         "ready": ready,
