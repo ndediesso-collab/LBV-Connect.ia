@@ -35,8 +35,15 @@ def graph_api_version() -> str:
 def public_signup_config() -> dict[str, str | bool]:
     app_id = _env("ORIA_WHATSAPP_META_APP_ID")
     config_id = _env("ORIA_WHATSAPP_META_CONFIG_ID")
+    ready = bool(
+        app_id and config_id
+        and _env("ORIA_WHATSAPP_APP_SECRET")
+        and _env("ORIA_WHATSAPP_WEBHOOK_VERIFY_TOKEN")
+        and _env("ORIA_WHATSAPP_SESSION_SECRET")
+        and _env("ORIA_WHATSAPP_TOKEN_ENCRYPTION_KEY")
+    )
     return {
-        "ready": bool(app_id and config_id),
+        "ready": ready,
         "app_id": app_id,
         "config_id": config_id,
         "graph_version": graph_api_version(),
@@ -144,6 +151,34 @@ def _public_row(row: Mapping[str, Any] | None) -> dict[str, Any] | None:
     }
 
 
+
+def _is_token_expired(row: Mapping[str, Any]) -> bool:
+    raw = row.get("token_expires_at")
+    if not raw:
+        return False
+    try:
+        expires = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        return expires <= datetime.now(timezone.utc)
+    except ValueError:
+        return True
+
+
+def _deactivate_expired_connection(row: Mapping[str, Any]) -> None:
+    connection_id = str(row.get("id") or "")
+    if not connection_id:
+        return
+    try:
+        supabase.table(TABLE).update({
+            "status": "disconnected",
+            "access_token_encrypted": "",
+            "connected_at": None,
+        }).eq("id", connection_id).eq("status", "connected").execute()
+    except Exception:
+        logger.exception("Failed to deactivate expired WhatsApp connection")
+
+
 def get_owner_connection(owner_user_id: str, business_id: str) -> dict[str, Any] | None:
     response = (
         supabase.table(TABLE).select(
@@ -154,7 +189,12 @@ def get_owner_connection(owner_user_id: str, business_id: str) -> dict[str, Any]
     )
     rows = getattr(response, "data", None)
     row = rows[0] if isinstance(rows, list) and rows else None
-    return row if isinstance(row, dict) else None
+    if not isinstance(row, dict):
+        return None
+    if row.get("status") == "connected" and _is_token_expired(row):
+        _deactivate_expired_connection(row)
+        return {**row, "status": "disconnected", "access_token_encrypted": ""}
+    return row
 
 
 def get_connection_for_phone(phone_number_id: str) -> dict[str, Any] | None:
@@ -222,6 +262,8 @@ def start_embedded_signup(
     token = str(exchange.get("access_token") or "").strip()
     if not token:
         raise WhatsAppConnectionError("Meta n'a pas retourné l'autorisation WhatsApp.")
+    if isinstance(exchange.get("expires_in"), (int, float)) and int(exchange["expires_in"]) <= 0:
+        raise WhatsAppConnectionError("Meta a retourné une autorisation déjà expirée. Recommence la connexion.")
     expires_in = exchange.get("expires_in")
     token_expires_at = None
     try:
