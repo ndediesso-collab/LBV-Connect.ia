@@ -128,7 +128,7 @@ begin
             '+24106000888', null, 'moov_money', repeat('d',64)
         );
         raise exception using errcode = 'P0001', message = 'Ticket inventory unexpectedly oversold';
-    exception when check_violation then
+    exception when sqlstate '22023' then
         null;
     end;
 
