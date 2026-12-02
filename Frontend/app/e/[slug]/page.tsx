@@ -25,7 +25,7 @@ type PublicOrder = {
   };
   event: { title: string; venue: string; starts_at: string; timezone: string };
   ticket_type: { name: string };
-  tickets: Array<{ id: string; ticket_code: string; status: string }>;
+  tickets: Array<{ id: string; ticket_code: string; holder_name: string; status: string }>;
 };
 
 function dateLabel(value: string) {
