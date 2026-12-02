@@ -12,6 +12,9 @@ declare
     v_event_id uuid;
     v_type jsonb;
     v_type_id uuid;
+    v_manual_type_id uuid;
+    v_manual_order_id uuid;
+    v_payment_denied boolean := false;
     v_public_event jsonb;
     v_order jsonb;
     v_order_id uuid;
@@ -55,6 +58,53 @@ begin
       into v_event;
     if v_event ->> 'status' <> 'published' then
         raise exception 'Event did not publish';
+    end if;
+
+    select public.oria_commerce_ticket_type_create_v1(
+        v_owner, v_event_id, 'Vente équipe', null, 3500, 2
+    ) into v_type;
+    v_manual_type_id := (v_type ->> 'id')::uuid;
+
+    -- A manual mobile-money sale stores the supplied transaction reference.
+    select public.oria_commerce_order_create_manual_v1(
+        v_owner, v_event_id, v_manual_type_id, 1, 'Vente équipe Airtel',
+        '+24106000501', 'airtel_money', 'AIR-MANUAL-REF-01'
+    ) into v_order;
+    v_manual_order_id := (v_order ->> 'id')::uuid;
+    if v_order ->> 'payment_status' <> 'payment_submitted'
+       or v_order ->> 'payment_reference' <> 'AIR-MANUAL-REF-01' then
+        raise exception 'Manual Airtel sale must persist its transaction reference';
+    end if;
+    select public.oria_commerce_order_validate_payment_v1(
+        v_owner, v_event_id, v_manual_order_id, null, 'Encaissement Airtel vérifié'
+    ) into v_confirmed;
+    if v_confirmed ->> 'payment_status' <> 'paid' then
+        raise exception 'Manual Airtel sale must validate using its stored reference';
+    end if;
+
+    -- A mobile-money payment without a reference must not be confirmed.
+    select public.oria_commerce_order_create_manual_v1(
+        v_owner, v_event_id, v_manual_type_id, 1, 'Vente équipe Moov',
+        '+24106000502', 'moov_money', null
+    ) into v_order;
+    v_manual_order_id := (v_order ->> 'id')::uuid;
+    begin
+        perform public.oria_commerce_order_validate_payment_v1(
+            v_owner, v_event_id, v_manual_order_id, null, 'Tentative sans référence'
+        );
+        raise exception using errcode = 'P0001', message = 'Mobile money payment validated without a transaction reference';
+    exception when sqlstate '22023' then
+        v_payment_denied := true;
+    end;
+    if not v_payment_denied then
+        raise exception 'Airtel/Moov reference requirement check failed';
+    end if;
+    select public.oria_commerce_order_validate_payment_v1(
+        v_owner, v_event_id, v_manual_order_id, 'MOOV-MANUAL-REF-02', 'Encaissement Moov vérifié'
+    ) into v_confirmed;
+    if v_confirmed ->> 'payment_status' <> 'paid'
+       or v_confirmed ->> 'payment_reference' <> 'MOOV-MANUAL-REF-02' then
+        raise exception 'Moov sale must validate only after reference is recorded';
     end if;
 
     select public.oria_commerce_event_public_get_v1('c3-ticketing-smoke')
