@@ -643,19 +643,24 @@ begin
     insert into public.oria_commerce_ticket_orders (
         business_id,event_id,ticket_type_id,reference,buyer_name,buyer_phone,
         quantity,unit_price,total_amount,currency,payment_method,payment_status,
-        payment_note,source,created_by_user_id,expires_at
+        payment_reference,payment_note,source,created_by_user_id,expires_at
     ) values (
         v_event.business_id,v_event.id,v_type.id,v_reference,btrim(p_buyer_name),btrim(p_buyer_phone),
         p_quantity,v_type.unit_price,v_type.unit_price*p_quantity,v_event.currency,
-        p_payment_method,'pending_payment',nullif(btrim(p_payment_note),''),'manual',p_user_id,
-        now()+interval '24 hours'
+        p_payment_method,
+        case when p_payment_method in ('airtel_money','moov_money') and nullif(btrim(p_payment_note),'') is not null
+             then 'payment_submitted' else 'pending_payment' end,
+        case when p_payment_method in ('airtel_money','moov_money') then nullif(btrim(p_payment_note),'') else null end,
+        case when p_payment_method in ('airtel_money','moov_money') then null else nullif(btrim(p_payment_note),'') end,
+        'manual',p_user_id,now()+interval '24 hours'
     ) returning * into v_order;
     return (to_jsonb(v_order) - ARRAY['access_token_sha256']) || jsonb_build_object('ticket_type_name',v_type.name,'event_title',v_event.title);
 end;
 $function$;
 
 create or replace function public.oria_commerce_order_validate_payment_v1(
-    p_user_id uuid, p_event_id uuid, p_order_id uuid, p_payment_note text
+    p_user_id uuid, p_event_id uuid, p_order_id uuid,
+    p_payment_reference text, p_payment_note text
 ) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
 as $function$
 declare
@@ -663,6 +668,7 @@ declare
     v_role text;
     v_tickets jsonb;
     v_index integer;
+    v_reference text;
     v_ticket public.oria_commerce_tickets%rowtype;
 begin
     select * into v_order from public.oria_commerce_ticket_orders o where o.id = p_order_id for update;
@@ -675,6 +681,13 @@ begin
     if v_order.payment_status in ('cancelled','refunded','expired','rejected') then
         raise exception 'Order cannot be confirmed in its current state' using errcode = '55000';
     end if;
+    v_reference := nullif(btrim(coalesce(p_payment_reference, v_order.payment_reference)), '');
+    if v_order.payment_method in ('airtel_money','moov_money') and v_reference is null then
+        raise exception 'Airtel/Moov payment reference is required before confirmation' using errcode = '22023';
+    end if;
+    if v_reference is not null and char_length(v_reference) not between 3 and 120 then
+        raise exception 'Invalid payment reference' using errcode = '22023';
+    end if;
     if v_order.payment_status <> 'paid' then
         if v_order.expires_at is not null and v_order.expires_at < now() then
             update public.oria_commerce_ticket_orders set payment_status = 'expired', updated_at = now()
@@ -684,6 +697,7 @@ begin
         update public.oria_commerce_ticket_orders set
             payment_status = 'paid', paid_at = now(),
             verified_by_user_id = p_user_id,
+            payment_reference = v_reference,
             payment_note = coalesce(nullif(btrim(p_payment_note),''), payment_note),
             updated_at = now()
         where id = v_order.id returning * into v_order;
@@ -859,7 +873,7 @@ revoke all on function public.oria_commerce_public_order_create_v1(text,uuid,int
 revoke all on function public.oria_commerce_public_order_submit_payment_v1(text,text,text) from public, anon, authenticated;
 revoke all on function public.oria_commerce_order_list_v1(uuid,uuid) from public, anon, authenticated;
 revoke all on function public.oria_commerce_order_create_manual_v1(uuid,uuid,uuid,integer,text,text,text,text) from public, anon, authenticated;
-revoke all on function public.oria_commerce_order_validate_payment_v1(uuid,uuid,uuid,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_order_validate_payment_v1(uuid,uuid,uuid,text,text) from public, anon, authenticated;
 revoke all on function public.oria_commerce_order_get_v1(uuid,uuid,uuid) from public, anon, authenticated;
 revoke all on function public.oria_commerce_order_reject_payment_v1(uuid,uuid,uuid,text) from public, anon, authenticated;
 revoke all on function public.oria_commerce_public_order_get_v1(text) from public, anon, authenticated;
@@ -877,7 +891,7 @@ grant execute on function public.oria_commerce_public_order_create_v1(text,uuid,
 grant execute on function public.oria_commerce_public_order_submit_payment_v1(text,text,text) to service_role;
 grant execute on function public.oria_commerce_order_list_v1(uuid,uuid) to service_role;
 grant execute on function public.oria_commerce_order_create_manual_v1(uuid,uuid,uuid,integer,text,text,text,text) to service_role;
-grant execute on function public.oria_commerce_order_validate_payment_v1(uuid,uuid,uuid,text) to service_role;
+grant execute on function public.oria_commerce_order_validate_payment_v1(uuid,uuid,uuid,text,text) to service_role;
 grant execute on function public.oria_commerce_order_get_v1(uuid,uuid,uuid) to service_role;
 grant execute on function public.oria_commerce_order_reject_payment_v1(uuid,uuid,uuid,text) to service_role;
 grant execute on function public.oria_commerce_public_order_get_v1(text) to service_role;
