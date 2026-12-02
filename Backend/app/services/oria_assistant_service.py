@@ -551,7 +551,7 @@ def send_visitor_message(
     trusted_phone = str(trusted_visitor_phone or "").strip()
     if trusted_phone and re.fullmatch(r"\+[1-9][0-9]{7,14}", trusted_phone):
         system_instructions += (
-            "\\n\\nContexte de canal fiable : le client écrit depuis le numéro WhatsApp "
+            "\n\nContexte de canal fiable : le client écrit depuis le numéro WhatsApp "
             + trusted_phone
             + ". Utilise ce numéro comme numéro de contact confirmé dans une demande, "
               "sans demander au client de le ressaisir. Ne le modifie pas."
