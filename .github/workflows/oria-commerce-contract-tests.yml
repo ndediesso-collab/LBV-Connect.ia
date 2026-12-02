@@ -28,3 +28,51 @@ jobs:
       - name: Run C1 and C2 offline regression tests
         working-directory: Backend
         run: python -m unittest discover -s tests -p "test_oria_commerce_c*.py" -v
+
+  commerce-sql-migrations:
+    name: Validate C1 and C2 migrations on isolated PostgreSQL
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: oria_commerce_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d oria_commerce_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare minimal Supabase auth schema
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 <<'SQL'
+          create role anon nologin;
+          create role authenticated nologin;
+          create role service_role nologin;
+          create schema auth;
+          create table auth.users (
+              id uuid primary key,
+              email text,
+              email_confirmed_at timestamptz,
+              phone text,
+              phone_confirmed_at timestamptz
+          );
+          SQL
+
+      - name: Apply C1 foundation migration
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_commerce_c1_foundation.sql
+
+      - name: Apply C2 CRM migration
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_commerce_c2_customers.sql
