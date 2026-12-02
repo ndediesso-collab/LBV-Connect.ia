@@ -296,7 +296,7 @@ class CustomerSqlContractTests(unittest.TestCase):
         self.assertIn("oria_commerce_customers_router", self.main)
 
     def test_c2_migration_is_additive_and_does_not_touch_existing_modules(self):
-        self.assertTrue(self.sql.startswith("-- ORIA Commerce C2"))
+        self.assertTrue(self.sql.startswith("-- oria commerce c2"))
         self.assertNotIn("drop table", self.sql)
         self.assertNotIn("drop column", self.sql)
         self.assertNotIn("oria_collab_", self.sql)
