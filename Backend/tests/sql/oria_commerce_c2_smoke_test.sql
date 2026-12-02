@@ -122,11 +122,6 @@ $commerce_smoke$;
 
 do $commerce_acl$
 begin
-    if not has_table_privilege('anon', 'public.oria_commerce_customers', 'select')
-       or not has_table_privilege('authenticated', 'public.oria_commerce_customers', 'select') then
-        -- The negated checks below are expected; this branch is deliberately unreachable.
-        null;
-    end if;
     if has_table_privilege('anon', 'public.oria_commerce_customers', 'select')
        or has_table_privilege('authenticated', 'public.oria_commerce_customers', 'select')
        or has_table_privilege('service_role', 'public.oria_commerce_customers', 'select') then
