@@ -121,8 +121,8 @@ begin
 
     select public.oria_commerce_event_public_get_v1('c3-ticketing-smoke')
       into v_public_event;
-    if jsonb_array_length(v_public_event -> 'ticket_types') <> 1 then
-        raise exception 'Public event must expose its active ticket types';
+    if jsonb_array_length(v_public_event -> 'ticket_types') <> 2 then
+        raise exception 'Public event must expose all active ticket types';
     end if;
     if v_public_event ? 'created_by_user_id' or v_public_event ? 'business_id' then
         raise exception 'Public event response must not expose internal user/business IDs';
