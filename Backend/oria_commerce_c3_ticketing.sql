@@ -422,21 +422,43 @@ begin
     select * into v_event from public.oria_commerce_events e
      where e.slug = p_slug and e.status = 'published';
     if not found then raise exception 'Event unavailable' using errcode = 'P0002'; end if;
-    select (to_jsonb(v_event) - ARRAY['business_id','created_by_user_id']) || jsonb_build_object('ticket_types', coalesce((
-        select jsonb_agg(
-            to_jsonb(t) || jsonb_build_object('available', greatest(
-                t.quantity_total - coalesce((
-                    select sum(o.quantity) from public.oria_commerce_ticket_orders o
-                     where o.ticket_type_id = t.id
-                       and o.payment_status in ('pending_payment', 'payment_submitted', 'paid')
-                       and (o.payment_status = 'paid' or o.expires_at > now())
-                ),0),0
-            ))
-            order by t.unit_price, t.created_at
-        )
-        from public.oria_commerce_ticket_types t
-        where t.event_id = v_event.id and t.is_active = true
-    ), '[]'::jsonb)) into v_result;
+    select jsonb_build_object(
+        'id', v_event.id,
+        'slug', v_event.slug,
+        'title', v_event.title,
+        'description', v_event.description,
+        'venue', v_event.venue,
+        'starts_at', v_event.starts_at,
+        'ends_at', v_event.ends_at,
+        'timezone', v_event.timezone,
+        'currency', v_event.currency,
+        'sales_open_at', v_event.sales_open_at,
+        'sales_close_at', v_event.sales_close_at,
+        'airtel_money_number', v_event.airtel_money_number,
+        'moov_money_number', v_event.moov_money_number,
+        'payment_instructions', v_event.payment_instructions,
+        'ticket_types', coalesce((
+            select jsonb_agg(
+                jsonb_build_object(
+                    'id', t.id,
+                    'name', t.name,
+                    'description', t.description,
+                    'unit_price', t.unit_price,
+                    'available', greatest(
+                        t.quantity_total - coalesce((
+                            select sum(o.quantity) from public.oria_commerce_ticket_orders o
+                             where o.ticket_type_id = t.id
+                               and o.payment_status in ('pending_payment', 'payment_submitted', 'paid')
+                               and (o.payment_status = 'paid' or o.expires_at > now())
+                        ),0),0
+                    )
+                )
+                order by t.unit_price, t.created_at
+            )
+            from public.oria_commerce_ticket_types t
+            where t.event_id = v_event.id and t.is_active = true
+        ), '[]'::jsonb)
+    ) into v_result;
     return v_result;
 end;
 $function$;
@@ -533,7 +555,18 @@ begin
         p_payment_method, 'pending_payment', 'web', now() + interval '30 minutes'
     ) returning * into v_order;
 
-    return (to_jsonb(v_order) - ARRAY['access_token_sha256','verified_by_user_id','created_by_user_id']) || jsonb_build_object(
+    return jsonb_build_object(
+        'id', v_order.id,
+        'reference', v_order.reference,
+        'buyer_name', v_order.buyer_name,
+        'buyer_phone', v_order.buyer_phone,
+        'quantity', v_order.quantity,
+        'unit_price', v_order.unit_price,
+        'total_amount', v_order.total_amount,
+        'currency', v_order.currency,
+        'payment_method', v_order.payment_method,
+        'payment_status', v_order.payment_status,
+        'expires_at', v_order.expires_at,
         'event_title', v_event.title,
         'ticket_type_name', v_type.name,
         'airtel_money_number', v_event.airtel_money_number,
@@ -572,7 +605,14 @@ begin
         expires_at = now() + interval '24 hours',
         updated_at = now()
     where id = v_order.id returning * into v_order;
-    return to_jsonb(v_order) - ARRAY['access_token_sha256'];
+    return jsonb_build_object(
+        'id', v_order.id,
+        'reference', v_order.reference,
+        'payment_status', v_order.payment_status,
+        'payment_reference', v_order.payment_reference,
+        'payment_submitted_at', v_order.payment_submitted_at,
+        'expires_at', v_order.expires_at
+    );
 end;
 $function$;
 
