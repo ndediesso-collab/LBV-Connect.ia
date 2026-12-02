@@ -16,18 +16,6 @@ from typing import Any, Mapping
 import httpx
 from fastapi import HTTPException
 
-from app.core.supabase import supabase
-from app.services.oria_assistant_service import (
-    get_public_assistant_for_generation,
-    send_visitor_message,
-    start_visitor_conversation,
-)
-from app.services.oria_assistant_requests_service import (
-    cancel_visitor_request_draft,
-    confirm_visitor_request,
-    visitor_pending_request,
-)
-
 logger = logging.getLogger("oria.whatsapp.cloud")
 
 
@@ -207,6 +195,9 @@ def send_whatsapp_pdf(
 
 def _whatsapp_session(assistant: Mapping[str, Any], phone_number_id: str, wa_id: str) -> tuple[str, str]:
     """Return a stable visitor token and conversation for this assistant + WA sender."""
+    from app.core.supabase import supabase
+    from app.services.oria_assistant_service import start_visitor_conversation
+
     secret = _env("ORIA_WHATSAPP_SESSION_SECRET")
     if not secret:
         raise HTTPException(503, "La clé de session WhatsApp ORIA n'est pas configurée.")
@@ -256,6 +247,16 @@ def process_whatsapp_incoming_message(
     message_text: str,
 ) -> None:
     """Process one signed Meta inbound message through the shared ORIA Assistant."""
+    from app.services.oria_assistant_service import (
+        get_public_assistant_for_generation,
+        send_visitor_message,
+    )
+    from app.services.oria_assistant_requests_service import (
+        cancel_visitor_request_draft,
+        confirm_visitor_request,
+        visitor_pending_request,
+    )
+
     slug = _env("ORIA_WHATSAPP_ASSISTANT_SLUG")
     if not slug:
         raise WhatsAppCloudError("Aucun assistant ORIA n'est associé au numéro WhatsApp.")
