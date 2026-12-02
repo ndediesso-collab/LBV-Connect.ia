@@ -90,7 +90,10 @@ function ensureFacebookSdk(appId: string, graphVersion: string): Promise<void> {
   }
   if (!facebookSdkPromise) {
     facebookSdkPromise = new Promise<void>((resolve, reject) => {
-      const timeout = window.setTimeout(() => reject(new Error("Meta ne répond pas. Recharge la page puis réessaie.")), 15000);
+      const timeout = window.setTimeout(() => {
+        facebookSdkPromise = null;
+        reject(new Error("Meta ne répond pas. Recharge la page puis réessaie."));
+      }, 15000);
       window.fbAsyncInit = () => {
         window.clearTimeout(timeout);
         if (!window.FB) {
@@ -252,7 +255,8 @@ function WhatsAppBusinessPanel({
       setConfig(configPayload as WhatsAppSignupConfig);
       const businessRows = businessPayload.businesses;
       const rows = Array.isArray(businessRows)
-        ? (businessRows as CommerceBusinessOption[]).filter(row => row.member_role === "owner")
+        ? (businessRows as (CommerceBusinessOption & { archived_at?: string | null })[])
+            .filter(row => row.member_role === "owner" && !row.archived_at)
         : [];
       setBusinesses(rows);
       setBusinessId(current => current && rows.some(row => row.id === current) ? current : rows[0]?.id || "");
