@@ -16,7 +16,6 @@ from app.services.oria_commerce_service import (
     CommerceError,
     verify_supabase_access_token,
 )
-from app.services.oria_commerce_ticket_pdf import build_ticket_pdf
 from app.services.oria_commerce_ticketing_service import OriaCommerceTicketingService
 
 
@@ -191,9 +190,7 @@ def validate_order_payment(
     user_id: str = Depends(authenticated_user),
 ):
     # Event ownership is enforced again by the RPC via order.business_id and membership.
-    order = _run(ticketing_service.validate_payment, user_id, str(order_id), body.note)
-    if str(order.get("event_id")) != str(event_id):
-        raise HTTPException(status_code=404, detail="Commande introuvable pour cet événement.")
+    order = _run(ticketing_service.validate_payment, user_id, str(event_id), str(order_id), body.note)
     result = {"order": order}
     result["whatsapp_url"] = ticketing_service.whatsapp_confirmation_url(
         order.get("buyer_phone", ""), order.get("event_title", "votre événement"),
@@ -240,6 +237,7 @@ def get_public_order(access_token: str):
 @public_router.get("/orders/{access_token}/tickets.pdf")
 def download_public_tickets(access_token: str):
     data = _run(ticketing_service.get_public_order, access_token)
+    from app.services.oria_commerce_ticket_pdf import build_ticket_pdf
     try:
         pdf_bytes, filename = build_ticket_pdf(data)
     except ValueError as exc:
