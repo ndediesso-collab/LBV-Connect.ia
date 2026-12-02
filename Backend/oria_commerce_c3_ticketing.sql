@@ -497,7 +497,9 @@ begin
        or p_payment_method not in ('airtel_money', 'moov_money')
        or (p_payment_method = 'airtel_money' and v_event.airtel_money_number is null)
        or (p_payment_method = 'moov_money' and v_event.moov_money_number is null)
-       or p_access_token_sha256 is null or p_access_token_sha256 !~ '^[0-9a-f]{64}
+       or p_access_token_sha256 is null or p_access_token_sha256 !~ '^[0-9a-f]{64}$' then
+        raise exception 'Invalid ticket order details' using errcode = '22023';
+    end if;
     if v_type.sales_open_at is not null and now() < v_type.sales_open_at
        or v_type.sales_close_at is not null and now() > v_type.sales_close_at then
         raise exception 'Ticket type sales are closed' using errcode = '55000';
