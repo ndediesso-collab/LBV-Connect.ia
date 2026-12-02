@@ -498,6 +498,1917 @@ begin
        or (p_payment_method = 'airtel_money' and v_event.airtel_money_number is null)
        or (p_payment_method = 'moov_money' and v_event.moov_money_number is null)
        or p_access_token_sha256 is null or p_access_token_sha256 !~ '^[0-9a-f]{64}
+    if v_type.sales_open_at is not null and now() < v_type.sales_open_at
+       or v_type.sales_close_at is not null and now() > v_type.sales_close_at then
+        raise exception 'Ticket type sales are closed' using errcode = '55000';
+    end if;
+    select coalesce(sum(o.quantity),0) into v_reserved
+      from public.oria_commerce_ticket_orders o
+     where o.ticket_type_id = v_type.id
+       and o.payment_status in ('pending_payment','payment_submitted','paid')
+       and (o.payment_status = 'paid' or o.expires_at > now());
+    if v_reserved + p_quantity > v_type.quantity_total then
+        raise exception 'Not enough tickets available' using errcode = '22023';
+    end if;
+
+    -- Keep the event buyer in the CRM using a web-channel identity. This deliberately
+    -- does not merge WhatsApp and web identities automatically.
+    v_phone := btrim(p_buyer_phone);
+    perform pg_advisory_xact_lock(hashtext(v_event.business_id::text), hashtext(v_phone));
+    select i.customer_id into v_customer_id
+      from public.oria_commerce_customer_identities i
+     where i.business_id = v_event.business_id and i.channel = 'web'
+       and i.identity_type = 'phone' and i.value_normalized = v_phone
+     limit 1 for update;
+    select b.owner_user_id into v_owner from public.oria_commerce_businesses b
+     where b.id = v_event.business_id;
+    if v_customer_id is null then
+        insert into public.oria_commerce_customers (
+            business_id, display_name, source_channel, created_by_user_id
+        ) values (
+            v_event.business_id, btrim(p_buyer_name), 'web', v_owner
+        ) returning id into v_customer_id;
+        insert into public.oria_commerce_customer_identities (
+            business_id, customer_id, channel, identity_type,
+            value_display, value_normalized, is_primary, created_by_user_id
+        ) values (
+            v_event.business_id, v_customer_id, 'web', 'phone',
+            v_phone, v_phone, true, v_owner
+        );
+    else
+        update public.oria_commerce_customers
+           set display_name = case when char_length(btrim(display_name)) = 0 then btrim(p_buyer_name) else display_name end,
+               updated_at = now()
+         where id = v_customer_id and business_id = v_event.business_id;
+    end if;
+
+    v_reference := 'EVT-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
+    insert into public.oria_commerce_ticket_orders (
+        business_id, event_id, ticket_type_id, customer_id, reference,
+        access_token_sha256, buyer_name, buyer_phone, buyer_email,
+        quantity, unit_price, total_amount, currency, payment_method,
+        payment_status, source, expires_at
+    ) values (
+        v_event.business_id, v_event.id, v_type.id, v_customer_id, v_reference,
+        p_access_token_sha256, btrim(p_buyer_name), v_phone, nullif(btrim(p_buyer_email), ''),
+        p_quantity, v_type.unit_price, v_type.unit_price * p_quantity, v_event.currency,
+        p_payment_method, 'pending_payment', 'web', now() + interval '30 minutes'
+    ) returning * into v_order;
+
+    return jsonb_build_object(
+        'id', v_order.id,
+        'reference', v_order.reference,
+        'buyer_name', v_order.buyer_name,
+        'buyer_phone', v_order.buyer_phone,
+        'quantity', v_order.quantity,
+        'unit_price', v_order.unit_price,
+        'total_amount', v_order.total_amount,
+        'currency', v_order.currency,
+        'payment_method', v_order.payment_method,
+        'payment_status', v_order.payment_status,
+        'expires_at', v_order.expires_at,
+        'event_title', v_event.title,
+        'ticket_type_name', v_type.name,
+        'airtel_money_number', v_event.airtel_money_number,
+        'moov_money_number', v_event.moov_money_number,
+        'payment_instructions', v_event.payment_instructions
+    );
+end;
+$function$;
+
+create or replace function public.oria_commerce_public_order_submit_payment_v1(
+    p_access_token_sha256 text, p_payment_reference text, p_payer_phone text
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare v_order public.oria_commerce_ticket_orders%rowtype;
+begin
+    select * into v_order from public.oria_commerce_ticket_orders o
+     where o.access_token_sha256 = p_access_token_sha256 for update;
+    if not found then raise exception 'Order not found' using errcode = 'P0002'; end if;
+    if v_order.payment_status not in ('pending_payment','rejected') then
+        raise exception 'Payment details already submitted or order closed' using errcode = '55000';
+    end if;
+    if v_order.expires_at is not null and v_order.expires_at < now() then
+        update public.oria_commerce_ticket_orders set payment_status = 'expired', updated_at = now()
+         where id = v_order.id;
+        raise exception 'Order payment window expired' using errcode = '55000';
+    end if;
+    if p_payment_reference is null or char_length(btrim(p_payment_reference)) not between 3 and 120
+       or (p_payer_phone is not null and p_payer_phone !~ '^[+][1-9][0-9]{7,14}$') then
+        raise exception 'Invalid payment reference' using errcode = '22023';
+    end if;
+    update public.oria_commerce_ticket_orders set
+        payment_status = 'payment_submitted',
+        payment_reference = btrim(p_payment_reference),
+        payer_phone = nullif(btrim(p_payer_phone), ''),
+        payment_submitted_at = now(),
+        expires_at = now() + interval '24 hours',
+        updated_at = now()
+    where id = v_order.id returning * into v_order;
+    return jsonb_build_object(
+        'id', v_order.id,
+        'reference', v_order.reference,
+        'payment_status', v_order.payment_status,
+        'payment_reference', v_order.payment_reference,
+        'payment_submitted_at', v_order.payment_submitted_at,
+        'expires_at', v_order.expires_at
+    );
+end;
+$function$;
+
+create or replace function public.oria_commerce_order_list_v1(
+    p_user_id uuid, p_event_id uuid
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare v_event public.oria_commerce_events%rowtype; v_result jsonb;
+begin
+    select * into v_event from public.oria_commerce_events e where e.id = p_event_id;
+    if not found then raise exception 'Commerce event not found' using errcode = 'P0002'; end if;
+    if not exists (
+        select 1 from public.oria_commerce_members m
+         where m.business_id = v_event.business_id and m.user_id = p_user_id and m.status = 'active'
+    ) then
+        raise exception 'Commerce membership required' using errcode = '42501';
+    end if;
+    select coalesce(jsonb_agg(
+        (to_jsonb(o) - ARRAY['access_token_sha256']) || jsonb_build_object(
+            'ticket_type_name', t.name,
+            'tickets', (select count(*) from public.oria_commerce_tickets k where k.order_id = o.id)
+        ) order by o.created_at desc
+    ), '[]'::jsonb) into v_result
+    from public.oria_commerce_ticket_orders o
+    join public.oria_commerce_ticket_types t on t.id = o.ticket_type_id
+    where o.event_id = p_event_id;
+    return v_result;
+end;
+$function$;
+
+create or replace function public.oria_commerce_order_create_manual_v1(
+    p_user_id uuid, p_event_id uuid, p_ticket_type_id uuid, p_quantity integer,
+    p_buyer_name text, p_buyer_phone text, p_payment_method text, p_payment_note text
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare
+    v_event public.oria_commerce_events%rowtype;
+    v_type public.oria_commerce_ticket_types%rowtype;
+    v_order public.oria_commerce_ticket_orders%rowtype;
+    v_role text;
+    v_reserved bigint;
+    v_reference text;
+    v_customer_id uuid;
+    v_phone text;
+begin
+    select * into v_event from public.oria_commerce_events e where e.id = p_event_id for update;
+    if not found then raise exception 'Commerce event not found' using errcode = 'P0002'; end if;
+    select m.role into v_role from public.oria_commerce_members m
+     where m.business_id = v_event.business_id and m.user_id = p_user_id and m.status = 'active' for update;
+    if not found or v_role not in ('owner','admin','operator') then
+        raise exception 'Commerce write membership required' using errcode = '42501';
+    end if;
+    if v_event.status not in ('draft','published') then
+        raise exception 'Event not available for sales' using errcode = '55000';
+    end if;
+    select * into v_type from public.oria_commerce_ticket_types t
+     where t.id = p_ticket_type_id and t.event_id = p_event_id and t.business_id = v_event.business_id
+       and t.is_active = true for update;
+    if not found then raise exception 'Ticket type not found' using errcode = 'P0002'; end if;
+    if p_quantity is null or p_quantity not between 1 and 8
+       or p_buyer_name is null or char_length(btrim(p_buyer_name)) not between 1 and 160
+       or p_buyer_phone is null or p_buyer_phone !~ '^[+][1-9][0-9]{7,14}$'
+       or p_payment_method not in ('airtel_money','moov_money','cash','other')
+       or (p_payment_note is not null and char_length(p_payment_note) > 1000) then
+        raise exception 'Invalid manual order details' using errcode = '22023';
+    end if;
+    select coalesce(sum(o.quantity),0) into v_reserved from public.oria_commerce_ticket_orders o
+     where o.ticket_type_id = v_type.id
+       and o.payment_status in ('pending_payment','payment_submitted','paid')
+       and (o.payment_status = 'paid' or o.expires_at > now());
+    if v_reserved + p_quantity > v_type.quantity_total then
+        raise exception 'Not enough tickets available' using errcode = '22023';
+    end if;
+    -- Link manual/event-team sales to a CRM record through the manual channel.
+    -- We do not auto-merge this identity with WhatsApp or web identities.
+    v_phone := btrim(p_buyer_phone);
+    perform pg_advisory_xact_lock(hashtext(v_event.business_id::text), hashtext(v_phone));
+    select i.customer_id into v_customer_id
+      from public.oria_commerce_customer_identities i
+     where i.business_id = v_event.business_id and i.channel = 'manual'
+       and i.identity_type = 'phone' and i.value_normalized = v_phone
+     limit 1 for update;
+    if v_customer_id is null then
+        insert into public.oria_commerce_customers (
+            business_id, display_name, source_channel, created_by_user_id
+        ) values (
+            v_event.business_id, btrim(p_buyer_name), 'manual', p_user_id
+        ) returning id into v_customer_id;
+        insert into public.oria_commerce_customer_identities (
+            business_id, customer_id, channel, identity_type,
+            value_display, value_normalized, is_primary, created_by_user_id
+        ) values (
+            v_event.business_id, v_customer_id, 'manual', 'phone',
+            v_phone, v_phone, true, p_user_id
+        );
+    end if;
+
+    v_reference := 'EVT-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
+    insert into public.oria_commerce_ticket_orders (
+        business_id,event_id,ticket_type_id,customer_id,reference,buyer_name,buyer_phone,
+        quantity,unit_price,total_amount,currency,payment_method,payment_status,
+        payment_reference,payment_note,source,created_by_user_id,expires_at
+    ) values (
+        v_event.business_id,v_event.id,v_type.id,v_customer_id,v_reference,btrim(p_buyer_name),v_phone,
+        p_quantity,v_type.unit_price,v_type.unit_price*p_quantity,v_event.currency,
+        p_payment_method,
+        case when p_payment_method in ('airtel_money','moov_money') and nullif(btrim(p_payment_note),'') is not null
+             then 'payment_submitted' else 'pending_payment' end,
+        case when p_payment_method in ('airtel_money','moov_money') then nullif(btrim(p_payment_note),'') else null end,
+        case when p_payment_method in ('airtel_money','moov_money') then null else nullif(btrim(p_payment_note),'') end,
+        'manual',p_user_id,now()+interval '24 hours'
+    ) returning * into v_order;
+    return (to_jsonb(v_order) - ARRAY['access_token_sha256']) || jsonb_build_object('ticket_type_name',v_type.name,'event_title',v_event.title);
+end;
+$function$;
+
+create or replace function public.oria_commerce_order_validate_payment_v1(
+    p_user_id uuid, p_event_id uuid, p_order_id uuid,
+    p_payment_reference text, p_payment_note text
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare
+    v_order public.oria_commerce_ticket_orders%rowtype;
+    v_role text;
+    v_tickets jsonb;
+    v_index integer;
+    v_reference text;
+    v_ticket public.oria_commerce_tickets%rowtype;
+begin
+    select * into v_order from public.oria_commerce_ticket_orders o where o.id = p_order_id for update;
+    if not found or v_order.event_id <> p_event_id then raise exception 'Ticket order not found' using errcode = 'P0002'; end if;
+    select m.role into v_role from public.oria_commerce_members m
+     where m.business_id = v_order.business_id and m.user_id = p_user_id and m.status = 'active' for update;
+    if not found or v_role not in ('owner','admin','operator') then
+        raise exception 'Commerce write membership required' using errcode = '42501';
+    end if;
+    if v_order.payment_status in ('cancelled','refunded','expired','rejected') then
+        raise exception 'Order cannot be confirmed in its current state' using errcode = '55000';
+    end if;
+    v_reference := nullif(btrim(coalesce(p_payment_reference, v_order.payment_reference)), '');
+    if v_order.payment_method in ('airtel_money','moov_money') and v_reference is null then
+        raise exception 'Airtel/Moov payment reference is required before confirmation' using errcode = '22023';
+    end if;
+    if v_reference is not null and char_length(v_reference) not between 3 and 120 then
+        raise exception 'Invalid payment reference' using errcode = '22023';
+    end if;
+    if v_order.payment_status <> 'paid' then
+        if v_order.expires_at is not null and v_order.expires_at < now() then
+            update public.oria_commerce_ticket_orders set payment_status = 'expired', updated_at = now()
+             where id = v_order.id;
+            raise exception 'Order reservation expired' using errcode = '55000';
+        end if;
+        update public.oria_commerce_ticket_orders set
+            payment_status = 'paid', paid_at = now(),
+            verified_by_user_id = p_user_id,
+            payment_reference = v_reference,
+            payment_note = coalesce(nullif(btrim(p_payment_note),''), payment_note),
+            updated_at = now()
+        where id = v_order.id returning * into v_order;
+    end if;
+    if not exists (select 1 from public.oria_commerce_tickets t where t.order_id = v_order.id) then
+        for v_index in 1..v_order.quantity loop
+            insert into public.oria_commerce_tickets (
+                business_id,event_id,order_id,ticket_type_id,ticket_code,holder_name,holder_phone
+            ) values (
+                v_order.business_id,v_order.event_id,v_order.id,v_order.ticket_type_id,
+                'TKT-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10)),
+                v_order.buyer_name,v_order.buyer_phone
+            ) returning * into v_ticket;
+        end loop;
+    end if;
+    select coalesce(jsonb_agg(to_jsonb(t) order by t.issued_at,t.ticket_code),'[]'::jsonb)
+      into v_tickets from public.oria_commerce_tickets t where t.order_id = v_order.id;
+    return (to_jsonb(v_order) - ARRAY['access_token_sha256']) || jsonb_build_object(
+        'tickets', v_tickets,
+        'event_title', (select e.title from public.oria_commerce_events e where e.id = v_order.event_id),
+        'ticket_type_name', (select t.name from public.oria_commerce_ticket_types t where t.id = v_order.ticket_type_id)
+    );
+end;
+$function$;
+
+create or replace function public.oria_commerce_public_order_get_v1(p_access_token_sha256 text)
+returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare v_order public.oria_commerce_ticket_orders%rowtype; v_event public.oria_commerce_events%rowtype;
+    v_ticket_type public.oria_commerce_ticket_types%rowtype; v_tickets jsonb;
+begin
+    select * into v_order from public.oria_commerce_ticket_orders o
+     where o.access_token_sha256 = p_access_token_sha256;
+    if not found then raise exception 'Order not found' using errcode = 'P0002'; end if;
+    select * into v_event from public.oria_commerce_events e where e.id = v_order.event_id;
+    select * into v_ticket_type from public.oria_commerce_ticket_types t where t.id = v_order.ticket_type_id;
+    select coalesce(jsonb_agg(jsonb_build_object(
+        'id',t.id,'ticket_code',t.ticket_code,'qr_token',t.qr_token,'holder_name',t.holder_name,
+        'status',t.status,'checked_in_at',t.checked_in_at
+    ) order by t.ticket_code),'[]'::jsonb) into v_tickets
+      from public.oria_commerce_tickets t where t.order_id = v_order.id;
+    return jsonb_build_object(
+        'order', jsonb_build_object(
+            'reference',v_order.reference,'buyer_name',v_order.buyer_name,'buyer_phone',v_order.buyer_phone,
+            'quantity',v_order.quantity,'total_amount',v_order.total_amount,
+            'currency',v_order.currency,'payment_method',v_order.payment_method,
+            'payment_status',v_order.payment_status,'payment_reference',v_order.payment_reference,
+            'created_at',v_order.created_at
+        ),
+        'event', jsonb_build_object(
+            'title',v_event.title,'slug',v_event.slug,'venue',v_event.venue,
+            'starts_at',v_event.starts_at,'timezone',v_event.timezone
+        ),
+        'ticket_type',jsonb_build_object('name',v_ticket_type.name),
+        'tickets',case when v_order.payment_status = 'paid' then v_tickets else '[]'::jsonb end
+    );
+end;
+$function$;
+
+create or replace function public.oria_commerce_order_get_v1(
+    p_user_id uuid, p_event_id uuid, p_order_id uuid
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare
+    v_event public.oria_commerce_events%rowtype;
+    v_order public.oria_commerce_ticket_orders%rowtype;
+    v_type public.oria_commerce_ticket_types%rowtype;
+    v_tickets jsonb;
+begin
+    select * into v_event from public.oria_commerce_events e where e.id = p_event_id;
+    if not found then raise exception 'Event not found' using errcode = 'P0002'; end if;
+    if not exists (
+        select 1 from public.oria_commerce_members m
+         where m.business_id = v_event.business_id and m.user_id = p_user_id and m.status = 'active'
+    ) then
+        raise exception 'Commerce membership required' using errcode = '42501';
+    end if;
+    select * into v_order from public.oria_commerce_ticket_orders o
+     where o.id = p_order_id and o.event_id = p_event_id and o.business_id = v_event.business_id;
+    if not found then raise exception 'Ticket order not found' using errcode = 'P0002'; end if;
+    select * into v_type from public.oria_commerce_ticket_types t where t.id = v_order.ticket_type_id;
+    select coalesce(jsonb_agg(to_jsonb(t) order by t.ticket_code),'[]'::jsonb)
+      into v_tickets from public.oria_commerce_tickets t where t.order_id = v_order.id;
+    return jsonb_build_object(
+        'order', to_jsonb(v_order) - ARRAY['access_token_sha256'],
+        'event', jsonb_build_object(
+            'title',v_event.title,'slug',v_event.slug,'venue',v_event.venue,
+            'starts_at',v_event.starts_at,'timezone',v_event.timezone
+        ),
+        'ticket_type', jsonb_build_object('name',v_type.name),
+        'tickets',v_tickets
+    );
+end;
+$function$;
+
+create or replace function public.oria_commerce_order_reject_payment_v1(
+    p_user_id uuid, p_event_id uuid, p_order_id uuid, p_note text
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare
+    v_event public.oria_commerce_events%rowtype;
+    v_order public.oria_commerce_ticket_orders%rowtype;
+    v_role text;
+begin
+    select * into v_event from public.oria_commerce_events e where e.id = p_event_id;
+    if not found then raise exception 'Event not found' using errcode = 'P0002'; end if;
+    select * into v_order from public.oria_commerce_ticket_orders o
+     where o.id = p_order_id and o.event_id = p_event_id and o.business_id = v_event.business_id
+     for update;
+    if not found then raise exception 'Ticket order not found' using errcode = 'P0002'; end if;
+    select m.role into v_role from public.oria_commerce_members m
+     where m.business_id = v_order.business_id and m.user_id = p_user_id and m.status = 'active' for update;
+    if not found or v_role not in ('owner','admin','operator') then
+        raise exception 'Commerce write membership required' using errcode = '42501';
+    end if;
+    if v_order.payment_status not in ('pending_payment','payment_submitted') then
+        raise exception 'Order cannot be rejected in its current state' using errcode = '55000';
+    end if;
+    update public.oria_commerce_ticket_orders set
+        payment_status = 'rejected',
+        payment_note = coalesce(nullif(btrim(p_note),''), payment_note),
+        expires_at = now() + interval '24 hours',
+        updated_at = now()
+    where id = v_order.id returning * into v_order;
+    return to_jsonb(v_order) - ARRAY['access_token_sha256'];
+end;
+$function$;
+
+create or replace function public.oria_commerce_ticket_checkin_v1(
+    p_user_id uuid, p_event_id uuid, p_qr_token uuid
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare
+    v_event public.oria_commerce_events%rowtype;
+    v_ticket public.oria_commerce_tickets%rowtype;
+    v_role text;
+begin
+    select * into v_event from public.oria_commerce_events e where e.id = p_event_id;
+    if not found then raise exception 'Event not found' using errcode = 'P0002'; end if;
+    select m.role into v_role from public.oria_commerce_members m
+     where m.business_id = v_event.business_id and m.user_id = p_user_id and m.status = 'active' for update;
+    if not found or v_role not in ('owner','admin','operator') then
+        raise exception 'Commerce check-in permission required' using errcode = '42501';
+    end if;
+    select * into v_ticket from public.oria_commerce_tickets t
+     where t.event_id = p_event_id and t.qr_token = p_qr_token for update;
+    if not found then return jsonb_build_object('result','invalid'); end if;
+    if v_ticket.status = 'checked_in' then
+        return jsonb_build_object(
+            'result','already_used','ticket_code',v_ticket.ticket_code,
+            'holder_name',v_ticket.holder_name,'checked_in_at',v_ticket.checked_in_at
+        );
+    end if;
+    if v_ticket.status <> 'valid' then
+        return jsonb_build_object('result','invalidated','ticket_code',v_ticket.ticket_code,'status',v_ticket.status);
+    end if;
+    update public.oria_commerce_tickets set
+        status = 'checked_in', checked_in_at = now(), checked_in_by_user_id = p_user_id
+    where id = v_ticket.id returning * into v_ticket;
+    return jsonb_build_object(
+        'result','accepted','ticket_code',v_ticket.ticket_code,
+        'holder_name',v_ticket.holder_name,'checked_in_at',v_ticket.checked_in_at
+    );
+end;
+$function$;
+
+-- Private RPC execution: backend only.
+revoke all on function public.oria_commerce_event_create_v1(uuid,uuid,text,text,text,text,timestamptz,timestamptz,timestamptz,timestamptz,text,text,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_event_list_v1(uuid,uuid) from public, anon, authenticated;
+revoke all on function public.oria_commerce_event_get_v1(uuid,uuid) from public, anon, authenticated;
+revoke all on function public.oria_commerce_event_update_v1(uuid,uuid,text,text,text,timestamptz,timestamptz,timestamptz,timestamptz,text,text,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_event_set_status_v1(uuid,uuid,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_ticket_type_create_v1(uuid,uuid,text,text,bigint,integer) from public, anon, authenticated;
+revoke all on function public.oria_commerce_ticket_types_list_v1(uuid,uuid) from public, anon, authenticated;
+revoke all on function public.oria_commerce_event_public_get_v1(text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_public_order_create_v1(text,uuid,integer,text,text,text,text,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_public_order_submit_payment_v1(text,text,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_order_list_v1(uuid,uuid) from public, anon, authenticated;
+revoke all on function public.oria_commerce_order_create_manual_v1(uuid,uuid,uuid,integer,text,text,text,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_order_validate_payment_v1(uuid,uuid,uuid,text,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_order_get_v1(uuid,uuid,uuid) from public, anon, authenticated;
+revoke all on function public.oria_commerce_order_reject_payment_v1(uuid,uuid,uuid,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_public_order_get_v1(text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_ticket_checkin_v1(uuid,uuid,uuid) from public, anon, authenticated;
+
+grant execute on function public.oria_commerce_event_create_v1(uuid,uuid,text,text,text,text,timestamptz,timestamptz,timestamptz,timestamptz,text,text,text) to service_role;
+grant execute on function public.oria_commerce_event_list_v1(uuid,uuid) to service_role;
+grant execute on function public.oria_commerce_event_get_v1(uuid,uuid) to service_role;
+grant execute on function public.oria_commerce_event_update_v1(uuid,uuid,text,text,text,timestamptz,timestamptz,timestamptz,timestamptz,text,text,text) to service_role;
+grant execute on function public.oria_commerce_event_set_status_v1(uuid,uuid,text) to service_role;
+grant execute on function public.oria_commerce_ticket_type_create_v1(uuid,uuid,text,text,bigint,integer) to service_role;
+grant execute on function public.oria_commerce_ticket_types_list_v1(uuid,uuid) to service_role;
+grant execute on function public.oria_commerce_event_public_get_v1(text) to service_role;
+grant execute on function public.oria_commerce_public_order_create_v1(text,uuid,integer,text,text,text,text,text) to service_role;
+grant execute on function public.oria_commerce_public_order_submit_payment_v1(text,text,text) to service_role;
+grant execute on function public.oria_commerce_order_list_v1(uuid,uuid) to service_role;
+grant execute on function public.oria_commerce_order_create_manual_v1(uuid,uuid,uuid,integer,text,text,text,text) to service_role;
+grant execute on function public.oria_commerce_order_validate_payment_v1(uuid,uuid,uuid,text,text) to service_role;
+grant execute on function public.oria_commerce_order_get_v1(uuid,uuid,uuid) to service_role;
+grant execute on function public.oria_commerce_order_reject_payment_v1(uuid,uuid,uuid,text) to service_role;
+grant execute on function public.oria_commerce_public_order_get_v1(text) to service_role;
+grant execute on function public.oria_commerce_ticket_checkin_v1(uuid,uuid,uuid) to service_role;
+
+commit;
+ then
+        raise exception 'Invalid ticket order details' using errcode = '22023';
+    end if;
+    if v_type.sales_open_at is not null and now() < v_type.sales_open_at
+       or v_type.sales_close_at is not null and now() > v_type.sales_close_at then
+        raise exception 'Ticket type sales are closed' using errcode = '55000';
+    end if;
+    select coalesce(sum(o.quantity),0) into v_reserved
+      from public.oria_commerce_ticket_orders o
+     where o.ticket_type_id = v_type.id
+       and o.payment_status in ('pending_payment','payment_submitted','paid')
+       and (o.payment_status = 'paid' or o.expires_at > now());
+    if v_reserved + p_quantity > v_type.quantity_total then
+        raise exception 'Not enough tickets available' using errcode = '22023';
+    end if;
+
+    -- Keep the event buyer in the CRM using a web-channel identity. This deliberately
+    -- does not merge WhatsApp and web identities automatically.
+    v_phone := btrim(p_buyer_phone);
+    perform pg_advisory_xact_lock(hashtext(v_event.business_id::text), hashtext(v_phone));
+    select i.customer_id into v_customer_id
+      from public.oria_commerce_customer_identities i
+     where i.business_id = v_event.business_id and i.channel = 'web'
+       and i.identity_type = 'phone' and i.value_normalized = v_phone
+     limit 1 for update;
+    select b.owner_user_id into v_owner from public.oria_commerce_businesses b
+     where b.id = v_event.business_id;
+    if v_customer_id is null then
+        insert into public.oria_commerce_customers (
+            business_id, display_name, source_channel, created_by_user_id
+        ) values (
+            v_event.business_id, btrim(p_buyer_name), 'web', v_owner
+        ) returning id into v_customer_id;
+        insert into public.oria_commerce_customer_identities (
+            business_id, customer_id, channel, identity_type,
+            value_display, value_normalized, is_primary, created_by_user_id
+        ) values (
+            v_event.business_id, v_customer_id, 'web', 'phone',
+            v_phone, v_phone, true, v_owner
+        );
+    else
+        update public.oria_commerce_customers
+           set display_name = case when char_length(btrim(display_name)) = 0 then btrim(p_buyer_name) else display_name end,
+               updated_at = now()
+         where id = v_customer_id and business_id = v_event.business_id;
+    end if;
+
+    v_reference := 'EVT-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
+    insert into public.oria_commerce_ticket_orders (
+        business_id, event_id, ticket_type_id, customer_id, reference,
+        access_token_sha256, buyer_name, buyer_phone, buyer_email,
+        quantity, unit_price, total_amount, currency, payment_method,
+        payment_status, source, expires_at
+    ) values (
+        v_event.business_id, v_event.id, v_type.id, v_customer_id, v_reference,
+        p_access_token_sha256, btrim(p_buyer_name), v_phone, nullif(btrim(p_buyer_email), ''),
+        p_quantity, v_type.unit_price, v_type.unit_price * p_quantity, v_event.currency,
+        p_payment_method, 'pending_payment', 'web', now() + interval '30 minutes'
+    ) returning * into v_order;
+
+    return jsonb_build_object(
+        'id', v_order.id,
+        'reference', v_order.reference,
+        'buyer_name', v_order.buyer_name,
+        'buyer_phone', v_order.buyer_phone,
+        'quantity', v_order.quantity,
+        'unit_price', v_order.unit_price,
+        'total_amount', v_order.total_amount,
+        'currency', v_order.currency,
+        'payment_method', v_order.payment_method,
+        'payment_status', v_order.payment_status,
+        'expires_at', v_order.expires_at,
+        'event_title', v_event.title,
+        'ticket_type_name', v_type.name,
+        'airtel_money_number', v_event.airtel_money_number,
+        'moov_money_number', v_event.moov_money_number,
+        'payment_instructions', v_event.payment_instructions
+    );
+end;
+$function$;
+
+create or replace function public.oria_commerce_public_order_submit_payment_v1(
+    p_access_token_sha256 text, p_payment_reference text, p_payer_phone text
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare v_order public.oria_commerce_ticket_orders%rowtype;
+begin
+    select * into v_order from public.oria_commerce_ticket_orders o
+     where o.access_token_sha256 = p_access_token_sha256 for update;
+    if not found then raise exception 'Order not found' using errcode = 'P0002'; end if;
+    if v_order.payment_status not in ('pending_payment','rejected') then
+        raise exception 'Payment details already submitted or order closed' using errcode = '55000';
+    end if;
+    if v_order.expires_at is not null and v_order.expires_at < now() then
+        update public.oria_commerce_ticket_orders set payment_status = 'expired', updated_at = now()
+         where id = v_order.id;
+        raise exception 'Order payment window expired' using errcode = '55000';
+    end if;
+    if p_payment_reference is null or char_length(btrim(p_payment_reference)) not between 3 and 120
+       or (p_payer_phone is not null and p_payer_phone !~ '^[+][1-9][0-9]{7,14}$') then
+        raise exception 'Invalid payment reference' using errcode = '22023';
+    end if;
+    update public.oria_commerce_ticket_orders set
+        payment_status = 'payment_submitted',
+        payment_reference = btrim(p_payment_reference),
+        payer_phone = nullif(btrim(p_payer_phone), ''),
+        payment_submitted_at = now(),
+        expires_at = now() + interval '24 hours',
+        updated_at = now()
+    where id = v_order.id returning * into v_order;
+    return jsonb_build_object(
+        'id', v_order.id,
+        'reference', v_order.reference,
+        'payment_status', v_order.payment_status,
+        'payment_reference', v_order.payment_reference,
+        'payment_submitted_at', v_order.payment_submitted_at,
+        'expires_at', v_order.expires_at
+    );
+end;
+$function$;
+
+create or replace function public.oria_commerce_order_list_v1(
+    p_user_id uuid, p_event_id uuid
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare v_event public.oria_commerce_events%rowtype; v_result jsonb;
+begin
+    select * into v_event from public.oria_commerce_events e where e.id = p_event_id;
+    if not found then raise exception 'Commerce event not found' using errcode = 'P0002'; end if;
+    if not exists (
+        select 1 from public.oria_commerce_members m
+         where m.business_id = v_event.business_id and m.user_id = p_user_id and m.status = 'active'
+    ) then
+        raise exception 'Commerce membership required' using errcode = '42501';
+    end if;
+    select coalesce(jsonb_agg(
+        (to_jsonb(o) - ARRAY['access_token_sha256']) || jsonb_build_object(
+            'ticket_type_name', t.name,
+            'tickets', (select count(*) from public.oria_commerce_tickets k where k.order_id = o.id)
+        ) order by o.created_at desc
+    ), '[]'::jsonb) into v_result
+    from public.oria_commerce_ticket_orders o
+    join public.oria_commerce_ticket_types t on t.id = o.ticket_type_id
+    where o.event_id = p_event_id;
+    return v_result;
+end;
+$function$;
+
+create or replace function public.oria_commerce_order_create_manual_v1(
+    p_user_id uuid, p_event_id uuid, p_ticket_type_id uuid, p_quantity integer,
+    p_buyer_name text, p_buyer_phone text, p_payment_method text, p_payment_note text
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare
+    v_event public.oria_commerce_events%rowtype;
+    v_type public.oria_commerce_ticket_types%rowtype;
+    v_order public.oria_commerce_ticket_orders%rowtype;
+    v_role text;
+    v_reserved bigint;
+    v_reference text;
+    v_customer_id uuid;
+    v_phone text;
+begin
+    select * into v_event from public.oria_commerce_events e where e.id = p_event_id for update;
+    if not found then raise exception 'Commerce event not found' using errcode = 'P0002'; end if;
+    select m.role into v_role from public.oria_commerce_members m
+     where m.business_id = v_event.business_id and m.user_id = p_user_id and m.status = 'active' for update;
+    if not found or v_role not in ('owner','admin','operator') then
+        raise exception 'Commerce write membership required' using errcode = '42501';
+    end if;
+    if v_event.status not in ('draft','published') then
+        raise exception 'Event not available for sales' using errcode = '55000';
+    end if;
+    select * into v_type from public.oria_commerce_ticket_types t
+     where t.id = p_ticket_type_id and t.event_id = p_event_id and t.business_id = v_event.business_id
+       and t.is_active = true for update;
+    if not found then raise exception 'Ticket type not found' using errcode = 'P0002'; end if;
+    if p_quantity is null or p_quantity not between 1 and 8
+       or p_buyer_name is null or char_length(btrim(p_buyer_name)) not between 1 and 160
+       or p_buyer_phone is null or p_buyer_phone !~ '^[+][1-9][0-9]{7,14}$'
+       or p_payment_method not in ('airtel_money','moov_money','cash','other')
+       or (p_payment_note is not null and char_length(p_payment_note) > 1000) then
+        raise exception 'Invalid manual order details' using errcode = '22023';
+    end if;
+    select coalesce(sum(o.quantity),0) into v_reserved from public.oria_commerce_ticket_orders o
+     where o.ticket_type_id = v_type.id
+       and o.payment_status in ('pending_payment','payment_submitted','paid')
+       and (o.payment_status = 'paid' or o.expires_at > now());
+    if v_reserved + p_quantity > v_type.quantity_total then
+        raise exception 'Not enough tickets available' using errcode = '22023';
+    end if;
+    -- Link manual/event-team sales to a CRM record through the manual channel.
+    -- We do not auto-merge this identity with WhatsApp or web identities.
+    v_phone := btrim(p_buyer_phone);
+    perform pg_advisory_xact_lock(hashtext(v_event.business_id::text), hashtext(v_phone));
+    select i.customer_id into v_customer_id
+      from public.oria_commerce_customer_identities i
+     where i.business_id = v_event.business_id and i.channel = 'manual'
+       and i.identity_type = 'phone' and i.value_normalized = v_phone
+     limit 1 for update;
+    if v_customer_id is null then
+        insert into public.oria_commerce_customers (
+            business_id, display_name, source_channel, created_by_user_id
+        ) values (
+            v_event.business_id, btrim(p_buyer_name), 'manual', p_user_id
+        ) returning id into v_customer_id;
+        insert into public.oria_commerce_customer_identities (
+            business_id, customer_id, channel, identity_type,
+            value_display, value_normalized, is_primary, created_by_user_id
+        ) values (
+            v_event.business_id, v_customer_id, 'manual', 'phone',
+            v_phone, v_phone, true, p_user_id
+        );
+    end if;
+
+    v_reference := 'EVT-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
+    insert into public.oria_commerce_ticket_orders (
+        business_id,event_id,ticket_type_id,customer_id,reference,buyer_name,buyer_phone,
+        quantity,unit_price,total_amount,currency,payment_method,payment_status,
+        payment_reference,payment_note,source,created_by_user_id,expires_at
+    ) values (
+        v_event.business_id,v_event.id,v_type.id,v_customer_id,v_reference,btrim(p_buyer_name),v_phone,
+        p_quantity,v_type.unit_price,v_type.unit_price*p_quantity,v_event.currency,
+        p_payment_method,
+        case when p_payment_method in ('airtel_money','moov_money') and nullif(btrim(p_payment_note),'') is not null
+             then 'payment_submitted' else 'pending_payment' end,
+        case when p_payment_method in ('airtel_money','moov_money') then nullif(btrim(p_payment_note),'') else null end,
+        case when p_payment_method in ('airtel_money','moov_money') then null else nullif(btrim(p_payment_note),'') end,
+        'manual',p_user_id,now()+interval '24 hours'
+    ) returning * into v_order;
+    return (to_jsonb(v_order) - ARRAY['access_token_sha256']) || jsonb_build_object('ticket_type_name',v_type.name,'event_title',v_event.title);
+end;
+$function$;
+
+create or replace function public.oria_commerce_order_validate_payment_v1(
+    p_user_id uuid, p_event_id uuid, p_order_id uuid,
+    p_payment_reference text, p_payment_note text
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare
+    v_order public.oria_commerce_ticket_orders%rowtype;
+    v_role text;
+    v_tickets jsonb;
+    v_index integer;
+    v_reference text;
+    v_ticket public.oria_commerce_tickets%rowtype;
+begin
+    select * into v_order from public.oria_commerce_ticket_orders o where o.id = p_order_id for update;
+    if not found or v_order.event_id <> p_event_id then raise exception 'Ticket order not found' using errcode = 'P0002'; end if;
+    select m.role into v_role from public.oria_commerce_members m
+     where m.business_id = v_order.business_id and m.user_id = p_user_id and m.status = 'active' for update;
+    if not found or v_role not in ('owner','admin','operator') then
+        raise exception 'Commerce write membership required' using errcode = '42501';
+    end if;
+    if v_order.payment_status in ('cancelled','refunded','expired','rejected') then
+        raise exception 'Order cannot be confirmed in its current state' using errcode = '55000';
+    end if;
+    v_reference := nullif(btrim(coalesce(p_payment_reference, v_order.payment_reference)), '');
+    if v_order.payment_method in ('airtel_money','moov_money') and v_reference is null then
+        raise exception 'Airtel/Moov payment reference is required before confirmation' using errcode = '22023';
+    end if;
+    if v_reference is not null and char_length(v_reference) not between 3 and 120 then
+        raise exception 'Invalid payment reference' using errcode = '22023';
+    end if;
+    if v_order.payment_status <> 'paid' then
+        if v_order.expires_at is not null and v_order.expires_at < now() then
+            update public.oria_commerce_ticket_orders set payment_status = 'expired', updated_at = now()
+             where id = v_order.id;
+            raise exception 'Order reservation expired' using errcode = '55000';
+        end if;
+        update public.oria_commerce_ticket_orders set
+            payment_status = 'paid', paid_at = now(),
+            verified_by_user_id = p_user_id,
+            payment_reference = v_reference,
+            payment_note = coalesce(nullif(btrim(p_payment_note),''), payment_note),
+            updated_at = now()
+        where id = v_order.id returning * into v_order;
+    end if;
+    if not exists (select 1 from public.oria_commerce_tickets t where t.order_id = v_order.id) then
+        for v_index in 1..v_order.quantity loop
+            insert into public.oria_commerce_tickets (
+                business_id,event_id,order_id,ticket_type_id,ticket_code,holder_name,holder_phone
+            ) values (
+                v_order.business_id,v_order.event_id,v_order.id,v_order.ticket_type_id,
+                'TKT-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10)),
+                v_order.buyer_name,v_order.buyer_phone
+            ) returning * into v_ticket;
+        end loop;
+    end if;
+    select coalesce(jsonb_agg(to_jsonb(t) order by t.issued_at,t.ticket_code),'[]'::jsonb)
+      into v_tickets from public.oria_commerce_tickets t where t.order_id = v_order.id;
+    return (to_jsonb(v_order) - ARRAY['access_token_sha256']) || jsonb_build_object(
+        'tickets', v_tickets,
+        'event_title', (select e.title from public.oria_commerce_events e where e.id = v_order.event_id),
+        'ticket_type_name', (select t.name from public.oria_commerce_ticket_types t where t.id = v_order.ticket_type_id)
+    );
+end;
+$function$;
+
+create or replace function public.oria_commerce_public_order_get_v1(p_access_token_sha256 text)
+returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare v_order public.oria_commerce_ticket_orders%rowtype; v_event public.oria_commerce_events%rowtype;
+    v_ticket_type public.oria_commerce_ticket_types%rowtype; v_tickets jsonb;
+begin
+    select * into v_order from public.oria_commerce_ticket_orders o
+     where o.access_token_sha256 = p_access_token_sha256;
+    if not found then raise exception 'Order not found' using errcode = 'P0002'; end if;
+    select * into v_event from public.oria_commerce_events e where e.id = v_order.event_id;
+    select * into v_ticket_type from public.oria_commerce_ticket_types t where t.id = v_order.ticket_type_id;
+    select coalesce(jsonb_agg(jsonb_build_object(
+        'id',t.id,'ticket_code',t.ticket_code,'qr_token',t.qr_token,'holder_name',t.holder_name,
+        'status',t.status,'checked_in_at',t.checked_in_at
+    ) order by t.ticket_code),'[]'::jsonb) into v_tickets
+      from public.oria_commerce_tickets t where t.order_id = v_order.id;
+    return jsonb_build_object(
+        'order', jsonb_build_object(
+            'reference',v_order.reference,'buyer_name',v_order.buyer_name,'buyer_phone',v_order.buyer_phone,
+            'quantity',v_order.quantity,'total_amount',v_order.total_amount,
+            'currency',v_order.currency,'payment_method',v_order.payment_method,
+            'payment_status',v_order.payment_status,'payment_reference',v_order.payment_reference,
+            'created_at',v_order.created_at
+        ),
+        'event', jsonb_build_object(
+            'title',v_event.title,'slug',v_event.slug,'venue',v_event.venue,
+            'starts_at',v_event.starts_at,'timezone',v_event.timezone
+        ),
+        'ticket_type',jsonb_build_object('name',v_ticket_type.name),
+        'tickets',case when v_order.payment_status = 'paid' then v_tickets else '[]'::jsonb end
+    );
+end;
+$function$;
+
+create or replace function public.oria_commerce_order_get_v1(
+    p_user_id uuid, p_event_id uuid, p_order_id uuid
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare
+    v_event public.oria_commerce_events%rowtype;
+    v_order public.oria_commerce_ticket_orders%rowtype;
+    v_type public.oria_commerce_ticket_types%rowtype;
+    v_tickets jsonb;
+begin
+    select * into v_event from public.oria_commerce_events e where e.id = p_event_id;
+    if not found then raise exception 'Event not found' using errcode = 'P0002'; end if;
+    if not exists (
+        select 1 from public.oria_commerce_members m
+         where m.business_id = v_event.business_id and m.user_id = p_user_id and m.status = 'active'
+    ) then
+        raise exception 'Commerce membership required' using errcode = '42501';
+    end if;
+    select * into v_order from public.oria_commerce_ticket_orders o
+     where o.id = p_order_id and o.event_id = p_event_id and o.business_id = v_event.business_id;
+    if not found then raise exception 'Ticket order not found' using errcode = 'P0002'; end if;
+    select * into v_type from public.oria_commerce_ticket_types t where t.id = v_order.ticket_type_id;
+    select coalesce(jsonb_agg(to_jsonb(t) order by t.ticket_code),'[]'::jsonb)
+      into v_tickets from public.oria_commerce_tickets t where t.order_id = v_order.id;
+    return jsonb_build_object(
+        'order', to_jsonb(v_order) - ARRAY['access_token_sha256'],
+        'event', jsonb_build_object(
+            'title',v_event.title,'slug',v_event.slug,'venue',v_event.venue,
+            'starts_at',v_event.starts_at,'timezone',v_event.timezone
+        ),
+        'ticket_type', jsonb_build_object('name',v_type.name),
+        'tickets',v_tickets
+    );
+end;
+$function$;
+
+create or replace function public.oria_commerce_order_reject_payment_v1(
+    p_user_id uuid, p_event_id uuid, p_order_id uuid, p_note text
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare
+    v_event public.oria_commerce_events%rowtype;
+    v_order public.oria_commerce_ticket_orders%rowtype;
+    v_role text;
+begin
+    select * into v_event from public.oria_commerce_events e where e.id = p_event_id;
+    if not found then raise exception 'Event not found' using errcode = 'P0002'; end if;
+    select * into v_order from public.oria_commerce_ticket_orders o
+     where o.id = p_order_id and o.event_id = p_event_id and o.business_id = v_event.business_id
+     for update;
+    if not found then raise exception 'Ticket order not found' using errcode = 'P0002'; end if;
+    select m.role into v_role from public.oria_commerce_members m
+     where m.business_id = v_order.business_id and m.user_id = p_user_id and m.status = 'active' for update;
+    if not found or v_role not in ('owner','admin','operator') then
+        raise exception 'Commerce write membership required' using errcode = '42501';
+    end if;
+    if v_order.payment_status not in ('pending_payment','payment_submitted') then
+        raise exception 'Order cannot be rejected in its current state' using errcode = '55000';
+    end if;
+    update public.oria_commerce_ticket_orders set
+        payment_status = 'rejected',
+        payment_note = coalesce(nullif(btrim(p_note),''), payment_note),
+        expires_at = now() + interval '24 hours',
+        updated_at = now()
+    where id = v_order.id returning * into v_order;
+    return to_jsonb(v_order) - ARRAY['access_token_sha256'];
+end;
+$function$;
+
+create or replace function public.oria_commerce_ticket_checkin_v1(
+    p_user_id uuid, p_event_id uuid, p_qr_token uuid
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare
+    v_event public.oria_commerce_events%rowtype;
+    v_ticket public.oria_commerce_tickets%rowtype;
+    v_role text;
+begin
+    select * into v_event from public.oria_commerce_events e where e.id = p_event_id;
+    if not found then raise exception 'Event not found' using errcode = 'P0002'; end if;
+    select m.role into v_role from public.oria_commerce_members m
+     where m.business_id = v_event.business_id and m.user_id = p_user_id and m.status = 'active' for update;
+    if not found or v_role not in ('owner','admin','operator') then
+        raise exception 'Commerce check-in permission required' using errcode = '42501';
+    end if;
+    select * into v_ticket from public.oria_commerce_tickets t
+     where t.event_id = p_event_id and t.qr_token = p_qr_token for update;
+    if not found then return jsonb_build_object('result','invalid'); end if;
+    if v_ticket.status = 'checked_in' then
+        return jsonb_build_object(
+            'result','already_used','ticket_code',v_ticket.ticket_code,
+            'holder_name',v_ticket.holder_name,'checked_in_at',v_ticket.checked_in_at
+        );
+    end if;
+    if v_ticket.status <> 'valid' then
+        return jsonb_build_object('result','invalidated','ticket_code',v_ticket.ticket_code,'status',v_ticket.status);
+    end if;
+    update public.oria_commerce_tickets set
+        status = 'checked_in', checked_in_at = now(), checked_in_by_user_id = p_user_id
+    where id = v_ticket.id returning * into v_ticket;
+    return jsonb_build_object(
+        'result','accepted','ticket_code',v_ticket.ticket_code,
+        'holder_name',v_ticket.holder_name,'checked_in_at',v_ticket.checked_in_at
+    );
+end;
+$function$;
+
+-- Private RPC execution: backend only.
+revoke all on function public.oria_commerce_event_create_v1(uuid,uuid,text,text,text,text,timestamptz,timestamptz,timestamptz,timestamptz,text,text,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_event_list_v1(uuid,uuid) from public, anon, authenticated;
+revoke all on function public.oria_commerce_event_get_v1(uuid,uuid) from public, anon, authenticated;
+revoke all on function public.oria_commerce_event_update_v1(uuid,uuid,text,text,text,timestamptz,timestamptz,timestamptz,timestamptz,text,text,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_event_set_status_v1(uuid,uuid,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_ticket_type_create_v1(uuid,uuid,text,text,bigint,integer) from public, anon, authenticated;
+revoke all on function public.oria_commerce_ticket_types_list_v1(uuid,uuid) from public, anon, authenticated;
+revoke all on function public.oria_commerce_event_public_get_v1(text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_public_order_create_v1(text,uuid,integer,text,text,text,text,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_public_order_submit_payment_v1(text,text,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_order_list_v1(uuid,uuid) from public, anon, authenticated;
+revoke all on function public.oria_commerce_order_create_manual_v1(uuid,uuid,uuid,integer,text,text,text,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_order_validate_payment_v1(uuid,uuid,uuid,text,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_order_get_v1(uuid,uuid,uuid) from public, anon, authenticated;
+revoke all on function public.oria_commerce_order_reject_payment_v1(uuid,uuid,uuid,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_public_order_get_v1(text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_ticket_checkin_v1(uuid,uuid,uuid) from public, anon, authenticated;
+
+grant execute on function public.oria_commerce_event_create_v1(uuid,uuid,text,text,text,text,timestamptz,timestamptz,timestamptz,timestamptz,text,text,text) to service_role;
+grant execute on function public.oria_commerce_event_list_v1(uuid,uuid) to service_role;
+grant execute on function public.oria_commerce_event_get_v1(uuid,uuid) to service_role;
+grant execute on function public.oria_commerce_event_update_v1(uuid,uuid,text,text,text,timestamptz,timestamptz,timestamptz,timestamptz,text,text,text) to service_role;
+grant execute on function public.oria_commerce_event_set_status_v1(uuid,uuid,text) to service_role;
+grant execute on function public.oria_commerce_ticket_type_create_v1(uuid,uuid,text,text,bigint,integer) to service_role;
+grant execute on function public.oria_commerce_ticket_types_list_v1(uuid,uuid) to service_role;
+grant execute on function public.oria_commerce_event_public_get_v1(text) to service_role;
+grant execute on function public.oria_commerce_public_order_create_v1(text,uuid,integer,text,text,text,text,text) to service_role;
+grant execute on function public.oria_commerce_public_order_submit_payment_v1(text,text,text) to service_role;
+grant execute on function public.oria_commerce_order_list_v1(uuid,uuid) to service_role;
+grant execute on function public.oria_commerce_order_create_manual_v1(uuid,uuid,uuid,integer,text,text,text,text) to service_role;
+grant execute on function public.oria_commerce_order_validate_payment_v1(uuid,uuid,uuid,text,text) to service_role;
+grant execute on function public.oria_commerce_order_get_v1(uuid,uuid,uuid) to service_role;
+grant execute on function public.oria_commerce_order_reject_payment_v1(uuid,uuid,uuid,text) to service_role;
+grant execute on function public.oria_commerce_public_order_get_v1(text) to service_role;
+grant execute on function public.oria_commerce_ticket_checkin_v1(uuid,uuid,uuid) to service_role;
+
+commit;
+ then
+        raise exception 'Invalid ticket order details' using errcode = '22023';
+    end if;
+    if v_type.sales_open_at is not null and now() < v_type.sales_open_at
+       or v_type.sales_close_at is not null and now() > v_type.sales_close_at then
+        raise exception 'Ticket type sales are closed' using errcode = '55000';
+    end if;
+    select coalesce(sum(o.quantity),0) into v_reserved
+      from public.oria_commerce_ticket_orders o
+     where o.ticket_type_id = v_type.id
+       and o.payment_status in ('pending_payment','payment_submitted','paid')
+       and (o.payment_status = 'paid' or o.expires_at > now());
+    if v_reserved + p_quantity > v_type.quantity_total then
+        raise exception 'Not enough tickets available' using errcode = '22023';
+    end if;
+
+    -- Keep the event buyer in the CRM using a web-channel identity. This deliberately
+    -- does not merge WhatsApp and web identities automatically.
+    v_phone := btrim(p_buyer_phone);
+    perform pg_advisory_xact_lock(hashtext(v_event.business_id::text), hashtext(v_phone));
+    select i.customer_id into v_customer_id
+      from public.oria_commerce_customer_identities i
+     where i.business_id = v_event.business_id and i.channel = 'web'
+       and i.identity_type = 'phone' and i.value_normalized = v_phone
+     limit 1 for update;
+    select b.owner_user_id into v_owner from public.oria_commerce_businesses b
+     where b.id = v_event.business_id;
+    if v_customer_id is null then
+        insert into public.oria_commerce_customers (
+            business_id, display_name, source_channel, created_by_user_id
+        ) values (
+            v_event.business_id, btrim(p_buyer_name), 'web', v_owner
+        ) returning id into v_customer_id;
+        insert into public.oria_commerce_customer_identities (
+            business_id, customer_id, channel, identity_type,
+            value_display, value_normalized, is_primary, created_by_user_id
+        ) values (
+            v_event.business_id, v_customer_id, 'web', 'phone',
+            v_phone, v_phone, true, v_owner
+        );
+    else
+        update public.oria_commerce_customers
+           set display_name = case when char_length(btrim(display_name)) = 0 then btrim(p_buyer_name) else display_name end,
+               updated_at = now()
+         where id = v_customer_id and business_id = v_event.business_id;
+    end if;
+
+    v_reference := 'EVT-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
+    insert into public.oria_commerce_ticket_orders (
+        business_id, event_id, ticket_type_id, customer_id, reference,
+        access_token_sha256, buyer_name, buyer_phone, buyer_email,
+        quantity, unit_price, total_amount, currency, payment_method,
+        payment_status, source, expires_at
+    ) values (
+        v_event.business_id, v_event.id, v_type.id, v_customer_id, v_reference,
+        p_access_token_sha256, btrim(p_buyer_name), v_phone, nullif(btrim(p_buyer_email), ''),
+        p_quantity, v_type.unit_price, v_type.unit_price * p_quantity, v_event.currency,
+        p_payment_method, 'pending_payment', 'web', now() + interval '30 minutes'
+    ) returning * into v_order;
+
+    return jsonb_build_object(
+        'id', v_order.id,
+        'reference', v_order.reference,
+        'buyer_name', v_order.buyer_name,
+        'buyer_phone', v_order.buyer_phone,
+        'quantity', v_order.quantity,
+        'unit_price', v_order.unit_price,
+        'total_amount', v_order.total_amount,
+        'currency', v_order.currency,
+        'payment_method', v_order.payment_method,
+        'payment_status', v_order.payment_status,
+        'expires_at', v_order.expires_at,
+        'event_title', v_event.title,
+        'ticket_type_name', v_type.name,
+        'airtel_money_number', v_event.airtel_money_number,
+        'moov_money_number', v_event.moov_money_number,
+        'payment_instructions', v_event.payment_instructions
+    );
+end;
+$function$;
+
+create or replace function public.oria_commerce_public_order_submit_payment_v1(
+    p_access_token_sha256 text, p_payment_reference text, p_payer_phone text
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare v_order public.oria_commerce_ticket_orders%rowtype;
+begin
+    select * into v_order from public.oria_commerce_ticket_orders o
+     where o.access_token_sha256 = p_access_token_sha256 for update;
+    if not found then raise exception 'Order not found' using errcode = 'P0002'; end if;
+    if v_order.payment_status not in ('pending_payment','rejected') then
+        raise exception 'Payment details already submitted or order closed' using errcode = '55000';
+    end if;
+    if v_order.expires_at is not null and v_order.expires_at < now() then
+        update public.oria_commerce_ticket_orders set payment_status = 'expired', updated_at = now()
+         where id = v_order.id;
+        raise exception 'Order payment window expired' using errcode = '55000';
+    end if;
+    if p_payment_reference is null or char_length(btrim(p_payment_reference)) not between 3 and 120
+       or (p_payer_phone is not null and p_payer_phone !~ '^[+][1-9][0-9]{7,14}$') then
+        raise exception 'Invalid payment reference' using errcode = '22023';
+    end if;
+    update public.oria_commerce_ticket_orders set
+        payment_status = 'payment_submitted',
+        payment_reference = btrim(p_payment_reference),
+        payer_phone = nullif(btrim(p_payer_phone), ''),
+        payment_submitted_at = now(),
+        expires_at = now() + interval '24 hours',
+        updated_at = now()
+    where id = v_order.id returning * into v_order;
+    return jsonb_build_object(
+        'id', v_order.id,
+        'reference', v_order.reference,
+        'payment_status', v_order.payment_status,
+        'payment_reference', v_order.payment_reference,
+        'payment_submitted_at', v_order.payment_submitted_at,
+        'expires_at', v_order.expires_at
+    );
+end;
+$function$;
+
+create or replace function public.oria_commerce_order_list_v1(
+    p_user_id uuid, p_event_id uuid
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare v_event public.oria_commerce_events%rowtype; v_result jsonb;
+begin
+    select * into v_event from public.oria_commerce_events e where e.id = p_event_id;
+    if not found then raise exception 'Commerce event not found' using errcode = 'P0002'; end if;
+    if not exists (
+        select 1 from public.oria_commerce_members m
+         where m.business_id = v_event.business_id and m.user_id = p_user_id and m.status = 'active'
+    ) then
+        raise exception 'Commerce membership required' using errcode = '42501';
+    end if;
+    select coalesce(jsonb_agg(
+        (to_jsonb(o) - ARRAY['access_token_sha256']) || jsonb_build_object(
+            'ticket_type_name', t.name,
+            'tickets', (select count(*) from public.oria_commerce_tickets k where k.order_id = o.id)
+        ) order by o.created_at desc
+    ), '[]'::jsonb) into v_result
+    from public.oria_commerce_ticket_orders o
+    join public.oria_commerce_ticket_types t on t.id = o.ticket_type_id
+    where o.event_id = p_event_id;
+    return v_result;
+end;
+$function$;
+
+create or replace function public.oria_commerce_order_create_manual_v1(
+    p_user_id uuid, p_event_id uuid, p_ticket_type_id uuid, p_quantity integer,
+    p_buyer_name text, p_buyer_phone text, p_payment_method text, p_payment_note text
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare
+    v_event public.oria_commerce_events%rowtype;
+    v_type public.oria_commerce_ticket_types%rowtype;
+    v_order public.oria_commerce_ticket_orders%rowtype;
+    v_role text;
+    v_reserved bigint;
+    v_reference text;
+    v_customer_id uuid;
+    v_phone text;
+begin
+    select * into v_event from public.oria_commerce_events e where e.id = p_event_id for update;
+    if not found then raise exception 'Commerce event not found' using errcode = 'P0002'; end if;
+    select m.role into v_role from public.oria_commerce_members m
+     where m.business_id = v_event.business_id and m.user_id = p_user_id and m.status = 'active' for update;
+    if not found or v_role not in ('owner','admin','operator') then
+        raise exception 'Commerce write membership required' using errcode = '42501';
+    end if;
+    if v_event.status not in ('draft','published') then
+        raise exception 'Event not available for sales' using errcode = '55000';
+    end if;
+    select * into v_type from public.oria_commerce_ticket_types t
+     where t.id = p_ticket_type_id and t.event_id = p_event_id and t.business_id = v_event.business_id
+       and t.is_active = true for update;
+    if not found then raise exception 'Ticket type not found' using errcode = 'P0002'; end if;
+    if p_quantity is null or p_quantity not between 1 and 8
+       or p_buyer_name is null or char_length(btrim(p_buyer_name)) not between 1 and 160
+       or p_buyer_phone is null or p_buyer_phone !~ '^[+][1-9][0-9]{7,14}$'
+       or p_payment_method not in ('airtel_money','moov_money','cash','other')
+       or (p_payment_note is not null and char_length(p_payment_note) > 1000) then
+        raise exception 'Invalid manual order details' using errcode = '22023';
+    end if;
+    select coalesce(sum(o.quantity),0) into v_reserved from public.oria_commerce_ticket_orders o
+     where o.ticket_type_id = v_type.id
+       and o.payment_status in ('pending_payment','payment_submitted','paid')
+       and (o.payment_status = 'paid' or o.expires_at > now());
+    if v_reserved + p_quantity > v_type.quantity_total then
+        raise exception 'Not enough tickets available' using errcode = '22023';
+    end if;
+    -- Link manual/event-team sales to a CRM record through the manual channel.
+    -- We do not auto-merge this identity with WhatsApp or web identities.
+    v_phone := btrim(p_buyer_phone);
+    perform pg_advisory_xact_lock(hashtext(v_event.business_id::text), hashtext(v_phone));
+    select i.customer_id into v_customer_id
+      from public.oria_commerce_customer_identities i
+     where i.business_id = v_event.business_id and i.channel = 'manual'
+       and i.identity_type = 'phone' and i.value_normalized = v_phone
+     limit 1 for update;
+    if v_customer_id is null then
+        insert into public.oria_commerce_customers (
+            business_id, display_name, source_channel, created_by_user_id
+        ) values (
+            v_event.business_id, btrim(p_buyer_name), 'manual', p_user_id
+        ) returning id into v_customer_id;
+        insert into public.oria_commerce_customer_identities (
+            business_id, customer_id, channel, identity_type,
+            value_display, value_normalized, is_primary, created_by_user_id
+        ) values (
+            v_event.business_id, v_customer_id, 'manual', 'phone',
+            v_phone, v_phone, true, p_user_id
+        );
+    end if;
+
+    v_reference := 'EVT-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
+    insert into public.oria_commerce_ticket_orders (
+        business_id,event_id,ticket_type_id,customer_id,reference,buyer_name,buyer_phone,
+        quantity,unit_price,total_amount,currency,payment_method,payment_status,
+        payment_reference,payment_note,source,created_by_user_id,expires_at
+    ) values (
+        v_event.business_id,v_event.id,v_type.id,v_customer_id,v_reference,btrim(p_buyer_name),v_phone,
+        p_quantity,v_type.unit_price,v_type.unit_price*p_quantity,v_event.currency,
+        p_payment_method,
+        case when p_payment_method in ('airtel_money','moov_money') and nullif(btrim(p_payment_note),'') is not null
+             then 'payment_submitted' else 'pending_payment' end,
+        case when p_payment_method in ('airtel_money','moov_money') then nullif(btrim(p_payment_note),'') else null end,
+        case when p_payment_method in ('airtel_money','moov_money') then null else nullif(btrim(p_payment_note),'') end,
+        'manual',p_user_id,now()+interval '24 hours'
+    ) returning * into v_order;
+    return (to_jsonb(v_order) - ARRAY['access_token_sha256']) || jsonb_build_object('ticket_type_name',v_type.name,'event_title',v_event.title);
+end;
+$function$;
+
+create or replace function public.oria_commerce_order_validate_payment_v1(
+    p_user_id uuid, p_event_id uuid, p_order_id uuid,
+    p_payment_reference text, p_payment_note text
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare
+    v_order public.oria_commerce_ticket_orders%rowtype;
+    v_role text;
+    v_tickets jsonb;
+    v_index integer;
+    v_reference text;
+    v_ticket public.oria_commerce_tickets%rowtype;
+begin
+    select * into v_order from public.oria_commerce_ticket_orders o where o.id = p_order_id for update;
+    if not found or v_order.event_id <> p_event_id then raise exception 'Ticket order not found' using errcode = 'P0002'; end if;
+    select m.role into v_role from public.oria_commerce_members m
+     where m.business_id = v_order.business_id and m.user_id = p_user_id and m.status = 'active' for update;
+    if not found or v_role not in ('owner','admin','operator') then
+        raise exception 'Commerce write membership required' using errcode = '42501';
+    end if;
+    if v_order.payment_status in ('cancelled','refunded','expired','rejected') then
+        raise exception 'Order cannot be confirmed in its current state' using errcode = '55000';
+    end if;
+    v_reference := nullif(btrim(coalesce(p_payment_reference, v_order.payment_reference)), '');
+    if v_order.payment_method in ('airtel_money','moov_money') and v_reference is null then
+        raise exception 'Airtel/Moov payment reference is required before confirmation' using errcode = '22023';
+    end if;
+    if v_reference is not null and char_length(v_reference) not between 3 and 120 then
+        raise exception 'Invalid payment reference' using errcode = '22023';
+    end if;
+    if v_order.payment_status <> 'paid' then
+        if v_order.expires_at is not null and v_order.expires_at < now() then
+            update public.oria_commerce_ticket_orders set payment_status = 'expired', updated_at = now()
+             where id = v_order.id;
+            raise exception 'Order reservation expired' using errcode = '55000';
+        end if;
+        update public.oria_commerce_ticket_orders set
+            payment_status = 'paid', paid_at = now(),
+            verified_by_user_id = p_user_id,
+            payment_reference = v_reference,
+            payment_note = coalesce(nullif(btrim(p_payment_note),''), payment_note),
+            updated_at = now()
+        where id = v_order.id returning * into v_order;
+    end if;
+    if not exists (select 1 from public.oria_commerce_tickets t where t.order_id = v_order.id) then
+        for v_index in 1..v_order.quantity loop
+            insert into public.oria_commerce_tickets (
+                business_id,event_id,order_id,ticket_type_id,ticket_code,holder_name,holder_phone
+            ) values (
+                v_order.business_id,v_order.event_id,v_order.id,v_order.ticket_type_id,
+                'TKT-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10)),
+                v_order.buyer_name,v_order.buyer_phone
+            ) returning * into v_ticket;
+        end loop;
+    end if;
+    select coalesce(jsonb_agg(to_jsonb(t) order by t.issued_at,t.ticket_code),'[]'::jsonb)
+      into v_tickets from public.oria_commerce_tickets t where t.order_id = v_order.id;
+    return (to_jsonb(v_order) - ARRAY['access_token_sha256']) || jsonb_build_object(
+        'tickets', v_tickets,
+        'event_title', (select e.title from public.oria_commerce_events e where e.id = v_order.event_id),
+        'ticket_type_name', (select t.name from public.oria_commerce_ticket_types t where t.id = v_order.ticket_type_id)
+    );
+end;
+$function$;
+
+create or replace function public.oria_commerce_public_order_get_v1(p_access_token_sha256 text)
+returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare v_order public.oria_commerce_ticket_orders%rowtype; v_event public.oria_commerce_events%rowtype;
+    v_ticket_type public.oria_commerce_ticket_types%rowtype; v_tickets jsonb;
+begin
+    select * into v_order from public.oria_commerce_ticket_orders o
+     where o.access_token_sha256 = p_access_token_sha256;
+    if not found then raise exception 'Order not found' using errcode = 'P0002'; end if;
+    select * into v_event from public.oria_commerce_events e where e.id = v_order.event_id;
+    select * into v_ticket_type from public.oria_commerce_ticket_types t where t.id = v_order.ticket_type_id;
+    select coalesce(jsonb_agg(jsonb_build_object(
+        'id',t.id,'ticket_code',t.ticket_code,'qr_token',t.qr_token,'holder_name',t.holder_name,
+        'status',t.status,'checked_in_at',t.checked_in_at
+    ) order by t.ticket_code),'[]'::jsonb) into v_tickets
+      from public.oria_commerce_tickets t where t.order_id = v_order.id;
+    return jsonb_build_object(
+        'order', jsonb_build_object(
+            'reference',v_order.reference,'buyer_name',v_order.buyer_name,'buyer_phone',v_order.buyer_phone,
+            'quantity',v_order.quantity,'total_amount',v_order.total_amount,
+            'currency',v_order.currency,'payment_method',v_order.payment_method,
+            'payment_status',v_order.payment_status,'payment_reference',v_order.payment_reference,
+            'created_at',v_order.created_at
+        ),
+        'event', jsonb_build_object(
+            'title',v_event.title,'slug',v_event.slug,'venue',v_event.venue,
+            'starts_at',v_event.starts_at,'timezone',v_event.timezone
+        ),
+        'ticket_type',jsonb_build_object('name',v_ticket_type.name),
+        'tickets',case when v_order.payment_status = 'paid' then v_tickets else '[]'::jsonb end
+    );
+end;
+$function$;
+
+create or replace function public.oria_commerce_order_get_v1(
+    p_user_id uuid, p_event_id uuid, p_order_id uuid
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare
+    v_event public.oria_commerce_events%rowtype;
+    v_order public.oria_commerce_ticket_orders%rowtype;
+    v_type public.oria_commerce_ticket_types%rowtype;
+    v_tickets jsonb;
+begin
+    select * into v_event from public.oria_commerce_events e where e.id = p_event_id;
+    if not found then raise exception 'Event not found' using errcode = 'P0002'; end if;
+    if not exists (
+        select 1 from public.oria_commerce_members m
+         where m.business_id = v_event.business_id and m.user_id = p_user_id and m.status = 'active'
+    ) then
+        raise exception 'Commerce membership required' using errcode = '42501';
+    end if;
+    select * into v_order from public.oria_commerce_ticket_orders o
+     where o.id = p_order_id and o.event_id = p_event_id and o.business_id = v_event.business_id;
+    if not found then raise exception 'Ticket order not found' using errcode = 'P0002'; end if;
+    select * into v_type from public.oria_commerce_ticket_types t where t.id = v_order.ticket_type_id;
+    select coalesce(jsonb_agg(to_jsonb(t) order by t.ticket_code),'[]'::jsonb)
+      into v_tickets from public.oria_commerce_tickets t where t.order_id = v_order.id;
+    return jsonb_build_object(
+        'order', to_jsonb(v_order) - ARRAY['access_token_sha256'],
+        'event', jsonb_build_object(
+            'title',v_event.title,'slug',v_event.slug,'venue',v_event.venue,
+            'starts_at',v_event.starts_at,'timezone',v_event.timezone
+        ),
+        'ticket_type', jsonb_build_object('name',v_type.name),
+        'tickets',v_tickets
+    );
+end;
+$function$;
+
+create or replace function public.oria_commerce_order_reject_payment_v1(
+    p_user_id uuid, p_event_id uuid, p_order_id uuid, p_note text
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare
+    v_event public.oria_commerce_events%rowtype;
+    v_order public.oria_commerce_ticket_orders%rowtype;
+    v_role text;
+begin
+    select * into v_event from public.oria_commerce_events e where e.id = p_event_id;
+    if not found then raise exception 'Event not found' using errcode = 'P0002'; end if;
+    select * into v_order from public.oria_commerce_ticket_orders o
+     where o.id = p_order_id and o.event_id = p_event_id and o.business_id = v_event.business_id
+     for update;
+    if not found then raise exception 'Ticket order not found' using errcode = 'P0002'; end if;
+    select m.role into v_role from public.oria_commerce_members m
+     where m.business_id = v_order.business_id and m.user_id = p_user_id and m.status = 'active' for update;
+    if not found or v_role not in ('owner','admin','operator') then
+        raise exception 'Commerce write membership required' using errcode = '42501';
+    end if;
+    if v_order.payment_status not in ('pending_payment','payment_submitted') then
+        raise exception 'Order cannot be rejected in its current state' using errcode = '55000';
+    end if;
+    update public.oria_commerce_ticket_orders set
+        payment_status = 'rejected',
+        payment_note = coalesce(nullif(btrim(p_note),''), payment_note),
+        expires_at = now() + interval '24 hours',
+        updated_at = now()
+    where id = v_order.id returning * into v_order;
+    return to_jsonb(v_order) - ARRAY['access_token_sha256'];
+end;
+$function$;
+
+create or replace function public.oria_commerce_ticket_checkin_v1(
+    p_user_id uuid, p_event_id uuid, p_qr_token uuid
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare
+    v_event public.oria_commerce_events%rowtype;
+    v_ticket public.oria_commerce_tickets%rowtype;
+    v_role text;
+begin
+    select * into v_event from public.oria_commerce_events e where e.id = p_event_id;
+    if not found then raise exception 'Event not found' using errcode = 'P0002'; end if;
+    select m.role into v_role from public.oria_commerce_members m
+     where m.business_id = v_event.business_id and m.user_id = p_user_id and m.status = 'active' for update;
+    if not found or v_role not in ('owner','admin','operator') then
+        raise exception 'Commerce check-in permission required' using errcode = '42501';
+    end if;
+    select * into v_ticket from public.oria_commerce_tickets t
+     where t.event_id = p_event_id and t.qr_token = p_qr_token for update;
+    if not found then return jsonb_build_object('result','invalid'); end if;
+    if v_ticket.status = 'checked_in' then
+        return jsonb_build_object(
+            'result','already_used','ticket_code',v_ticket.ticket_code,
+            'holder_name',v_ticket.holder_name,'checked_in_at',v_ticket.checked_in_at
+        );
+    end if;
+    if v_ticket.status <> 'valid' then
+        return jsonb_build_object('result','invalidated','ticket_code',v_ticket.ticket_code,'status',v_ticket.status);
+    end if;
+    update public.oria_commerce_tickets set
+        status = 'checked_in', checked_in_at = now(), checked_in_by_user_id = p_user_id
+    where id = v_ticket.id returning * into v_ticket;
+    return jsonb_build_object(
+        'result','accepted','ticket_code',v_ticket.ticket_code,
+        'holder_name',v_ticket.holder_name,'checked_in_at',v_ticket.checked_in_at
+    );
+end;
+$function$;
+
+-- Private RPC execution: backend only.
+revoke all on function public.oria_commerce_event_create_v1(uuid,uuid,text,text,text,text,timestamptz,timestamptz,timestamptz,timestamptz,text,text,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_event_list_v1(uuid,uuid) from public, anon, authenticated;
+revoke all on function public.oria_commerce_event_get_v1(uuid,uuid) from public, anon, authenticated;
+revoke all on function public.oria_commerce_event_update_v1(uuid,uuid,text,text,text,timestamptz,timestamptz,timestamptz,timestamptz,text,text,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_event_set_status_v1(uuid,uuid,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_ticket_type_create_v1(uuid,uuid,text,text,bigint,integer) from public, anon, authenticated;
+revoke all on function public.oria_commerce_ticket_types_list_v1(uuid,uuid) from public, anon, authenticated;
+revoke all on function public.oria_commerce_event_public_get_v1(text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_public_order_create_v1(text,uuid,integer,text,text,text,text,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_public_order_submit_payment_v1(text,text,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_order_list_v1(uuid,uuid) from public, anon, authenticated;
+revoke all on function public.oria_commerce_order_create_manual_v1(uuid,uuid,uuid,integer,text,text,text,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_order_validate_payment_v1(uuid,uuid,uuid,text,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_order_get_v1(uuid,uuid,uuid) from public, anon, authenticated;
+revoke all on function public.oria_commerce_order_reject_payment_v1(uuid,uuid,uuid,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_public_order_get_v1(text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_ticket_checkin_v1(uuid,uuid,uuid) from public, anon, authenticated;
+
+grant execute on function public.oria_commerce_event_create_v1(uuid,uuid,text,text,text,text,timestamptz,timestamptz,timestamptz,timestamptz,text,text,text) to service_role;
+grant execute on function public.oria_commerce_event_list_v1(uuid,uuid) to service_role;
+grant execute on function public.oria_commerce_event_get_v1(uuid,uuid) to service_role;
+grant execute on function public.oria_commerce_event_update_v1(uuid,uuid,text,text,text,timestamptz,timestamptz,timestamptz,timestamptz,text,text,text) to service_role;
+grant execute on function public.oria_commerce_event_set_status_v1(uuid,uuid,text) to service_role;
+grant execute on function public.oria_commerce_ticket_type_create_v1(uuid,uuid,text,text,bigint,integer) to service_role;
+grant execute on function public.oria_commerce_ticket_types_list_v1(uuid,uuid) to service_role;
+grant execute on function public.oria_commerce_event_public_get_v1(text) to service_role;
+grant execute on function public.oria_commerce_public_order_create_v1(text,uuid,integer,text,text,text,text,text) to service_role;
+grant execute on function public.oria_commerce_public_order_submit_payment_v1(text,text,text) to service_role;
+grant execute on function public.oria_commerce_order_list_v1(uuid,uuid) to service_role;
+grant execute on function public.oria_commerce_order_create_manual_v1(uuid,uuid,uuid,integer,text,text,text,text) to service_role;
+grant execute on function public.oria_commerce_order_validate_payment_v1(uuid,uuid,uuid,text,text) to service_role;
+grant execute on function public.oria_commerce_order_get_v1(uuid,uuid,uuid) to service_role;
+grant execute on function public.oria_commerce_order_reject_payment_v1(uuid,uuid,uuid,text) to service_role;
+grant execute on function public.oria_commerce_public_order_get_v1(text) to service_role;
+grant execute on function public.oria_commerce_ticket_checkin_v1(uuid,uuid,uuid) to service_role;
+
+commit;
+ then
+        raise exception 'Invalid ticket order details' using errcode = '22023';
+    end if;
+    if v_type.sales_open_at is not null and now() < v_type.sales_open_at
+       or v_type.sales_close_at is not null and now() > v_type.sales_close_at then
+        raise exception 'Ticket type sales are closed' using errcode = '55000';
+    end if;
+    select coalesce(sum(o.quantity),0) into v_reserved
+      from public.oria_commerce_ticket_orders o
+     where o.ticket_type_id = v_type.id
+       and o.payment_status in ('pending_payment','payment_submitted','paid')
+       and (o.payment_status = 'paid' or o.expires_at > now());
+    if v_reserved + p_quantity > v_type.quantity_total then
+        raise exception 'Not enough tickets available' using errcode = '22023';
+    end if;
+
+    -- Keep the event buyer in the CRM using a web-channel identity. This deliberately
+    -- does not merge WhatsApp and web identities automatically.
+    v_phone := btrim(p_buyer_phone);
+    perform pg_advisory_xact_lock(hashtext(v_event.business_id::text), hashtext(v_phone));
+    select i.customer_id into v_customer_id
+      from public.oria_commerce_customer_identities i
+     where i.business_id = v_event.business_id and i.channel = 'web'
+       and i.identity_type = 'phone' and i.value_normalized = v_phone
+     limit 1 for update;
+    select b.owner_user_id into v_owner from public.oria_commerce_businesses b
+     where b.id = v_event.business_id;
+    if v_customer_id is null then
+        insert into public.oria_commerce_customers (
+            business_id, display_name, source_channel, created_by_user_id
+        ) values (
+            v_event.business_id, btrim(p_buyer_name), 'web', v_owner
+        ) returning id into v_customer_id;
+        insert into public.oria_commerce_customer_identities (
+            business_id, customer_id, channel, identity_type,
+            value_display, value_normalized, is_primary, created_by_user_id
+        ) values (
+            v_event.business_id, v_customer_id, 'web', 'phone',
+            v_phone, v_phone, true, v_owner
+        );
+    else
+        update public.oria_commerce_customers
+           set display_name = case when char_length(btrim(display_name)) = 0 then btrim(p_buyer_name) else display_name end,
+               updated_at = now()
+         where id = v_customer_id and business_id = v_event.business_id;
+    end if;
+
+    v_reference := 'EVT-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
+    insert into public.oria_commerce_ticket_orders (
+        business_id, event_id, ticket_type_id, customer_id, reference,
+        access_token_sha256, buyer_name, buyer_phone, buyer_email,
+        quantity, unit_price, total_amount, currency, payment_method,
+        payment_status, source, expires_at
+    ) values (
+        v_event.business_id, v_event.id, v_type.id, v_customer_id, v_reference,
+        p_access_token_sha256, btrim(p_buyer_name), v_phone, nullif(btrim(p_buyer_email), ''),
+        p_quantity, v_type.unit_price, v_type.unit_price * p_quantity, v_event.currency,
+        p_payment_method, 'pending_payment', 'web', now() + interval '30 minutes'
+    ) returning * into v_order;
+
+    return jsonb_build_object(
+        'id', v_order.id,
+        'reference', v_order.reference,
+        'buyer_name', v_order.buyer_name,
+        'buyer_phone', v_order.buyer_phone,
+        'quantity', v_order.quantity,
+        'unit_price', v_order.unit_price,
+        'total_amount', v_order.total_amount,
+        'currency', v_order.currency,
+        'payment_method', v_order.payment_method,
+        'payment_status', v_order.payment_status,
+        'expires_at', v_order.expires_at,
+        'event_title', v_event.title,
+        'ticket_type_name', v_type.name,
+        'airtel_money_number', v_event.airtel_money_number,
+        'moov_money_number', v_event.moov_money_number,
+        'payment_instructions', v_event.payment_instructions
+    );
+end;
+$function$;
+
+create or replace function public.oria_commerce_public_order_submit_payment_v1(
+    p_access_token_sha256 text, p_payment_reference text, p_payer_phone text
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare v_order public.oria_commerce_ticket_orders%rowtype;
+begin
+    select * into v_order from public.oria_commerce_ticket_orders o
+     where o.access_token_sha256 = p_access_token_sha256 for update;
+    if not found then raise exception 'Order not found' using errcode = 'P0002'; end if;
+    if v_order.payment_status not in ('pending_payment','rejected') then
+        raise exception 'Payment details already submitted or order closed' using errcode = '55000';
+    end if;
+    if v_order.expires_at is not null and v_order.expires_at < now() then
+        update public.oria_commerce_ticket_orders set payment_status = 'expired', updated_at = now()
+         where id = v_order.id;
+        raise exception 'Order payment window expired' using errcode = '55000';
+    end if;
+    if p_payment_reference is null or char_length(btrim(p_payment_reference)) not between 3 and 120
+       or (p_payer_phone is not null and p_payer_phone !~ '^[+][1-9][0-9]{7,14}$') then
+        raise exception 'Invalid payment reference' using errcode = '22023';
+    end if;
+    update public.oria_commerce_ticket_orders set
+        payment_status = 'payment_submitted',
+        payment_reference = btrim(p_payment_reference),
+        payer_phone = nullif(btrim(p_payer_phone), ''),
+        payment_submitted_at = now(),
+        expires_at = now() + interval '24 hours',
+        updated_at = now()
+    where id = v_order.id returning * into v_order;
+    return jsonb_build_object(
+        'id', v_order.id,
+        'reference', v_order.reference,
+        'payment_status', v_order.payment_status,
+        'payment_reference', v_order.payment_reference,
+        'payment_submitted_at', v_order.payment_submitted_at,
+        'expires_at', v_order.expires_at
+    );
+end;
+$function$;
+
+create or replace function public.oria_commerce_order_list_v1(
+    p_user_id uuid, p_event_id uuid
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare v_event public.oria_commerce_events%rowtype; v_result jsonb;
+begin
+    select * into v_event from public.oria_commerce_events e where e.id = p_event_id;
+    if not found then raise exception 'Commerce event not found' using errcode = 'P0002'; end if;
+    if not exists (
+        select 1 from public.oria_commerce_members m
+         where m.business_id = v_event.business_id and m.user_id = p_user_id and m.status = 'active'
+    ) then
+        raise exception 'Commerce membership required' using errcode = '42501';
+    end if;
+    select coalesce(jsonb_agg(
+        (to_jsonb(o) - ARRAY['access_token_sha256']) || jsonb_build_object(
+            'ticket_type_name', t.name,
+            'tickets', (select count(*) from public.oria_commerce_tickets k where k.order_id = o.id)
+        ) order by o.created_at desc
+    ), '[]'::jsonb) into v_result
+    from public.oria_commerce_ticket_orders o
+    join public.oria_commerce_ticket_types t on t.id = o.ticket_type_id
+    where o.event_id = p_event_id;
+    return v_result;
+end;
+$function$;
+
+create or replace function public.oria_commerce_order_create_manual_v1(
+    p_user_id uuid, p_event_id uuid, p_ticket_type_id uuid, p_quantity integer,
+    p_buyer_name text, p_buyer_phone text, p_payment_method text, p_payment_note text
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare
+    v_event public.oria_commerce_events%rowtype;
+    v_type public.oria_commerce_ticket_types%rowtype;
+    v_order public.oria_commerce_ticket_orders%rowtype;
+    v_role text;
+    v_reserved bigint;
+    v_reference text;
+    v_customer_id uuid;
+    v_phone text;
+begin
+    select * into v_event from public.oria_commerce_events e where e.id = p_event_id for update;
+    if not found then raise exception 'Commerce event not found' using errcode = 'P0002'; end if;
+    select m.role into v_role from public.oria_commerce_members m
+     where m.business_id = v_event.business_id and m.user_id = p_user_id and m.status = 'active' for update;
+    if not found or v_role not in ('owner','admin','operator') then
+        raise exception 'Commerce write membership required' using errcode = '42501';
+    end if;
+    if v_event.status not in ('draft','published') then
+        raise exception 'Event not available for sales' using errcode = '55000';
+    end if;
+    select * into v_type from public.oria_commerce_ticket_types t
+     where t.id = p_ticket_type_id and t.event_id = p_event_id and t.business_id = v_event.business_id
+       and t.is_active = true for update;
+    if not found then raise exception 'Ticket type not found' using errcode = 'P0002'; end if;
+    if p_quantity is null or p_quantity not between 1 and 8
+       or p_buyer_name is null or char_length(btrim(p_buyer_name)) not between 1 and 160
+       or p_buyer_phone is null or p_buyer_phone !~ '^[+][1-9][0-9]{7,14}$'
+       or p_payment_method not in ('airtel_money','moov_money','cash','other')
+       or (p_payment_note is not null and char_length(p_payment_note) > 1000) then
+        raise exception 'Invalid manual order details' using errcode = '22023';
+    end if;
+    select coalesce(sum(o.quantity),0) into v_reserved from public.oria_commerce_ticket_orders o
+     where o.ticket_type_id = v_type.id
+       and o.payment_status in ('pending_payment','payment_submitted','paid')
+       and (o.payment_status = 'paid' or o.expires_at > now());
+    if v_reserved + p_quantity > v_type.quantity_total then
+        raise exception 'Not enough tickets available' using errcode = '22023';
+    end if;
+    -- Link manual/event-team sales to a CRM record through the manual channel.
+    -- We do not auto-merge this identity with WhatsApp or web identities.
+    v_phone := btrim(p_buyer_phone);
+    perform pg_advisory_xact_lock(hashtext(v_event.business_id::text), hashtext(v_phone));
+    select i.customer_id into v_customer_id
+      from public.oria_commerce_customer_identities i
+     where i.business_id = v_event.business_id and i.channel = 'manual'
+       and i.identity_type = 'phone' and i.value_normalized = v_phone
+     limit 1 for update;
+    if v_customer_id is null then
+        insert into public.oria_commerce_customers (
+            business_id, display_name, source_channel, created_by_user_id
+        ) values (
+            v_event.business_id, btrim(p_buyer_name), 'manual', p_user_id
+        ) returning id into v_customer_id;
+        insert into public.oria_commerce_customer_identities (
+            business_id, customer_id, channel, identity_type,
+            value_display, value_normalized, is_primary, created_by_user_id
+        ) values (
+            v_event.business_id, v_customer_id, 'manual', 'phone',
+            v_phone, v_phone, true, p_user_id
+        );
+    end if;
+
+    v_reference := 'EVT-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
+    insert into public.oria_commerce_ticket_orders (
+        business_id,event_id,ticket_type_id,customer_id,reference,buyer_name,buyer_phone,
+        quantity,unit_price,total_amount,currency,payment_method,payment_status,
+        payment_reference,payment_note,source,created_by_user_id,expires_at
+    ) values (
+        v_event.business_id,v_event.id,v_type.id,v_customer_id,v_reference,btrim(p_buyer_name),v_phone,
+        p_quantity,v_type.unit_price,v_type.unit_price*p_quantity,v_event.currency,
+        p_payment_method,
+        case when p_payment_method in ('airtel_money','moov_money') and nullif(btrim(p_payment_note),'') is not null
+             then 'payment_submitted' else 'pending_payment' end,
+        case when p_payment_method in ('airtel_money','moov_money') then nullif(btrim(p_payment_note),'') else null end,
+        case when p_payment_method in ('airtel_money','moov_money') then null else nullif(btrim(p_payment_note),'') end,
+        'manual',p_user_id,now()+interval '24 hours'
+    ) returning * into v_order;
+    return (to_jsonb(v_order) - ARRAY['access_token_sha256']) || jsonb_build_object('ticket_type_name',v_type.name,'event_title',v_event.title);
+end;
+$function$;
+
+create or replace function public.oria_commerce_order_validate_payment_v1(
+    p_user_id uuid, p_event_id uuid, p_order_id uuid,
+    p_payment_reference text, p_payment_note text
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare
+    v_order public.oria_commerce_ticket_orders%rowtype;
+    v_role text;
+    v_tickets jsonb;
+    v_index integer;
+    v_reference text;
+    v_ticket public.oria_commerce_tickets%rowtype;
+begin
+    select * into v_order from public.oria_commerce_ticket_orders o where o.id = p_order_id for update;
+    if not found or v_order.event_id <> p_event_id then raise exception 'Ticket order not found' using errcode = 'P0002'; end if;
+    select m.role into v_role from public.oria_commerce_members m
+     where m.business_id = v_order.business_id and m.user_id = p_user_id and m.status = 'active' for update;
+    if not found or v_role not in ('owner','admin','operator') then
+        raise exception 'Commerce write membership required' using errcode = '42501';
+    end if;
+    if v_order.payment_status in ('cancelled','refunded','expired','rejected') then
+        raise exception 'Order cannot be confirmed in its current state' using errcode = '55000';
+    end if;
+    v_reference := nullif(btrim(coalesce(p_payment_reference, v_order.payment_reference)), '');
+    if v_order.payment_method in ('airtel_money','moov_money') and v_reference is null then
+        raise exception 'Airtel/Moov payment reference is required before confirmation' using errcode = '22023';
+    end if;
+    if v_reference is not null and char_length(v_reference) not between 3 and 120 then
+        raise exception 'Invalid payment reference' using errcode = '22023';
+    end if;
+    if v_order.payment_status <> 'paid' then
+        if v_order.expires_at is not null and v_order.expires_at < now() then
+            update public.oria_commerce_ticket_orders set payment_status = 'expired', updated_at = now()
+             where id = v_order.id;
+            raise exception 'Order reservation expired' using errcode = '55000';
+        end if;
+        update public.oria_commerce_ticket_orders set
+            payment_status = 'paid', paid_at = now(),
+            verified_by_user_id = p_user_id,
+            payment_reference = v_reference,
+            payment_note = coalesce(nullif(btrim(p_payment_note),''), payment_note),
+            updated_at = now()
+        where id = v_order.id returning * into v_order;
+    end if;
+    if not exists (select 1 from public.oria_commerce_tickets t where t.order_id = v_order.id) then
+        for v_index in 1..v_order.quantity loop
+            insert into public.oria_commerce_tickets (
+                business_id,event_id,order_id,ticket_type_id,ticket_code,holder_name,holder_phone
+            ) values (
+                v_order.business_id,v_order.event_id,v_order.id,v_order.ticket_type_id,
+                'TKT-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10)),
+                v_order.buyer_name,v_order.buyer_phone
+            ) returning * into v_ticket;
+        end loop;
+    end if;
+    select coalesce(jsonb_agg(to_jsonb(t) order by t.issued_at,t.ticket_code),'[]'::jsonb)
+      into v_tickets from public.oria_commerce_tickets t where t.order_id = v_order.id;
+    return (to_jsonb(v_order) - ARRAY['access_token_sha256']) || jsonb_build_object(
+        'tickets', v_tickets,
+        'event_title', (select e.title from public.oria_commerce_events e where e.id = v_order.event_id),
+        'ticket_type_name', (select t.name from public.oria_commerce_ticket_types t where t.id = v_order.ticket_type_id)
+    );
+end;
+$function$;
+
+create or replace function public.oria_commerce_public_order_get_v1(p_access_token_sha256 text)
+returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare v_order public.oria_commerce_ticket_orders%rowtype; v_event public.oria_commerce_events%rowtype;
+    v_ticket_type public.oria_commerce_ticket_types%rowtype; v_tickets jsonb;
+begin
+    select * into v_order from public.oria_commerce_ticket_orders o
+     where o.access_token_sha256 = p_access_token_sha256;
+    if not found then raise exception 'Order not found' using errcode = 'P0002'; end if;
+    select * into v_event from public.oria_commerce_events e where e.id = v_order.event_id;
+    select * into v_ticket_type from public.oria_commerce_ticket_types t where t.id = v_order.ticket_type_id;
+    select coalesce(jsonb_agg(jsonb_build_object(
+        'id',t.id,'ticket_code',t.ticket_code,'qr_token',t.qr_token,'holder_name',t.holder_name,
+        'status',t.status,'checked_in_at',t.checked_in_at
+    ) order by t.ticket_code),'[]'::jsonb) into v_tickets
+      from public.oria_commerce_tickets t where t.order_id = v_order.id;
+    return jsonb_build_object(
+        'order', jsonb_build_object(
+            'reference',v_order.reference,'buyer_name',v_order.buyer_name,'buyer_phone',v_order.buyer_phone,
+            'quantity',v_order.quantity,'total_amount',v_order.total_amount,
+            'currency',v_order.currency,'payment_method',v_order.payment_method,
+            'payment_status',v_order.payment_status,'payment_reference',v_order.payment_reference,
+            'created_at',v_order.created_at
+        ),
+        'event', jsonb_build_object(
+            'title',v_event.title,'slug',v_event.slug,'venue',v_event.venue,
+            'starts_at',v_event.starts_at,'timezone',v_event.timezone
+        ),
+        'ticket_type',jsonb_build_object('name',v_ticket_type.name),
+        'tickets',case when v_order.payment_status = 'paid' then v_tickets else '[]'::jsonb end
+    );
+end;
+$function$;
+
+create or replace function public.oria_commerce_order_get_v1(
+    p_user_id uuid, p_event_id uuid, p_order_id uuid
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare
+    v_event public.oria_commerce_events%rowtype;
+    v_order public.oria_commerce_ticket_orders%rowtype;
+    v_type public.oria_commerce_ticket_types%rowtype;
+    v_tickets jsonb;
+begin
+    select * into v_event from public.oria_commerce_events e where e.id = p_event_id;
+    if not found then raise exception 'Event not found' using errcode = 'P0002'; end if;
+    if not exists (
+        select 1 from public.oria_commerce_members m
+         where m.business_id = v_event.business_id and m.user_id = p_user_id and m.status = 'active'
+    ) then
+        raise exception 'Commerce membership required' using errcode = '42501';
+    end if;
+    select * into v_order from public.oria_commerce_ticket_orders o
+     where o.id = p_order_id and o.event_id = p_event_id and o.business_id = v_event.business_id;
+    if not found then raise exception 'Ticket order not found' using errcode = 'P0002'; end if;
+    select * into v_type from public.oria_commerce_ticket_types t where t.id = v_order.ticket_type_id;
+    select coalesce(jsonb_agg(to_jsonb(t) order by t.ticket_code),'[]'::jsonb)
+      into v_tickets from public.oria_commerce_tickets t where t.order_id = v_order.id;
+    return jsonb_build_object(
+        'order', to_jsonb(v_order) - ARRAY['access_token_sha256'],
+        'event', jsonb_build_object(
+            'title',v_event.title,'slug',v_event.slug,'venue',v_event.venue,
+            'starts_at',v_event.starts_at,'timezone',v_event.timezone
+        ),
+        'ticket_type', jsonb_build_object('name',v_type.name),
+        'tickets',v_tickets
+    );
+end;
+$function$;
+
+create or replace function public.oria_commerce_order_reject_payment_v1(
+    p_user_id uuid, p_event_id uuid, p_order_id uuid, p_note text
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare
+    v_event public.oria_commerce_events%rowtype;
+    v_order public.oria_commerce_ticket_orders%rowtype;
+    v_role text;
+begin
+    select * into v_event from public.oria_commerce_events e where e.id = p_event_id;
+    if not found then raise exception 'Event not found' using errcode = 'P0002'; end if;
+    select * into v_order from public.oria_commerce_ticket_orders o
+     where o.id = p_order_id and o.event_id = p_event_id and o.business_id = v_event.business_id
+     for update;
+    if not found then raise exception 'Ticket order not found' using errcode = 'P0002'; end if;
+    select m.role into v_role from public.oria_commerce_members m
+     where m.business_id = v_order.business_id and m.user_id = p_user_id and m.status = 'active' for update;
+    if not found or v_role not in ('owner','admin','operator') then
+        raise exception 'Commerce write membership required' using errcode = '42501';
+    end if;
+    if v_order.payment_status not in ('pending_payment','payment_submitted') then
+        raise exception 'Order cannot be rejected in its current state' using errcode = '55000';
+    end if;
+    update public.oria_commerce_ticket_orders set
+        payment_status = 'rejected',
+        payment_note = coalesce(nullif(btrim(p_note),''), payment_note),
+        expires_at = now() + interval '24 hours',
+        updated_at = now()
+    where id = v_order.id returning * into v_order;
+    return to_jsonb(v_order) - ARRAY['access_token_sha256'];
+end;
+$function$;
+
+create or replace function public.oria_commerce_ticket_checkin_v1(
+    p_user_id uuid, p_event_id uuid, p_qr_token uuid
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare
+    v_event public.oria_commerce_events%rowtype;
+    v_ticket public.oria_commerce_tickets%rowtype;
+    v_role text;
+begin
+    select * into v_event from public.oria_commerce_events e where e.id = p_event_id;
+    if not found then raise exception 'Event not found' using errcode = 'P0002'; end if;
+    select m.role into v_role from public.oria_commerce_members m
+     where m.business_id = v_event.business_id and m.user_id = p_user_id and m.status = 'active' for update;
+    if not found or v_role not in ('owner','admin','operator') then
+        raise exception 'Commerce check-in permission required' using errcode = '42501';
+    end if;
+    select * into v_ticket from public.oria_commerce_tickets t
+     where t.event_id = p_event_id and t.qr_token = p_qr_token for update;
+    if not found then return jsonb_build_object('result','invalid'); end if;
+    if v_ticket.status = 'checked_in' then
+        return jsonb_build_object(
+            'result','already_used','ticket_code',v_ticket.ticket_code,
+            'holder_name',v_ticket.holder_name,'checked_in_at',v_ticket.checked_in_at
+        );
+    end if;
+    if v_ticket.status <> 'valid' then
+        return jsonb_build_object('result','invalidated','ticket_code',v_ticket.ticket_code,'status',v_ticket.status);
+    end if;
+    update public.oria_commerce_tickets set
+        status = 'checked_in', checked_in_at = now(), checked_in_by_user_id = p_user_id
+    where id = v_ticket.id returning * into v_ticket;
+    return jsonb_build_object(
+        'result','accepted','ticket_code',v_ticket.ticket_code,
+        'holder_name',v_ticket.holder_name,'checked_in_at',v_ticket.checked_in_at
+    );
+end;
+$function$;
+
+-- Private RPC execution: backend only.
+revoke all on function public.oria_commerce_event_create_v1(uuid,uuid,text,text,text,text,timestamptz,timestamptz,timestamptz,timestamptz,text,text,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_event_list_v1(uuid,uuid) from public, anon, authenticated;
+revoke all on function public.oria_commerce_event_get_v1(uuid,uuid) from public, anon, authenticated;
+revoke all on function public.oria_commerce_event_update_v1(uuid,uuid,text,text,text,timestamptz,timestamptz,timestamptz,timestamptz,text,text,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_event_set_status_v1(uuid,uuid,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_ticket_type_create_v1(uuid,uuid,text,text,bigint,integer) from public, anon, authenticated;
+revoke all on function public.oria_commerce_ticket_types_list_v1(uuid,uuid) from public, anon, authenticated;
+revoke all on function public.oria_commerce_event_public_get_v1(text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_public_order_create_v1(text,uuid,integer,text,text,text,text,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_public_order_submit_payment_v1(text,text,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_order_list_v1(uuid,uuid) from public, anon, authenticated;
+revoke all on function public.oria_commerce_order_create_manual_v1(uuid,uuid,uuid,integer,text,text,text,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_order_validate_payment_v1(uuid,uuid,uuid,text,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_order_get_v1(uuid,uuid,uuid) from public, anon, authenticated;
+revoke all on function public.oria_commerce_order_reject_payment_v1(uuid,uuid,uuid,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_public_order_get_v1(text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_ticket_checkin_v1(uuid,uuid,uuid) from public, anon, authenticated;
+
+grant execute on function public.oria_commerce_event_create_v1(uuid,uuid,text,text,text,text,timestamptz,timestamptz,timestamptz,timestamptz,text,text,text) to service_role;
+grant execute on function public.oria_commerce_event_list_v1(uuid,uuid) to service_role;
+grant execute on function public.oria_commerce_event_get_v1(uuid,uuid) to service_role;
+grant execute on function public.oria_commerce_event_update_v1(uuid,uuid,text,text,text,timestamptz,timestamptz,timestamptz,timestamptz,text,text,text) to service_role;
+grant execute on function public.oria_commerce_event_set_status_v1(uuid,uuid,text) to service_role;
+grant execute on function public.oria_commerce_ticket_type_create_v1(uuid,uuid,text,text,bigint,integer) to service_role;
+grant execute on function public.oria_commerce_ticket_types_list_v1(uuid,uuid) to service_role;
+grant execute on function public.oria_commerce_event_public_get_v1(text) to service_role;
+grant execute on function public.oria_commerce_public_order_create_v1(text,uuid,integer,text,text,text,text,text) to service_role;
+grant execute on function public.oria_commerce_public_order_submit_payment_v1(text,text,text) to service_role;
+grant execute on function public.oria_commerce_order_list_v1(uuid,uuid) to service_role;
+grant execute on function public.oria_commerce_order_create_manual_v1(uuid,uuid,uuid,integer,text,text,text,text) to service_role;
+grant execute on function public.oria_commerce_order_validate_payment_v1(uuid,uuid,uuid,text,text) to service_role;
+grant execute on function public.oria_commerce_order_get_v1(uuid,uuid,uuid) to service_role;
+grant execute on function public.oria_commerce_order_reject_payment_v1(uuid,uuid,uuid,text) to service_role;
+grant execute on function public.oria_commerce_public_order_get_v1(text) to service_role;
+grant execute on function public.oria_commerce_ticket_checkin_v1(uuid,uuid,uuid) to service_role;
+
+commit;
+ then
+        raise exception 'Invalid ticket order details' using errcode = '22023';
     end if;
     if v_type.sales_open_at is not null and now() < v_type.sales_open_at
        or v_type.sales_close_at is not null and now() > v_type.sales_close_at then
