@@ -17,6 +17,9 @@ declare
     v_list jsonb;
     v_timeline jsonb;
     v_updated jsonb;
+    v_invitation jsonb;
+    v_acceptance jsonb;
+    v_invitation_digest text := repeat('a', 64);
     v_denied boolean := false;
 begin
     insert into auth.users (id, email, email_confirmed_at, phone, phone_confirmed_at)
@@ -76,8 +79,20 @@ begin
         raise exception 'Expected creation, interaction and status-change timeline events';
     end if;
 
-    insert into public.oria_commerce_members (business_id, user_id, role, status)
-    values (v_business_id, v_reader, 'reader', 'active');
+    -- Exercise C1 phone validation, invitation issuance and one-time acceptance.
+    select public.oria_commerce_issue_invitation_v1(
+        v_owner, v_business_id, 'phone', '+24106000002', v_invitation_digest, 'reader', 3600
+    ) into v_invitation;
+    if v_invitation ->> 'status' <> 'pending' then
+        raise exception 'C1 phone invitation was not created';
+    end if;
+
+    select public.oria_commerce_accept_invitation_v1(
+        v_reader, v_invitation_digest
+    ) into v_acceptance;
+    if v_acceptance ->> 'status' <> 'accepted' then
+        raise exception 'C1 phone invitation was not accepted';
+    end if;
 
     select public.oria_commerce_customer_list_v1(
         v_reader, v_business_id, null, null, 25, 0
