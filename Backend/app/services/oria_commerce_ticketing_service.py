@@ -116,6 +116,12 @@ class OriaCommerceTicketingService:
             "p_payment_instructions": fields.get("payment_instructions") or None,
         })
 
+    def get_event(self, user_id: str, event_id: str) -> dict[str, Any]:
+        return self._object("oria_commerce_event_get_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_event_id": _uuid(event_id, "événement"),
+        })
+
     def list_events(self, user_id: str, business_id: str) -> list[dict[str, Any]]:
         return self._list("oria_commerce_event_list_v1", {
             "p_user_id": _uuid(user_id, "utilisateur"),
