@@ -7,6 +7,7 @@ declare
     v_owner uuid := '11111111-1111-4111-8111-111111111101';
     v_reader uuid := '11111111-1111-4111-8111-111111111102';
     v_other uuid := '11111111-1111-4111-8111-111111111103';
+    v_stranger uuid := '11111111-1111-4111-8111-111111111104';
     v_business jsonb;
     v_business_id uuid;
     v_customer jsonb;
@@ -20,13 +21,15 @@ declare
     v_invitation jsonb;
     v_acceptance jsonb;
     v_invitation_digest text := repeat('a', 64);
+    v_email_invitation_digest text := repeat('b', 64);
     v_denied boolean := false;
 begin
     insert into auth.users (id, email, email_confirmed_at, phone, phone_confirmed_at)
     values
         (v_owner, 'owner-c2-smoke@example.invalid', now(), '+24106000001', now()),
         (v_reader, 'reader-c2-smoke@example.invalid', now(), '+24106000002', now()),
-        (v_other, 'other-c2-smoke@example.invalid', now(), '+24106000003', now());
+        (v_other, 'other-c2-smoke@example.invalid', now(), '+24106000003', now()),
+        (v_stranger, 'stranger-c2-smoke@example.invalid', now(), '+24106000004', now());
 
     select public.oria_commerce_create_business_v1(
         v_owner, 'ORIA C2 SQL smoke', null, null, 'retail', 'GA', 'XAF', 'Africa/Libreville'
@@ -43,6 +46,9 @@ begin
     ) into v_identity;
     select public.oria_commerce_customer_identity_add_v1(
         v_owner, v_business_id, v_customer_id, 'instagram', 'phone', '+24106000010', false
+    ) into v_identity;
+    select public.oria_commerce_customer_identity_add_v1(
+        v_owner, v_business_id, v_customer_id, 'web', 'email', 'Contact@Example.com', false
     ) into v_identity;
 
     select public.oria_commerce_customer_activity_create_v1(
@@ -61,8 +67,8 @@ begin
 
     select public.oria_commerce_customer_get_v1(v_owner, v_business_id, v_customer_id)
       into v_detail;
-    if jsonb_array_length(v_detail -> 'identities') <> 2 then
-        raise exception 'Expected two channel-scoped identities for one customer';
+    if jsonb_array_length(v_detail -> 'identities') <> 3 then
+        raise exception 'Expected three channel-scoped identities for one customer';
     end if;
 
     select public.oria_commerce_customer_list_v1(
@@ -94,6 +100,21 @@ begin
         raise exception 'C1 phone invitation was not accepted';
     end if;
 
+    -- Also exercise C1's confirmed-email invitation path and email regex.
+    select public.oria_commerce_issue_invitation_v1(
+        v_owner, v_business_id, 'email', 'other-c2-smoke@example.invalid',
+        v_email_invitation_digest, 'reader', 3600
+    ) into v_invitation;
+    if v_invitation ->> 'status' <> 'pending' then
+        raise exception 'C1 email invitation was not created';
+    end if;
+    select public.oria_commerce_accept_invitation_v1(
+        v_other, v_email_invitation_digest
+    ) into v_acceptance;
+    if v_acceptance ->> 'status' <> 'accepted' then
+        raise exception 'C1 email invitation was not accepted';
+    end if;
+
     select public.oria_commerce_customer_list_v1(
         v_reader, v_business_id, null, null, 25, 0
     ) into v_list;
@@ -112,7 +133,7 @@ begin
 
     begin
         perform public.oria_commerce_customer_list_v1(
-            v_other, v_business_id, null, null, 25, 0
+            v_stranger, v_business_id, null, null, 25, 0
         );
         raise exception using errcode = 'P0001', message = 'Non-member unexpectedly read another business CRM';
     exception when insufficient_privilege then
