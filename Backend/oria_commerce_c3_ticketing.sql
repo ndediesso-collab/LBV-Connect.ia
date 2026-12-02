@@ -254,6 +254,24 @@ begin
 end;
 $function$;
 
+create or replace function public.oria_commerce_event_get_v1(
+    p_user_id uuid, p_event_id uuid
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare v_event public.oria_commerce_events%rowtype;
+begin
+    select * into v_event from public.oria_commerce_events e where e.id = p_event_id;
+    if not found then raise exception 'Commerce event not found' using errcode = 'P0002'; end if;
+    if not exists (
+        select 1 from public.oria_commerce_members m
+         where m.business_id = v_event.business_id and m.user_id = p_user_id and m.status = 'active'
+    ) then
+        raise exception 'Commerce membership required' using errcode = '42501';
+    end if;
+    return to_jsonb(v_event);
+end;
+$function$;
+
 create or replace function public.oria_commerce_event_update_v1(
     p_user_id uuid, p_event_id uuid, p_title text, p_description text, p_venue text,
     p_starts_at timestamptz, p_ends_at timestamptz, p_sales_open_at timestamptz,
@@ -831,6 +849,7 @@ $function$;
 -- Private RPC execution: backend only.
 revoke all on function public.oria_commerce_event_create_v1(uuid,uuid,text,text,text,text,timestamptz,timestamptz,timestamptz,timestamptz,text,text,text) from public, anon, authenticated;
 revoke all on function public.oria_commerce_event_list_v1(uuid,uuid) from public, anon, authenticated;
+revoke all on function public.oria_commerce_event_get_v1(uuid,uuid) from public, anon, authenticated;
 revoke all on function public.oria_commerce_event_update_v1(uuid,uuid,text,text,text,timestamptz,timestamptz,timestamptz,timestamptz,text,text,text) from public, anon, authenticated;
 revoke all on function public.oria_commerce_event_set_status_v1(uuid,uuid,text) from public, anon, authenticated;
 revoke all on function public.oria_commerce_ticket_type_create_v1(uuid,uuid,text,text,bigint,integer) from public, anon, authenticated;
@@ -848,6 +867,7 @@ revoke all on function public.oria_commerce_ticket_checkin_v1(uuid,uuid,uuid) fr
 
 grant execute on function public.oria_commerce_event_create_v1(uuid,uuid,text,text,text,text,timestamptz,timestamptz,timestamptz,timestamptz,text,text,text) to service_role;
 grant execute on function public.oria_commerce_event_list_v1(uuid,uuid) to service_role;
+grant execute on function public.oria_commerce_event_get_v1(uuid,uuid) to service_role;
 grant execute on function public.oria_commerce_event_update_v1(uuid,uuid,text,text,text,timestamptz,timestamptz,timestamptz,timestamptz,text,text,text) to service_role;
 grant execute on function public.oria_commerce_event_set_status_v1(uuid,uuid,text) to service_role;
 grant execute on function public.oria_commerce_ticket_type_create_v1(uuid,uuid,text,text,bigint,integer) to service_role;
