@@ -245,7 +245,7 @@ function WhatsAppBusinessPanel({
       if (!active) return;
       setConfig(configPayload as WhatsAppSignupConfig);
       const rows = Array.isArray(businessPayload.businesses)
-        ? businessPayload.businesses as CommerceBusinessOption[]
+        ? (businessPayload.businesses as CommerceBusinessOption[]).filter(row => row.member_role === "owner")
         : [];
       setBusinesses(rows);
       setBusinessId(current => current && rows.some(row => row.id === current) ? current : rows[0]?.id || "");
@@ -380,6 +380,12 @@ function WhatsAppBusinessPanel({
                 {businesses.map(business => <option key={business.id} value={business.id}>{business.name}</option>)}
               </select>
             </label>
+          )}
+
+          {!assistant.is_public && !connection?.connected && (
+            <p className="mt-4 rounded-xl border border-border bg-surface p-3 text-xs leading-5 text-muted">
+              Publie d'abord cet assistant pour pouvoir le connecter à WhatsApp Business.
+            </p>
           )}
 
           {connection?.connected ? (
