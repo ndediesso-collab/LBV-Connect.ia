@@ -128,6 +128,7 @@ Ajouter les variables suivantes au service backend Render (ne jamais les enregis
 | `ORIA_WHATSAPP_SESSION_SECRET` | Secret aléatoire long utilisé pour dériver les sessions WhatsApp visiteur |
 | `ORIA_WHATSAPP_ASSISTANT_SLUG` | Slug de l'assistant public auquel ce numéro est relié |
 | `ORIA_WHATSAPP_GRAPH_API_VERSION` | Version Graph API ; valeur par défaut actuelle : `v27.0` |
+| `ORIA_WHATSAPP_DEFAULT_COUNTRY_CODE` | Indicatif pays par défaut pour les numéros locaux ; `241` pour le Gabon |
 | `ORIA_WHATSAPP_TICKET_TEMPLATE_NAME` | Nom facultatif d'un modèle Utility approuvé avec en-tête DOCUMENT et trois variables de corps |
 | `ORIA_WHATSAPP_TICKET_TEMPLATE_LANGUAGE` | Code de langue exact du modèle approuvé ; valeur par défaut : `fr` |
 
