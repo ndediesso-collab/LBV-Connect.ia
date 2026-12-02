@@ -114,12 +114,10 @@ def _check_owner_resources(owner_user_id: str, business_id: str, assistant_id: s
         raise HTTPException(exc.status_code, exc.detail) from exc
 
     member = context.get("member") if isinstance(context, dict) else None
-    business = context.get("business") if isinstance(context, dict) else None
-    # The Commerce business itself has a canonical owner; only that owner may
-    # connect a phone number because assistant usage is charged to that user's pack.
+    # The RPC returns the business columns at the top level and membership under "member".
     if not isinstance(member, dict) or member.get("role") != "owner" or member.get("status") != "active":
         raise HTTPException(403, "Seul le propriétaire de l'entreprise peut connecter WhatsApp.")
-    if isinstance(business, dict) and str(business.get("owner_user_id") or owner_user_id) != owner_user_id:
+    if str(context.get("owner_user_id") or "") != owner_user_id:
         raise HTTPException(403, "Cette entreprise n'appartient pas à ton compte ORIA.")
 
     _pack_wallet(owner_user_id)
@@ -171,6 +169,21 @@ def get_connection_for_phone(phone_number_id: str) -> dict[str, Any] | None:
         return None
     return {**row, "access_token": _decrypt_token(str(row.get("access_token_encrypted") or ""))}
 
+
+
+
+def get_connection_for_business(business_id: str) -> dict[str, Any] | None:
+    response = (
+        supabase.table(TABLE).select(
+            "id,owner_user_id,business_id,assistant_id,messaging_account_id,phone_number_id,"
+            "access_token_encrypted,is_on_biz_app,status,token_expires_at"
+        ).eq("business_id", business_id).eq("status", "connected").limit(1).execute()
+    )
+    rows = getattr(response, "data", None)
+    row = rows[0] if isinstance(rows, list) and rows else None
+    if not isinstance(row, dict):
+        return None
+    return {**row, "access_token": _decrypt_token(str(row.get("access_token_encrypted") or ""))}
 
 def start_embedded_signup(
     *,
