@@ -113,11 +113,17 @@ class TicketingServiceTests(unittest.TestCase):
         self.client.responses["oria_commerce_order_validate_payment_v1"] = {
             "id": ORDER_ID, "event_id": EVENT_ID, "payment_status": "paid",
         }
-        self.service.validate_payment(USER_ID, EVENT_ID, ORDER_ID, "Vérifié")
+        self.service.validate_payment(
+            USER_ID, EVENT_ID, ORDER_ID,
+            payment_reference="AIR-REF-123456",
+            note="Vérifié",
+        )
         name, params = self.client.calls[0]
         self.assertEqual(name, "oria_commerce_order_validate_payment_v1")
         self.assertEqual(params["p_event_id"], EVENT_ID)
         self.assertEqual(params["p_order_id"], ORDER_ID)
+        self.assertEqual(params["p_payment_reference"], "AIR-REF-123456")
+        self.assertEqual(params["p_payment_note"], "Vérifié")
 
     def test_checkin_rejects_malformed_qr_before_rpc(self):
         with self.assertRaises(CommerceError):
