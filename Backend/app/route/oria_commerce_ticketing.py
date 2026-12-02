@@ -17,6 +17,12 @@ from app.services.oria_commerce_service import (
     verify_supabase_access_token,
 )
 from app.services.oria_commerce_ticketing_service import OriaCommerceTicketingService
+from app.services.oria_whatsapp_cloud_service import (
+    WhatsAppCloudError,
+    send_whatsapp_pdf,
+    whatsapp_cloud_ready,
+)
+from app.services.oria_commerce_ticket_pdf import build_ticket_pdf
 
 
 router = APIRouter(prefix="/commerce", tags=["ORIA Commerce Ticketing"])
@@ -38,6 +44,37 @@ def _run(call, *args, **kwargs):
         return call(*args, **kwargs)
     except CommerceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+
+def _deliver_ticket_to_whatsapp(user_id: str, event_id: str, order_id: str) -> dict:
+    """Deliver an already-paid order PDF; payment state is checked by the private RPC."""
+    if not whatsapp_cloud_ready():
+        return {"status": "not_configured", "detail": "WhatsApp Cloud API n'est pas encore configurée."}
+    try:
+        payload = ticketing_service.get_order_for_manager(user_id, event_id, order_id)
+        order = payload.get("order") or {}
+        event = payload.get("event") or {}
+        if order.get("payment_status") != "paid" or not payload.get("tickets"):
+            return {"status": "not_paid", "detail": "Le billet ne peut être livré qu'après validation du paiement."}
+        pdf_bytes, filename = build_ticket_pdf(payload)
+        buyer_name = str(order.get("buyer_name") or "Client")
+        event_title = str(event.get("title") or payload.get("event_title") or "votre événement")
+        reference = str(order.get("reference") or "")
+        # The template body, when configured, receives these three ordered values.
+        caption = f"{buyer_name}|{event_title}|{reference}"
+        sent = send_whatsapp_pdf(
+            str(order.get("buyer_phone") or ""),
+            pdf_bytes,
+            filename,
+            caption,
+        )
+        return {"status": "sent", "message_id": sent["message_id"], "mode": sent["mode"]}
+    except (ValueError, WhatsAppCloudError) as exc:
+        logger.warning("WhatsApp ticket delivery failed (order_id=%s): %s", order_id, str(exc))
+        return {"status": "failed", "detail": str(exc)}
+    except CommerceError as exc:
+        logger.warning("WhatsApp ticket delivery lookup failed (order_id=%s, status=%s)", order_id, exc.status_code)
+        return {"status": "failed", "detail": "Impossible de préparer le billet pour WhatsApp."}
 
 
 class EventBody(BaseModel):
@@ -181,6 +218,7 @@ def create_manual_order(
     order = _run(ticketing_service.create_manual_order, user_id, str(event_id), body.model_dump())
     result = {"order": order}
     if order.get("payment_status") == "paid":
+        result["delivery"] = _deliver_ticket_to_whatsapp(user_id, str(event_id), str(order["id"]))
         result["whatsapp_url"] = ticketing_service.whatsapp_confirmation_url(
             order.get("buyer_phone", ""), order.get("event_title", "votre événement"),
             order.get("reference", ""), int(order.get("total_amount", 0)), order.get("currency", "XAF"),
@@ -195,18 +233,37 @@ def validate_order_payment(
     body: ValidatePaymentBody,
     user_id: str = Depends(authenticated_user),
 ):
-    # Event ownership is enforced again by the RPC via order.business_id and membership.
+    # Read the previous state so a repeated validation request never sends a second ticket.
+    previous = _run(ticketing_service.get_order_for_manager, user_id, str(event_id), str(order_id))
+    was_paid = (previous.get("order") or {}).get("payment_status") == "paid"
     order = _run(
         ticketing_service.validate_payment,
         user_id, str(event_id), str(order_id),
         body.payment_reference, body.note,
     )
     result = {"order": order}
+    result["delivery"] = (
+        {"status": "already_paid", "detail": "La commande était déjà payée ; aucun nouvel envoi automatique n'a été lancé."}
+        if was_paid else _deliver_ticket_to_whatsapp(user_id, str(event_id), str(order_id))
+    )
     result["whatsapp_url"] = ticketing_service.whatsapp_confirmation_url(
         order.get("buyer_phone", ""), order.get("event_title", "votre événement"),
         order.get("reference", ""), int(order.get("total_amount", 0)), order.get("currency", "XAF"),
     )
     return result
+
+
+@router.post("/events/{event_id}/orders/{order_id}/deliver-ticket")
+def retry_ticket_delivery(
+    event_id: UUID,
+    order_id: UUID,
+    user_id: str = Depends(authenticated_user),
+):
+    """Explicit retry if Meta temporarily rejected the initial document delivery."""
+    payload = _run(ticketing_service.get_order_for_manager, user_id, str(event_id), str(order_id))
+    if (payload.get("order") or {}).get("payment_status") != "paid":
+        raise HTTPException(409, "Le billet ne peut être envoyé qu'après validation du paiement.")
+    return {"delivery": _deliver_ticket_to_whatsapp(user_id, str(event_id), str(order_id))}
 
 
 @router.post("/events/{event_id}/orders/{order_id}/reject-payment")
