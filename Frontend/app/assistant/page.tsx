@@ -361,6 +361,11 @@ function WhatsAppBusinessPanel({
     }
   };
 
+  const connectedHere = Boolean(connection?.connected && connection.assistant_id === assistant.id);
+  const connectedToAnotherAssistant = Boolean(
+    connection?.connected && connection.assistant_id && connection.assistant_id !== assistant.id
+  );
+
   return (
     <section className="rounded-2xl border border-border bg-surface-secondary p-4 sm:p-5" aria-label="Connexion WhatsApp Business">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -373,7 +378,7 @@ function WhatsAppBusinessPanel({
             </p>
           </div>
         </div>
-        {connection?.connected && <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300">Connecté</span>}
+        {connectedHere && <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300">Connecté</span>}
       </div>
 
       {loading ? (
@@ -399,7 +404,7 @@ function WhatsAppBusinessPanel({
             </p>
           )}
 
-          {connection?.connected ? (
+          {connectedHere ? (
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-3">
               <div className="min-w-0">
                 <p className="text-sm font-semibold">{connection.verified_name || assistant.business_name || assistant.name}</p>
@@ -410,12 +415,16 @@ function WhatsAppBusinessPanel({
                 {busy ? <LoaderCircle size={14} className="animate-spin" /> : <Unplug size={14} />} Déconnecter
               </button>
             </div>
+          ) : connectedToAnotherAssistant ? (
+            <p className="mt-4 rounded-xl border border-border bg-surface p-3 text-xs leading-5 text-muted">
+              Ce WhatsApp Business est déjà associé à un autre assistant de cette entreprise. Déconnecte-le depuis cet assistant avant de le rattacher ici.
+            </p>
           ) : connection?.status === "pending_pin" ? (
             <div className="mt-4 rounded-xl border border-border bg-surface p-3">
               <p className="text-sm font-semibold">Dernière étape de sécurité</p>
               <p className="mt-1 text-xs leading-5 text-muted">Choisis un code PIN de 6 chiffres pour la vérification en deux étapes de ton numéro WhatsApp. Garde-le en lieu sûr.</p>
               <div className="mt-3 flex flex-wrap gap-2">
-                <input aria-label="Code PIN WhatsApp à 6 chiffres" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={pin} onChange={event => setPin(event.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="000000" className="w-36 rounded-xl border border-border bg-background px-3 py-2.5 text-center text-base tracking-[0.25em] outline-none focus:border-foreground" />
+                <input aria-label="Code PIN WhatsApp à 6 chiffres" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={pin} onChange={event => setPin(event.target.value.replace(/\D/g, "").slice(0, 6))} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void finishRegistration(); } }} placeholder="000000" className="w-36 rounded-xl border border-border bg-background px-3 py-2.5 text-center text-base tracking-[0.25em] outline-none focus:border-foreground" />
                 <button type="button" disabled={busy || pin.length !== 6} onClick={() => void finishRegistration()} className="rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-50">
                   {busy ? "Activation…" : "Finaliser"}
                 </button>
