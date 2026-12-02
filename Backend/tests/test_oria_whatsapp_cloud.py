@@ -76,8 +76,9 @@ class WhatsAppCloudServiceTests(unittest.TestCase):
 
     def test_recipient_is_normalized_and_invalid_number_rejected(self):
         self.assertEqual(cloud.normalize_whatsapp_recipient("+241 06 00 00 00"), "24106000000")
+        self.assertEqual(cloud.normalize_whatsapp_recipient("077379848"), "241077379848")
         with self.assertRaises(cloud.WhatsAppCloudError):
-            cloud.normalize_whatsapp_recipient("06000000")
+            cloud.normalize_whatsapp_recipient("bad-number")
 
     @patch("app.services.oria_whatsapp_cloud_service.httpx.post")
     def test_send_text_uses_phone_number_id_and_bearer_token(self, mocked_post):
