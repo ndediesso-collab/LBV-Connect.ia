@@ -721,6 +721,75 @@ begin
 end;
 $function$;
 
+create or replace function public.oria_commerce_order_get_v1(
+    p_user_id uuid, p_event_id uuid, p_order_id uuid
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare
+    v_event public.oria_commerce_events%rowtype;
+    v_order public.oria_commerce_ticket_orders%rowtype;
+    v_type public.oria_commerce_ticket_types%rowtype;
+    v_tickets jsonb;
+begin
+    select * into v_event from public.oria_commerce_events e where e.id = p_event_id;
+    if not found then raise exception 'Event not found' using errcode = 'P0002'; end if;
+    if not exists (
+        select 1 from public.oria_commerce_members m
+         where m.business_id = v_event.business_id and m.user_id = p_user_id and m.status = 'active'
+    ) then
+        raise exception 'Commerce membership required' using errcode = '42501';
+    end if;
+    select * into v_order from public.oria_commerce_ticket_orders o
+     where o.id = p_order_id and o.event_id = p_event_id and o.business_id = v_event.business_id;
+    if not found then raise exception 'Ticket order not found' using errcode = 'P0002'; end if;
+    select * into v_type from public.oria_commerce_ticket_types t where t.id = v_order.ticket_type_id;
+    select coalesce(jsonb_agg(to_jsonb(t) order by t.ticket_code),'[]'::jsonb)
+      into v_tickets from public.oria_commerce_tickets t where t.order_id = v_order.id;
+    return jsonb_build_object(
+        'order', to_jsonb(v_order) - ARRAY['access_token_sha256'],
+        'event', jsonb_build_object(
+            'title',v_event.title,'slug',v_event.slug,'venue',v_event.venue,
+            'starts_at',v_event.starts_at,'timezone',v_event.timezone
+        ),
+        'ticket_type', jsonb_build_object('name',v_type.name),
+        'tickets',v_tickets
+    );
+end;
+$function$;
+
+create or replace function public.oria_commerce_order_reject_payment_v1(
+    p_user_id uuid, p_event_id uuid, p_order_id uuid, p_note text
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare
+    v_event public.oria_commerce_events%rowtype;
+    v_order public.oria_commerce_ticket_orders%rowtype;
+    v_role text;
+begin
+    select * into v_event from public.oria_commerce_events e where e.id = p_event_id;
+    if not found then raise exception 'Event not found' using errcode = 'P0002'; end if;
+    select * into v_order from public.oria_commerce_ticket_orders o
+     where o.id = p_order_id and o.event_id = p_event_id and o.business_id = v_event.business_id
+     for update;
+    if not found then raise exception 'Ticket order not found' using errcode = 'P0002'; end if;
+    select m.role into v_role from public.oria_commerce_members m
+     where m.business_id = v_order.business_id and m.user_id = p_user_id and m.status = 'active' for update;
+    if not found or v_role not in ('owner','admin','operator') then
+        raise exception 'Commerce write membership required' using errcode = '42501';
+    end if;
+    if v_order.payment_status not in ('pending_payment','payment_submitted') then
+        raise exception 'Order cannot be rejected in its current state' using errcode = '55000';
+    end if;
+    update public.oria_commerce_ticket_orders set
+        payment_status = 'rejected',
+        payment_note = coalesce(nullif(btrim(p_note),''), payment_note),
+        expires_at = now() + interval '24 hours',
+        updated_at = now()
+    where id = v_order.id returning * into v_order;
+    return to_jsonb(v_order) - ARRAY['access_token_sha256'];
+end;
+$function$;
+
 create or replace function public.oria_commerce_ticket_checkin_v1(
     p_user_id uuid, p_event_id uuid, p_qr_token uuid
 ) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
@@ -772,6 +841,8 @@ revoke all on function public.oria_commerce_public_order_submit_payment_v1(text,
 revoke all on function public.oria_commerce_order_list_v1(uuid,uuid) from public, anon, authenticated;
 revoke all on function public.oria_commerce_order_create_manual_v1(uuid,uuid,uuid,integer,text,text,text,text) from public, anon, authenticated;
 revoke all on function public.oria_commerce_order_validate_payment_v1(uuid,uuid,uuid,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_order_get_v1(uuid,uuid,uuid) from public, anon, authenticated;
+revoke all on function public.oria_commerce_order_reject_payment_v1(uuid,uuid,uuid,text) from public, anon, authenticated;
 revoke all on function public.oria_commerce_public_order_get_v1(text) from public, anon, authenticated;
 revoke all on function public.oria_commerce_ticket_checkin_v1(uuid,uuid,uuid) from public, anon, authenticated;
 
@@ -787,6 +858,8 @@ grant execute on function public.oria_commerce_public_order_submit_payment_v1(te
 grant execute on function public.oria_commerce_order_list_v1(uuid,uuid) to service_role;
 grant execute on function public.oria_commerce_order_create_manual_v1(uuid,uuid,uuid,integer,text,text,text,text) to service_role;
 grant execute on function public.oria_commerce_order_validate_payment_v1(uuid,uuid,uuid,text) to service_role;
+grant execute on function public.oria_commerce_order_get_v1(uuid,uuid,uuid) to service_role;
+grant execute on function public.oria_commerce_order_reject_payment_v1(uuid,uuid,uuid,text) to service_role;
 grant execute on function public.oria_commerce_public_order_get_v1(text) to service_role;
 grant execute on function public.oria_commerce_ticket_checkin_v1(uuid,uuid,uuid) to service_role;
 
