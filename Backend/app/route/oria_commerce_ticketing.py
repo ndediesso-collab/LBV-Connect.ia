@@ -21,8 +21,8 @@ from app.services.oria_commerce_ticketing_service import OriaCommerceTicketingSe
 from app.services.oria_whatsapp_cloud_service import (
     WhatsAppCloudError,
     send_whatsapp_pdf,
-    whatsapp_cloud_ready,
 )
+from app.services.oria_whatsapp_connection_service import get_connection_for_business
 
 
 logger = logging.getLogger("oria.commerce.ticketing")
@@ -49,9 +49,7 @@ def _run(call, *args, **kwargs):
 
 
 def _deliver_ticket_to_whatsapp(user_id: str, event_id: str, order_id: str) -> dict:
-    """Deliver an already-paid order PDF; payment state is checked by the private RPC."""
-    if not whatsapp_cloud_ready():
-        return {"status": "not_configured", "detail": "WhatsApp Cloud API n'est pas encore configurée."}
+    """Deliver a paid order PDF using the WhatsApp account connected to its business."""
     try:
         from app.services.oria_commerce_ticket_pdf import build_ticket_pdf
         payload = ticketing_service.get_order_for_manager(user_id, event_id, order_id)
@@ -59,17 +57,24 @@ def _deliver_ticket_to_whatsapp(user_id: str, event_id: str, order_id: str) -> d
         event = payload.get("event") or {}
         if order.get("payment_status") != "paid" or not payload.get("tickets"):
             return {"status": "not_paid", "detail": "Le billet ne peut être livré qu'après validation du paiement."}
+
+        business_id = str(event.get("business_id") or order.get("business_id") or "")
+        connection = get_connection_for_business(business_id) if business_id else None
+        if not connection:
+            return {"status": "not_configured", "detail": "Aucun WhatsApp Business n'est connecté à cette entreprise."}
+
         pdf_bytes, filename = build_ticket_pdf(payload)
         buyer_name = str(order.get("buyer_name") or "Client")
         event_title = str(event.get("title") or payload.get("event_title") or "votre événement")
         reference = str(order.get("reference") or "")
-        # The template body, when configured, receives these three ordered values.
         caption = f"{buyer_name}|{event_title}|{reference}"
         sent = send_whatsapp_pdf(
             str(order.get("buyer_phone") or ""),
             pdf_bytes,
             filename,
             caption,
+            phone_number_id=str(connection["phone_number_id"]),
+            access_token=str(connection["access_token"]),
         )
         return {"status": "sent", "message_id": sent["message_id"], "mode": sent["mode"]}
     except (ValueError, WhatsAppCloudError) as exc:

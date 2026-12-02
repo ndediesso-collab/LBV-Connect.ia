@@ -51,6 +51,14 @@ from app.services.oria_assistant_commercial_service import (
     get_owner_commercial_summary,
     list_owner_commercial_reports,
 )
+from app.services.oria_whatsapp_connection_service import (
+    WhatsAppConnectionError,
+    complete_phone_registration,
+    disconnect_owner_connection,
+    public_connection_status,
+    public_signup_config,
+    start_embedded_signup,
+)
 
 router = APIRouter(prefix="/assistant", tags=["ORIA Assistant"])
 logger = logging.getLogger("oria_assistant.public")
@@ -88,6 +96,22 @@ class AssistantUpdatePayload(BaseModel):
 class VisitorMessagePayload(BaseModel):
     request_id: str = Field(min_length=36, max_length=36)
     message: str = Field(min_length=1, max_length=8000)
+
+class WhatsAppEmbeddedSignupPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    business_id: UUID
+    assistant_id: UUID
+    code: str = Field(min_length=20, max_length=4096)
+    phone_number_id: str = Field(min_length=5, max_length=32, pattern=r"^[0-9]+$")
+    messaging_account_id: str = Field(min_length=5, max_length=32, pattern=r"^[0-9]+$")
+    meta_business_id: str | None = Field(default=None, max_length=32, pattern=r"^[0-9]+$")
+    is_on_biz_app: bool = False
+
+
+class WhatsAppRegistrationPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    business_id: UUID
+    pin: str = Field(min_length=6, max_length=6, pattern=r"^[0-9]{6}$")
 
 
 class VisitorRequestConfirmationPayload(BaseModel):
@@ -171,6 +195,67 @@ def _owner_headers(
 @router.get("/assistants")
 def owner_list_assistants(owner_user_id: str = Depends(_owner_headers)):
     return {"success": True, "assistants": list_owner_assistants(owner_user_id)}
+
+# ORIA Commerce C3.2 — WhatsApp Business onboarding (Meta credentials stay server-side).
+@router.get("/whatsapp/config")
+def owner_whatsapp_signup_config(owner_user_id: str = Depends(_owner_headers)):
+    return public_signup_config()
+
+
+@router.get("/whatsapp/connection")
+def owner_whatsapp_connection_status(
+    business_id: UUID = Query(...),
+    owner_user_id: str = Depends(_owner_headers),
+):
+    return public_connection_status(owner_user_id, str(business_id))
+
+
+@router.post("/whatsapp/connect")
+def owner_connect_whatsapp(
+    payload: WhatsAppEmbeddedSignupPayload,
+    owner_user_id: str = Depends(_owner_headers),
+):
+    try:
+        return start_embedded_signup(
+            owner_user_id=owner_user_id,
+            business_id=str(payload.business_id),
+            assistant_id=str(payload.assistant_id),
+            code=payload.code,
+            phone_number_id=payload.phone_number_id,
+            messaging_account_id=payload.messaging_account_id,
+            meta_business_id=payload.meta_business_id,
+            is_on_biz_app=payload.is_on_biz_app,
+        )
+    except WhatsAppConnectionError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+@router.post("/whatsapp/complete-registration")
+def owner_complete_whatsapp_registration(
+    payload: WhatsAppRegistrationPayload,
+    owner_user_id: str = Depends(_owner_headers),
+):
+    try:
+        return complete_phone_registration(
+            owner_user_id=owner_user_id,
+            business_id=str(payload.business_id),
+            pin=payload.pin,
+        )
+    except WhatsAppConnectionError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+@router.delete("/whatsapp/connection")
+def owner_disconnect_whatsapp(
+    business_id: UUID = Query(...),
+    owner_user_id: str = Depends(_owner_headers),
+):
+    try:
+        return disconnect_owner_connection(
+            owner_user_id=owner_user_id, business_id=str(business_id),
+        )
+    except WhatsAppConnectionError as exc:
+        raise HTTPException(502, str(exc)) from exc
 
 
 @router.get("/assistants/archived")

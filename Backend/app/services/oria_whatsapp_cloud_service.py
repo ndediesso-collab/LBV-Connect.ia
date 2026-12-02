@@ -37,12 +37,13 @@ def whatsapp_cloud_ready() -> bool:
 
 
 def whatsapp_webhook_ready() -> bool:
+    # One ORIA Meta app receives webhooks for many customer messaging accounts.
+    # Customer access tokens and phone_number_ids are resolved from Supabase.
     return bool(
         _env("ORIA_WHATSAPP_APP_SECRET")
         and _env("ORIA_WHATSAPP_WEBHOOK_VERIFY_TOKEN")
-        and _env("ORIA_WHATSAPP_ASSISTANT_SLUG")
         and _env("ORIA_WHATSAPP_SESSION_SECRET")
-        and whatsapp_cloud_ready()
+        and _env("ORIA_WHATSAPP_TOKEN_ENCRYPTION_KEY")
     )
 
 
@@ -69,20 +70,20 @@ def _graph_url(path: str) -> str:
     return f"https://graph.facebook.com/{graph_api_version()}/{path.lstrip('/')}"
 
 
-def _graph_headers() -> dict[str, str]:
-    token = _env("ORIA_WHATSAPP_ACCESS_TOKEN")
+def _graph_headers(access_token: str | None = None) -> dict[str, str]:
+    token = str(access_token or _env("ORIA_WHATSAPP_ACCESS_TOKEN") or "").strip()
     if not token:
-        raise WhatsAppCloudError("Le jeton WhatsApp Cloud API n'est pas configuré sur Render.")
+        raise WhatsAppCloudError("La connexion WhatsApp Cloud API de cette entreprise est indisponible.")
     return {"Authorization": f"Bearer {token}"}
 
 
-def _graph_json(path: str, payload: Mapping[str, Any]) -> dict[str, Any]:
-    if not whatsapp_cloud_ready():
-        raise WhatsAppCloudError("WhatsApp Cloud API n'est pas encore configurée sur le serveur.")
+def _graph_json(
+    path: str, payload: Mapping[str, Any], *, access_token: str | None = None
+) -> dict[str, Any]:
     try:
         response = httpx.post(
             _graph_url(path),
-            headers={**_graph_headers(), "Content-Type": "application/json"},
+            headers={**_graph_headers(access_token), "Content-Type": "application/json"},
             json=dict(payload),
             timeout=25.0,
         )
@@ -100,16 +101,24 @@ def _graph_json(path: str, payload: Mapping[str, Any]) -> dict[str, Any]:
     return data
 
 
-def send_whatsapp_text(recipient: str, text: str, *, phone_number_id: str | None = None) -> str:
+def send_whatsapp_text(
+    recipient: str,
+    text: str,
+    *,
+    phone_number_id: str | None = None,
+    access_token: str | None = None,
+) -> str:
     to = normalize_whatsapp_recipient(recipient)
     number_id = phone_number_id or _env("ORIA_WHATSAPP_PHONE_NUMBER_ID")
+    if not number_id:
+        raise WhatsAppCloudError("Aucun numéro WhatsApp n'est associé à cette entreprise.")
     data = _graph_json(f"{number_id}/messages", {
         "messaging_product": "whatsapp",
         "recipient_type": "individual",
         "to": to,
         "type": "text",
         "text": {"preview_url": False, "body": str(text or "")[:4096]},
-    })
+    }, access_token=access_token)
     messages = data.get("messages") if isinstance(data, dict) else None
     if not isinstance(messages, list) or not messages or not messages[0].get("id"):
         raise WhatsAppCloudError("WhatsApp n'a pas retourné d'identifiant de message.")
@@ -123,6 +132,7 @@ def send_whatsapp_pdf(
     caption: str,
     *,
     phone_number_id: str | None = None,
+    access_token: str | None = None,
 ) -> dict[str, str]:
     """Upload a PDF and deliver it as a document message or approved template.
 
@@ -132,12 +142,13 @@ def send_whatsapp_pdf(
     """
     to = normalize_whatsapp_recipient(recipient)
     number_id = phone_number_id or _env("ORIA_WHATSAPP_PHONE_NUMBER_ID")
-    if not whatsapp_cloud_ready() or not pdf_bytes:
+    if not number_id or not pdf_bytes:
         raise WhatsAppCloudError("WhatsApp Cloud API ou fichier PDF indisponible.")
+    graph_headers = _graph_headers(access_token)
     try:
         upload = httpx.post(
             _graph_url(f"{number_id}/media"),
-            headers=_graph_headers(),
+            headers=graph_headers,
             data={"messaging_product": "whatsapp", "type": "application/pdf"},
             files={"file": (filename, pdf_bytes, "application/pdf")},
             timeout=45.0,
@@ -189,7 +200,7 @@ def send_whatsapp_pdf(
             "document": {"id": str(media_id), "filename": filename, "caption": str(caption or "").replace("|", " · ")[:1024]},
         }
         delivery_mode = "customer_service_window"
-    data = _graph_json(f"{number_id}/messages", payload)
+    data = _graph_json(f"{number_id}/messages", payload, access_token=access_token)
     messages = data.get("messages") if isinstance(data, dict) else None
     if not isinstance(messages, list) or not messages or not messages[0].get("id"):
         raise WhatsAppCloudError("WhatsApp n'a pas confirmé l'envoi du document.")
@@ -251,25 +262,39 @@ def process_whatsapp_incoming_message(
     message_id: str,
     message_text: str,
 ) -> None:
-    """Process one signed Meta inbound message through the shared ORIA Assistant."""
-    from app.services.oria_assistant_service import (
-        get_public_assistant_for_generation,
-        send_visitor_message,
-    )
+    """Resolve the tenant from Meta's phone_number_id and reuse its ORIA assistant."""
+    from app.services.oria_assistant_service import get_owner_assistant, send_visitor_message
     from app.services.oria_assistant_requests_service import (
         cancel_visitor_request_draft,
         confirm_visitor_request,
         visitor_pending_request,
     )
+    from app.services.oria_whatsapp_connection_service import (
+        get_connection_for_phone,
+    )
 
-    slug = _env("ORIA_WHATSAPP_ASSISTANT_SLUG")
-    if not slug:
-        raise WhatsAppCloudError("Aucun assistant ORIA n'est associé au numéro WhatsApp.")
-    configured_phone_id = _env("ORIA_WHATSAPP_PHONE_NUMBER_ID")
-    if configured_phone_id and phone_number_id != configured_phone_id:
-        logger.warning("Ignoring WhatsApp message for an unconfigured phone number id")
+    connection = get_connection_for_phone(str(phone_number_id))
+    if not connection:
+        logger.warning("Ignoring WhatsApp webhook for an unconnected phone_number_id")
         return
-    assistant = get_public_assistant_for_generation(slug)
+
+    owner_user_id = str(connection["owner_user_id"])
+    assistant_id = str(connection["assistant_id"])
+    access_token = str(connection["access_token"])
+    try:
+        assistant = get_owner_assistant(owner_user_id, assistant_id)
+    except HTTPException:
+        logger.warning("Connected WhatsApp assistant is no longer available")
+        return
+    if assistant.get("archived_at") is not None or not assistant.get("is_public"):
+        send_whatsapp_text(
+            wa_id,
+            "L'assistant de cette entreprise est momentanément indisponible. Merci de contacter directement l'entreprise.",
+            phone_number_id=phone_number_id,
+            access_token=access_token,
+        )
+        return
+
     try:
         conversation_id, visitor_token = _whatsapp_session(assistant, phone_number_id, wa_id)
     except HTTPException as exc:
@@ -277,14 +302,21 @@ def process_whatsapp_incoming_message(
             send_whatsapp_text(
                 wa_id,
                 "L'assistant IA de cette entreprise n'est pas disponible avec sa configuration actuelle. "
-                "Vous pouvez utiliser le formulaire de réservation ou contacter directement l'organisateur.",
+                "Vous pouvez contacter directement l'entreprise.",
                 phone_number_id=phone_number_id,
+                access_token=access_token,
             )
             return
         raise
+
     clean = str(message_text or "").strip()
     if not clean:
-        send_whatsapp_text(wa_id, "Je peux traiter les messages écrits pour le moment. Décris-moi ce dont tu as besoin.", phone_number_id=phone_number_id)
+        send_whatsapp_text(
+            wa_id,
+            "Je peux traiter les messages écrits pour le moment. Décris-moi ce dont tu as besoin.",
+            phone_number_id=phone_number_id,
+            access_token=access_token,
+        )
         return
 
     command = re.sub(r"[^a-zà-ÿ]", "", clean.casefold())
@@ -294,8 +326,10 @@ def process_whatsapp_incoming_message(
             assistant=assistant, conversation_id=conversation_id,
             visitor_token=visitor_token, draft_id=str(pending.get("draft_id") or ""),
         )
-        reply = str(result.get("message") or "Votre demande a été transmise à l'organisateur.")
-        send_whatsapp_text(wa_id, reply, phone_number_id=phone_number_id)
+        send_whatsapp_text(
+            wa_id, str(result.get("message") or "Votre demande a été transmise à l'organisateur."),
+            phone_number_id=phone_number_id, access_token=access_token,
+        )
         return
     if pending and command in {"annuler", "annule", "non"}:
         result = cancel_visitor_request_draft(
@@ -304,7 +338,7 @@ def process_whatsapp_incoming_message(
         )
         send_whatsapp_text(
             wa_id, str(result.get("message") or "La demande a été annulée."),
-            phone_number_id=phone_number_id,
+            phone_number_id=phone_number_id, access_token=access_token,
         )
         return
 
@@ -324,23 +358,32 @@ def process_whatsapp_incoming_message(
         reply = str(result.get("message") or "").strip()
         draft = result.get("request_confirmation")
         if draft:
-            reply = (reply + "\n\nPour transmettre ces informations à l'organisateur, répondez CONFIRMER. Pour les modifier ou abandonner, répondez ANNULER.").strip()
+            reply = (
+                reply
+                + "\n\nPour transmettre ces informations à l'entreprise, répondez CONFIRMER. "
+                "Pour les modifier ou abandonner, répondez ANNULER."
+            ).strip()
         if not reply:
             reply = "Je n'ai pas pu préparer de réponse. Peux-tu reformuler ta demande ?"
-        send_whatsapp_text(wa_id, reply, phone_number_id=phone_number_id)
-    except HTTPException as exc:
-        # Send a useful, non-sensitive message without exposing backend details.
         send_whatsapp_text(
-            wa_id, str(exc.detail)[:1000] if exc.status_code in {402, 403, 409, 429} else
-            "Je rencontre momentanément un problème. Réessaie dans quelques instants.",
+            wa_id, reply, phone_number_id=phone_number_id, access_token=access_token,
+        )
+    except HTTPException as exc:
+        send_whatsapp_text(
+            wa_id,
+            str(exc.detail)[:1000] if exc.status_code in {402, 403, 409, 429}
+            else "Je rencontre momentanément un problème. Réessaie dans quelques instants.",
             phone_number_id=phone_number_id,
+            access_token=access_token,
         )
         if exc.status_code >= 500:
             raise
     except Exception:
         logger.exception("ORIA WhatsApp assistant processing failed (wamid=%s)", message_id[:80])
         send_whatsapp_text(
-            wa_id, "Je rencontre momentanément un problème. Réessaie dans quelques instants.",
+            wa_id,
+            "Je rencontre momentanément un problème. Réessaie dans quelques instants.",
             phone_number_id=phone_number_id,
+            access_token=access_token,
         )
         raise
