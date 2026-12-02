@@ -224,7 +224,7 @@ class CommerceSqlContractTests(unittest.TestCase):
         self.assertIn("where status = 'pending'", self.sql)
         self.assertIn("contact_normalized ~ '^[+][1-9]", self.sql)
         self.assertIn("v_contact !~ '^[+][1-9]", self.sql)
-        self.assertNotIn(r"'^\\+[1-9]", self.sql)
+        self.assertNotIn(r"'^\+[1-9]", self.sql)
         self.assertIn("role in ('admin', 'operator', 'reader')", self.sql)
         issue = self.function("oria_commerce_issue_invitation_v1")
         response = issue.split("return jsonb_build_object", 1)[1]
