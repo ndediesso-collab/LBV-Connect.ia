@@ -195,7 +195,7 @@ def send_whatsapp_pdf(
             "messaging_product": "whatsapp",
             "to": to,
             "type": "document",
-            "document": {"id": str(media_id), "filename": filename, "caption": str(caption or "")[:1024]},
+            "document": {"id": str(media_id), "filename": filename, "caption": str(caption or "").replace("|", " · ")[:1024]},
         }
         delivery_mode = "customer_service_window"
     data = _graph_json(f"{number_id}/messages", payload)
