@@ -97,3 +97,69 @@ Ne pas rejouer C1 ou C2. La CI applique C1, son correctif, C2 puis C3 sur une ba
 - Tester un QR valide, un QR déjà utilisé et un QR d'un autre événement.
 - Enregistrer une vente espèces depuis le tableau de bord.
 - Rejouer le parcours avec un compte opérateur et confirmer qu'un lecteur ne peut pas valider les paiements ou effectuer des check-in.
+
+
+## WhatsApp Cloud API — C3.1
+
+### Fonctionnement livré dans cette branche
+
+- Le webhook Meta est exposé sur `GET/POST /webhooks/whatsapp`.
+- La requête GET répond au challenge Meta uniquement si `hub.verify_token` correspond à la variable serveur.
+- Chaque POST est vérifié avec `X-Hub-Signature-256` et le secret de l'application Meta avant traitement.
+- Les messages entrants sont rattachés à l'assistant public configuré par `ORIA_WHATSAPP_ASSISTANT_SLUG`.
+- La session WhatsApp réutilise le moteur Assistant ORIA existant, son historique, sa facturation en crédits Pro/Business et son système actuel de confirmation des demandes et de notifications propriétaire.
+- Le numéro WhatsApp fourni par le webhook Meta est traité comme identité de contact vérifiée pour la collecte ; il n'est pas demandé une seconde fois au client.
+- Les commandes textuelles `CONFIRMER` et `ANNULER` permettent de confirmer ou d'annuler un brouillon de demande lorsque l'assistant en a préparé un.
+- Après une validation manuelle de paiement dans C3, le backend prépare le PDF avec les QR codes et tente de l'envoyer au numéro WhatsApp du client via Cloud API.
+- Les ventes en espèces validées immédiatement suivent également le chemin de livraison.
+- Si l'envoi automatique échoue, la validation du paiement reste acquise et le tableau de bord conserve le lien WhatsApp manuel de secours. Une route authentifiée permet de relancer explicitement la livraison : `POST /commerce/events/{event_id}/orders/{order_id}/deliver-ticket`.
+- Une validation répétée d'une commande déjà payée ne relance pas automatiquement un second envoi.
+
+### Configuration Render
+
+Ajouter les variables suivantes au service backend Render (ne jamais les enregistrer dans GitHub ou dans le frontend) :
+
+| Variable | Rôle |
+| --- | --- |
+| `ORIA_WHATSAPP_ACCESS_TOKEN` | Jeton d'accès permanent / système Meta autorisé à envoyer les messages |
+| `ORIA_WHATSAPP_PHONE_NUMBER_ID` | ID du numéro WhatsApp Business Platform |
+| `ORIA_WHATSAPP_APP_SECRET` | Secret de l'application Meta, utilisé pour vérifier les signatures POST |
+| `ORIA_WHATSAPP_WEBHOOK_VERIFY_TOKEN` | Secret aléatoire créé par ORIA et saisi aussi dans la configuration Meta du webhook |
+| `ORIA_WHATSAPP_SESSION_SECRET` | Secret aléatoire long utilisé pour dériver les sessions WhatsApp visiteur |
+| `ORIA_WHATSAPP_ASSISTANT_SLUG` | Slug de l'assistant public auquel ce numéro est relié |
+| `ORIA_WHATSAPP_GRAPH_API_VERSION` | Version Graph API ; valeur par défaut actuelle : `v27.0` |
+| `ORIA_WHATSAPP_TICKET_TEMPLATE_NAME` | Nom facultatif d'un modèle Utility approuvé avec en-tête DOCUMENT et trois variables de corps |
+| `ORIA_WHATSAPP_TICKET_TEMPLATE_LANGUAGE` | Code de langue exact du modèle approuvé ; valeur par défaut : `fr` |
+
+Pour After School Party, l'assistant actuellement publié dans l'environnement ORIA utilise le slug `after-school-party-1c5d1cac9c294fa9`. Vérifier qu'il s'agit toujours du slug actif avant de le mettre dans Render.
+
+### Configuration du webhook Meta
+
+- URL de rappel : `https://lbv-connect-api.onrender.com/webhooks/whatsapp` (adapter si le service Render utilise un autre domaine public).
+- Verify token : même valeur que `ORIA_WHATSAPP_WEBHOOK_VERIFY_TOKEN`.
+- S'abonner au champ WhatsApp `messages`.
+- Renseigner le `App Secret` Meta dans Render et utiliser un jeton système durable avec la permission d'envoyer les messages WhatsApp.
+- Vérifier le numéro de téléphone Cloud API et le `phone_number_id` dans WhatsApp Manager / Meta App Dashboard.
+
+### Modèle de billet pour livraison proactive
+
+Un client qui a uniquement saisi un numéro WhatsApp dans un formulaire web n'a pas nécessairement ouvert une fenêtre de service WhatsApp. Pour une livraison proactive fiable, créer et faire approuver dans WhatsApp Manager un modèle Utility avec :
+
+- En-tête : Document.
+- Corps : `Bonjour {{1}}, votre paiement pour {{2}} est confirmé. Votre billet électronique (commande {{3}}) est joint à ce message.`
+- Exemples : nom du client, nom de l'événement, référence de commande.
+- Nom recommandé : `oria_ticket_delivery`.
+
+Configurer ensuite `ORIA_WHATSAPP_TICKET_TEMPLATE_NAME=oria_ticket_delivery` et le code de langue exactement approuvé. Sans ce modèle, le code tente un envoi document de session client ; Meta peut le refuser si le client n'a pas récemment écrit à ce numéro. Le fallback manuel est conservé.
+
+### Limites de cette première connexion
+
+- Cette version relie un seul `phone_number_id` à un seul assistant public via les variables Render ci-dessus (premier raccordement After School Party).
+- L'onboarding libre-service de plusieurs entreprises, chacune connectant son propre numéro WhatsApp, nécessitera l'intégration Meta Embedded Signup / Tech Provider et une table de correspondance multi-tenant ; ce n'est pas activé dans ce premier lot.
+- Le parcours conversationnel WhatsApp utilise le système générique de demandes de l'assistant déjà existant. Le raccordement d'un brouillon IA à une commande C3 structurée (type de billet, quantité, événement) doit être fait explicitement avant de considérer qu'une conversation crée directement une commande de billetterie.
+- L'API WhatsApp réelle ne sera active qu'après configuration des variables Render, validation du webhook côté Meta et abonnement au champ `messages`.
+
+### Tests
+
+- `Backend/tests/test_oria_whatsapp_cloud.py` teste la vérification HMAC, la normalisation du numéro, l'envoi Graph API simulé et la vérification du challenge webhook.
+- Le workflow CI compile les nouveaux modules Assistant / WhatsApp et exécute ces tests hors ligne.
