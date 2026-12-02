@@ -224,14 +224,27 @@ class OriaCommerceTicketingService:
             "p_payment_note": fields.get("payment_note") or None,
         })
         if method == "cash":
-            return self.validate_payment(user_id, event_id, order["id"], "Paiement en espèces reçu.")
+            return self.validate_payment(
+                user_id, event_id, order["id"],
+                payment_reference=None,
+                note="Paiement en espèces reçu.",
+            )
         return order
 
-    def validate_payment(self, user_id: str, event_id: str, order_id: str, note: str | None = None) -> dict[str, Any]:
+    def validate_payment(
+        self,
+        user_id: str,
+        event_id: str,
+        order_id: str,
+        payment_reference: str | None = None,
+        note: str | None = None,
+    ) -> dict[str, Any]:
+        reference = payment_reference.strip() if payment_reference else None
         return self._object("oria_commerce_order_validate_payment_v1", {
             "p_user_id": _uuid(user_id, "utilisateur"),
             "p_event_id": _uuid(event_id, "événement"),
             "p_order_id": _uuid(order_id, "commande"),
+            "p_payment_reference": reference,
             "p_payment_note": note,
         })
 
