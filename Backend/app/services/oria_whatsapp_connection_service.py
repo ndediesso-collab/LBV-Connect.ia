@@ -208,9 +208,10 @@ def get_connection_for_phone(phone_number_id: str) -> dict[str, Any] | None:
     row = rows[0] if isinstance(rows, list) and rows else None
     if not isinstance(row, dict):
         return None
+    if _is_token_expired(row):
+        _deactivate_expired_connection(row)
+        return None
     return {**row, "access_token": _decrypt_token(str(row.get("access_token_encrypted") or ""))}
-
-
 
 
 def get_connection_for_business(business_id: str) -> dict[str, Any] | None:
@@ -224,7 +225,11 @@ def get_connection_for_business(business_id: str) -> dict[str, Any] | None:
     row = rows[0] if isinstance(rows, list) and rows else None
     if not isinstance(row, dict):
         return None
+    if _is_token_expired(row):
+        _deactivate_expired_connection(row)
+        return None
     return {**row, "access_token": _decrypt_token(str(row.get("access_token_encrypted") or ""))}
+
 
 def start_embedded_signup(
     *,
