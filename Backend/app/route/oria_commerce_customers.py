@@ -6,7 +6,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.supabase import supabase
 from app.services.oria_commerce_service import (
@@ -78,6 +78,13 @@ class CreateCustomerActivityBody(BaseModel):
     subject: str | None = Field(default=None, max_length=180)
     content: str | None = Field(default=None, max_length=6000)
     occurred_at: datetime | None = None
+
+    @field_validator("occurred_at")
+    @classmethod
+    def require_timezone_for_explicit_activity_time(cls, value: datetime | None) -> datetime | None:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("occurred_at doit inclure un fuseau horaire explicite.")
+        return value
 
 
 @router.post("/businesses/{business_id}/customers", status_code=201)
