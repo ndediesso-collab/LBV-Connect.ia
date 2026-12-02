@@ -184,11 +184,11 @@ Le propriétaire doit disposer d'un pack Assistant ORIA actif et autorisé (Pro 
 ### Architecture technique
 
 - Une seule application Meta ORIA et un seul webhook public reçoivent les événements des entreprises raccordées.
-- Embedded Signup v5 renvoie les informations de session. Le champ messaging_account_ids est utilisé à la place de l'ancien waba_id ; phone_number_id, business_id et is_on_biz_app sont également lus.
-- Le serveur échange le code de courte durée contre le business integration system user token, abonne l'application ORIA au Messaging Account, puis finalise l'inscription du numéro quand le parcours l'exige.
+- Embedded Signup v5 (version publiée le 20 octobre 2026) renvoie les informations de session. Le champ messaging_account_ids est utilisé à la place de l'ancien waba_id ; phone_number_id, business_id et is_on_biz_app sont également lus. Une seule Messaging Account est acceptée par entreprise dans ce premier lot afin d'éviter toute association ambiguë.
+- Le serveur échange immédiatement le code temporaire (validité 30 secondes) contre le business integration system user token, abonne l'application ORIA au Messaging Account, puis finalise l'inscription du numéro quand le parcours l'exige.
 - Si Meta indique is_on_biz_app=true (coexistence WhatsApp Business App), l'inscription du numéro est déjà gérée par le parcours Meta et ORIA ne rappelle pas l'API /{phone_number_id}/register.
 - Pour une connexion Cloud API standard, ORIA conserve temporairement l'état pending_pin et demande au propriétaire de choisir le PIN de vérification en deux étapes à 6 chiffres. Le PIN n'est pas stocké par ORIA ; il est transmis uniquement à Meta lors de l'inscription.
-- Les jetons client sont chiffrés avec Fernet avant stockage. Ils ne sont jamais retournés par les routes API et ne sont jamais envoyés au navigateur.
+- Les jetons client sont chiffrés avec Fernet avant stockage. Ils ne sont jamais retournés par les routes API et ne sont jamais envoyés au navigateur. La date d'expiration renvoyée par Meta est conservée ; une connexion dont le jeton a expiré est désactivée automatiquement et le propriétaire doit reconnecter son compte.
 - Le webhook identifie l'entreprise à partir du phone_number_id, charge l'assistant lié à cette connexion et utilise le jeton de cette entreprise pour répondre.
 - La livraison d'un billet après validation du paiement récupère la connexion WhatsApp de l'entreprise associée à la commande et envoie le PDF depuis le numéro correspondant. Une erreur d'envoi ne remet jamais en cause le paiement ni l'émission des billets ; le fallback de livraison reste disponible.
 - Les tables de connexion ont RLS activé, aucun droit direct pour anon ou authenticated, et les changements sont opérés côté backend avec le rôle serveur. Un trigger contrôle que le numéro, l'entreprise et l'assistant appartiennent bien au même propriétaire.
@@ -222,14 +222,14 @@ Les anciennes variables globales ORIA_WHATSAPP_ACCESS_TOKEN, ORIA_WHATSAPP_PHONE
 1. Enregistrer ORIA comme Tech Provider / Tech Partner dans le parcours Meta requis.
 2. Configurer Facebook Login for Business avec une configuration WhatsApp Embedded Signup v5, le bon domaine HTTPS et les permissions requises.
 3. Faire approuver l'application Meta et demander l'accès avancé nécessaire, notamment pour la gestion et la messagerie WhatsApp.
-4. Configurer le webhook https://lbv-connect-api.onrender.com/webhooks/whatsapp, avec le verify token ORIA, puis s'abonner au moins au champ messages et aux événements de gestion de compte nécessaires.
+4. Configurer le webhook https://lbv-connect-api.onrender.com/webhooks/whatsapp, avec le verify token ORIA. Dans les champs Webhooks de l'application Meta, s'abonner obligatoirement à account_update (exigé pour Embedded Signup) et à messages ; puis abonner l'application ORIA au Messaging Account de chaque entreprise pendant l'onboarding.
 5. Tester une connexion standard et un numéro WhatsApp Business App en coexistence avant la mise à disposition générale.
 
 ### Limites restant à traiter
 
 - L'application Meta ORIA, sa configuration Embedded Signup v5, les autorisations avancées et la validation Tech Provider restent des prérequis externes. Le code ne peut pas les activer à lui seul.
 - Les messages entrants utilisent toujours le moteur conversationnel générique Assistant ORIA. Un brouillon de demande confirmé n'est pas encore transformé automatiquement en commande de billetterie C3 structurée (événement, catégorie, quantité) ; cette liaison doit rester un chantier séparé.
-- Les modèles Utility WhatsApp sont propres au compte/à l'entreprise Meta. La livraison d'un PDF hors fenêtre de service de 24 h doit s'appuyer sur un modèle approuvé dans le Messaging Account du propriétaire. Sans modèle disponible, l'échec d'envoi conserve la validation et le fallback manuel.
+- Les modèles Utility WhatsApp sont propres au compte/à l'entreprise Meta. La livraison d'un PDF hors fenêtre de service de 24 h doit s'appuyer sur un modèle approuvé dans le Messaging Account du propriétaire. La création et l'approbation de ce modèle pour chaque entreprise doivent être automatisées ou prévues comme étape de raccordement ; sans modèle approuvé, l'échec d'envoi conserve la validation et le fallback manuel.
 - Les événements de média, notes vocales et pièces jointes entrantes ne sont pas encore interprétés.
 - La CI vérifie l'isolation SQL, l'absence d'accès direct aux jetons, le chiffrement, les transitions standard/coexistence et le code Python hors ligne. Elle ne peut pas remplacer un essai réel sur l'application Meta approuvée.
 
