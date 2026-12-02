@@ -229,6 +229,21 @@ class OriaCommerceTicketingService:
             "p_payment_note": note,
         })
 
+    def get_order_for_manager(self, user_id: str, event_id: str, order_id: str) -> dict[str, Any]:
+        return self._object("oria_commerce_order_get_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_event_id": _uuid(event_id, "événement"),
+            "p_order_id": _uuid(order_id, "commande"),
+        })
+
+    def reject_payment(self, user_id: str, event_id: str, order_id: str, note: str | None = None) -> dict[str, Any]:
+        return self._object("oria_commerce_order_reject_payment_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_event_id": _uuid(event_id, "événement"),
+            "p_order_id": _uuid(order_id, "commande"),
+            "p_note": note,
+        })
+
     def checkin(self, user_id: str, event_id: str, qr_token: str) -> dict[str, Any]:
         try:
             token = str(UUID(qr_token))
