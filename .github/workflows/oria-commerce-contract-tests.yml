@@ -32,6 +32,10 @@ jobs:
         working-directory: Backend
         run: python -m unittest discover -s tests -p "test_oria_commerce_c*.py" -v
 
+      - name: Compile ticketing API and PDF modules
+        working-directory: Backend
+        run: python -m py_compile app/route/oria_commerce_ticketing.py app/services/oria_commerce_ticketing_service.py app/services/oria_commerce_ticket_pdf.py
+
       - name: Compile opt-in Supabase integration test
         working-directory: Backend
         run: python -m py_compile tests/test_oria_commerce_supabase_integration.py
@@ -123,3 +127,13 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_commerce_c2_smoke_test.sql
+
+      - name: Apply C3 event ticketing migration
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_commerce_c3_ticketing.sql
+
+      - name: Run ticketing checkout, payment validation, QR check-in and ACL smoke tests
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_commerce_c3_ticketing_smoke_test.sql
