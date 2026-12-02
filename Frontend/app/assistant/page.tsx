@@ -60,7 +60,7 @@ type WhatsAppConnectionStatus = {
   requires_pin?: boolean;
   message?: string;
 };
-type AssistantApi = (path: string, init?: RequestInit) => Promise<any>;
+type AssistantApi = (path: string, init?: RequestInit) => Promise<Record<string, unknown>>;
 
 declare global {
   interface Window {
@@ -167,23 +167,28 @@ async function launchMetaWhatsAppSignup(config: WhatsAppSignupConfig): Promise<{
         return;
       }
       if (host !== "facebook.com" && !host.endsWith(".facebook.com")) return;
-      let message: any = event.data;
-      if (typeof message === "string") {
-        try { message = JSON.parse(message); } catch { return; }
+      let parsed: unknown = event.data;
+      if (typeof parsed === "string") {
+        try { parsed = JSON.parse(parsed) as unknown; } catch { return; }
       }
-      if (!message || message.type !== "WA_EMBEDDED_SIGNUP") return;
-      if (message.event === "CANCEL") {
+      if (!parsed || typeof parsed !== "object") return;
+      const message = parsed as Record<string, unknown>;
+      if (message.type !== "WA_EMBEDDED_SIGNUP") return;
+      const eventName = String(message.event || "");
+      if (eventName === "CANCEL") {
         fail("Connexion WhatsApp annulée.");
         return;
       }
-      if (message.event === "ERROR") {
+      if (eventName === "ERROR") {
         fail("Meta n'a pas pu terminer la connexion WhatsApp.");
         return;
       }
-      if (message.event !== "FINISH" && message.event !== "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING") return;
-      const data = message.data || {};
+      if (eventName !== "FINISH" && eventName !== "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING") return;
+      const data = message.data && typeof message.data === "object"
+        ? message.data as Record<string, unknown>
+        : {};
       const messagingIds = Array.isArray(data.messaging_account_ids)
-        ? data.messaging_account_ids.map((value: unknown) => String(value))
+        ? data.messaging_account_ids.map(value => String(value))
         : data.waba_id ? [String(data.waba_id)] : [];
       if (!data.phone_number_id || messagingIds.length !== 1) {
         fail("Sélectionne un seul compte WhatsApp Business et un numéro pour cette entreprise ORIA.");
@@ -194,7 +199,7 @@ async function launchMetaWhatsAppSignup(config: WhatsAppSignupConfig): Promise<{
         phone_number_id: String(data.phone_number_id),
         messaging_account_id: String(messagingId),
         meta_business_id: data.business_id ? String(data.business_id) : null,
-        is_on_biz_app: Boolean(data.is_on_biz_app || message.event === "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING"),
+        is_on_biz_app: Boolean(data.is_on_biz_app || eventName === "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING"),
       };
       finishIfReady();
     };
@@ -245,8 +250,9 @@ function WhatsAppBusinessPanel({
     ]).then(([configPayload, businessPayload]) => {
       if (!active) return;
       setConfig(configPayload as WhatsAppSignupConfig);
-      const rows = Array.isArray(businessPayload.businesses)
-        ? (businessPayload.businesses as CommerceBusinessOption[]).filter(row => row.member_role === "owner")
+      const businessRows = businessPayload.businesses;
+      const rows = Array.isArray(businessRows)
+        ? (businessRows as CommerceBusinessOption[]).filter(row => row.member_role === "owner")
         : [];
       setBusinesses(rows);
       setBusinessId(current => current && rows.some(row => row.id === current) ? current : rows[0]?.id || "");
