@@ -22,6 +22,8 @@ declare
     v_checkin jsonb;
     v_again jsonb;
     v_public_order jsonb;
+    v_manager_order jsonb;
+    v_rejected jsonb;
     v_denied boolean := false;
     v_token_hash text := repeat('c',64);
 begin
@@ -101,6 +103,12 @@ begin
     end if;
     v_token := ((v_tickets -> 0) ->> 'qr_token')::uuid;
 
+    select public.oria_commerce_order_get_v1(v_owner, v_event_id, v_order_id)
+      into v_manager_order;
+    if jsonb_array_length(v_manager_order -> 'tickets') <> 2 then
+        raise exception 'Organizer order detail must return issued QR tickets';
+    end if;
+
     select public.oria_commerce_public_order_get_v1(v_token_hash)
       into v_public_order;
     if jsonb_array_length(v_public_order -> 'tickets') <> 2 then
@@ -121,11 +129,34 @@ begin
         raise exception 'Second QR scan must be rejected as already used';
     end if;
 
-    -- Capacity reservations must prevent checkout from overselling the remaining one ticket.
+    -- A rejected payment frees the reserved capacity so the remaining ticket can be purchased again.
+    select public.oria_commerce_public_order_create_v1(
+        'c3-ticketing-smoke', v_type_id, 1, 'Second Buyer',
+        '+24106000888', null, 'moov_money', repeat('d',64)
+    ) into v_order;
+    select public.oria_commerce_public_order_submit_payment_v1(
+        repeat('d',64), 'MOOV-REF-INVALID', '+24106000888'
+    ) into v_submitted;
+    select public.oria_commerce_order_reject_payment_v1(
+        v_owner, v_event_id, (v_order ->> 'id')::uuid, 'Référence non retrouvée'
+    ) into v_rejected;
+    if v_rejected ->> 'payment_status' <> 'rejected' then
+        raise exception 'Organizer rejection did not update payment status';
+    end if;
+
+    select public.oria_commerce_public_order_create_v1(
+        'c3-ticketing-smoke', v_type_id, 1, 'Third Buyer',
+        '+24106000777', null, 'airtel_money', repeat('f',64)
+    ) into v_order;
+    if v_order ->> 'payment_status' <> 'pending_payment' then
+        raise exception 'Rejected payment must release inventory for the next buyer';
+    end if;
+
+    -- The remaining inventory is now held by Third Buyer and cannot be oversold.
     begin
         perform public.oria_commerce_public_order_create_v1(
-            'c3-ticketing-smoke', v_type_id, 2, 'Second Buyer',
-            '+24106000888', null, 'moov_money', repeat('d',64)
+            'c3-ticketing-smoke', v_type_id, 1, 'Fourth Buyer',
+            '+24106000666', null, 'moov_money', repeat('a',64)
         );
         raise exception using errcode = 'P0001', message = 'Ticket inventory unexpectedly oversold';
     exception when sqlstate '22023' then
