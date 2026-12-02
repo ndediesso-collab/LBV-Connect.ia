@@ -135,6 +135,7 @@ export default function OriaCommercePage() {
   const [businesses, setBusinesses] = useState<Business[]>([]);
   const [businessId, setBusinessId] = useState("");
   const [businessRole, setBusinessRole] = useState("");
+  const [businessRoleBusinessId, setBusinessRoleBusinessId] = useState("");
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [selectedCustomerId, setSelectedCustomerId] = useState("");
   const [detail, setDetail] = useState<CustomerDetail | null>(null);
@@ -218,6 +219,8 @@ export default function OriaCommercePage() {
 
   useEffect(() => {
     let active = true;
+    // Data is loaded asynchronously after mount; the callback updates the page when it resolves.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadBusinesses()
       .catch(err => { if (active) setError(err instanceof Error ? err.message : "Impossible de charger les entreprises."); })
       .finally(() => { if (active) setLoading(false); });
@@ -225,16 +228,14 @@ export default function OriaCommercePage() {
   }, [loadBusinesses]);
 
   useEffect(() => {
-    if (!businessId) {
-      setBusinessRole("");
-      setCustomers([]);
-      setDetail(null);
-      setActivities([]);
-      return;
-    }
+    if (!businessId) return;
     let active = true;
     void api<{ member: MemberContext }>(`/commerce/businesses/${businessId}`)
-      .then(payload => { if (active) setBusinessRole(payload.member?.role || ""); })
+      .then(payload => {
+        if (!active) return;
+        setBusinessRole(payload.member?.role || "");
+        setBusinessRoleBusinessId(businessId);
+      })
       .catch(err => { if (active) setError(err instanceof Error ? err.message : "Impossible de vérifier les permissions."); });
     return () => { active = false; };
   }, [api, businessId]);
@@ -261,7 +262,11 @@ export default function OriaCommercePage() {
     }
   }, [api, businessId, activeSearch, statusFilter, offset]);
 
-  useEffect(() => { void loadCustomers(); }, [loadCustomers]);
+  useEffect(() => {
+    // loadCustomers waits for the API before updating the rendered list.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadCustomers();
+  }, [loadCustomers]);
 
   const loadCustomerDetail = useCallback(async (customerId: string) => {
     if (!businessId || !customerId) return;
@@ -283,8 +288,10 @@ export default function OriaCommercePage() {
   }, [api, businessId]);
 
   useEffect(() => {
-    if (selectedCustomerId) void loadCustomerDetail(selectedCustomerId);
-    else { setDetail(null); setActivities([]); }
+    if (!selectedCustomerId) return;
+    // loadCustomerDetail updates state after its API requests resolve.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadCustomerDetail(selectedCustomerId);
   }, [loadCustomerDetail, selectedCustomerId]);
 
   const refreshCurrentCustomer = useCallback(async () => {
@@ -292,7 +299,7 @@ export default function OriaCommercePage() {
     await loadCustomers();
   }, [loadCustomerDetail, loadCustomers, selectedCustomerId]);
 
-  const canWrite = businessRole !== "" && businessRole !== "reader";
+  const canWrite = businessRoleBusinessId === businessId && businessRole !== "" && businessRole !== "reader";
   const selectedBusiness = businesses.find(item => item.id === businessId) || null;
 
   async function createBusiness(event: FormEvent<HTMLFormElement>) {
@@ -663,7 +670,7 @@ export default function OriaCommercePage() {
                         <input maxLength={180} value={newActivity.subject} onChange={event => setNewActivity(value => ({ ...value, subject: event.target.value }))} placeholder="Objet de l'échange (facultatif)" className="rounded-lg border border-border bg-background px-3 py-2 text-xs" />
                         <textarea required maxLength={6000} rows={3} value={newActivity.content} onChange={event => setNewActivity(value => ({ ...value, content: event.target.value }))} placeholder="Note, résumé de l'appel ou contenu du message…" className="resize-y rounded-lg border border-border bg-background px-3 py-2 text-xs leading-5" />
                         <div className="flex justify-end">
-                          <button disabled={saving} type="submit" className="inline-flex items-center gap-2 rounded-lg bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-50"><Send size={13} />Enregistrer l'interaction</button>
+                          <button disabled={saving} type="submit" className="inline-flex items-center gap-2 rounded-lg bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-50"><Send size={13} />Enregistrer l&apos;interaction</button>
                         </div>
                       </form>
                     )}
@@ -674,7 +681,7 @@ export default function OriaCommercePage() {
           </div>
         )}
 
-        {businessId && !canWrite && businessRole === "reader" && (
+        {businessId && businessRoleBusinessId === businessId && !canWrite && businessRole === "reader" && (
           <p className="mt-4 text-xs text-muted">Accès en lecture seule pour ton rôle sur cette entreprise.</p>
         )}
       </div>
@@ -686,7 +693,7 @@ export default function OriaCommercePage() {
               <div><h2 className="text-lg font-semibold">Créer une entreprise</h2><p className="mt-1 text-xs text-muted">Cet espace isolera les clients et les données commerciales de ton activité.</p></div>
               <button type="button" onClick={() => setShowCreateBusiness(false)} aria-label="Fermer" className="rounded-lg p-1 hover:bg-surface-secondary"><X size={18} /></button>
             </div>
-            <label className="grid gap-1.5 text-xs font-semibold">Nom de l'entreprise
+            <label className="grid gap-1.5 text-xs font-semibold">Nom de l&apos;entreprise
               <input required minLength={1} maxLength={140} value={newBusiness.name} onChange={event => setNewBusiness(value => ({ ...value, name: event.target.value }))} placeholder="Ex. Boutique Kharl" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
             </label>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
@@ -702,7 +709,7 @@ export default function OriaCommercePage() {
             </label>
             <div className="mt-6 flex justify-end gap-2">
               <button type="button" onClick={() => setShowCreateBusiness(false)} className="rounded-xl border border-border px-4 py-2.5 text-xs font-semibold">Annuler</button>
-              <button disabled={saving || !newBusiness.name.trim()} type="submit" className="inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-50">{saving ? <LoaderCircle size={14} className="animate-spin" /> : <Plus size={14} />}Créer l'entreprise</button>
+              <button disabled={saving || !newBusiness.name.trim()} type="submit" className="inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-50">{saving ? <LoaderCircle size={14} className="animate-spin" /> : <Plus size={14} />}Créer l&apos;entreprise</button>
             </div>
           </form>
         </div>
@@ -722,7 +729,7 @@ export default function OriaCommercePage() {
               <label className="grid gap-1.5 text-xs font-semibold">Entreprise (facultatif)
                 <input maxLength={180} value={newCustomer.company_name} onChange={event => setNewCustomer(value => ({ ...value, company_name: event.target.value }))} placeholder="Société ou organisation" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
               </label>
-              <label className="grid gap-1.5 text-xs font-semibold">Canal d'origine
+              <label className="grid gap-1.5 text-xs font-semibold">Canal d&apos;origine
                 <select value={newCustomer.source_channel} onChange={event => setNewCustomer(value => ({ ...value, source_channel: event.target.value as Channel }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal">{channelOptions()}</select>
               </label>
               <label className="grid gap-1.5 text-xs font-semibold">Notes initiales (facultatif)
