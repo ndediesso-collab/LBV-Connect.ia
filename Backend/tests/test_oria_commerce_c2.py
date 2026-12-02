@@ -279,39 +279,10 @@ class CustomerSqlContractTests(unittest.TestCase):
         self.assertIn("where is_primary = true", self.sql)
         self.assertIn("identifiers across channels are never auto-merged", self.sql)
 
-    def test_phone_identity_regex_uses_postgresql_literal_plus_character_class(self):
+    def test_phone_and_email_identity_regexes_are_postgresql_safe(self):
         self.assertIn("v_normalized !~ '^[+][1-9]", self.sql)
         self.assertNotIn("v_normalized !~ '^+[1-9]", self.sql)
         self.assertIn("v_normalized !~ '^[^[:space:]@]+@[^[:space:]@]+[.]", self.sql)
-    def test_activity_history_is_tenant_scoped_and_paged(self):
-        body = self.function("oria_commerce_customer_activities_list_v1")
-        self.assertIn("limit p_limit offset p_offset", body)
-        self.assertIn("a.business_id = p_business_id", body)
-        self.assertIn("a.customer_id = p_customer_id", body)
-        create = self.function("oria_commerce_customer_activity_create_v1")
-        self.assertIn("p_direction not in ('inbound', 'outbound', 'internal')", create)
-        self.assertIn("created_by_user_id", create)
-
-    def test_routes_use_verified_bearer_identity_and_main_registers_router(self):
-        self.assertIn("verify_supabase_access_token(supabase, authorization)", self.route)
-        self.assertIn('prefix="/commerce"', self.route)
-        self.assertIn("Depends(authenticated_user)", self.route)
-        self.assertNotRegex(self.route, r"user_id\s*:\s*str\s*=\s*Field")
-        self.assertIn('@field_validator("occurred_at")', self.route)
-        self.assertIn("value.utcoffset() is None", self.route)
-        self.assertIn("oria_commerce_customers_router", self.main)
-
-    def test_c2_migration_is_additive_and_does_not_touch_existing_modules(self):
-        self.assertTrue(self.sql.startswith("-- oria commerce c2"))
-        self.assertNotIn("drop table", self.sql)
-        self.assertNotIn("drop column", self.sql)
-        self.assertNotIn("oria_collab_", self.sql)
-        self.assertNotIn("oria_assistant_", self.sql)
-
-
-if __name__ == "__main__":
-    unittest.main()
-", self.sql)
 
     def test_activity_history_is_tenant_scoped_and_paged(self):
         body = self.function("oria_commerce_customer_activities_list_v1")
@@ -326,9 +297,9 @@ if __name__ == "__main__":
         self.assertIn("verify_supabase_access_token(supabase, authorization)", self.route)
         self.assertIn('prefix="/commerce"', self.route)
         self.assertIn("Depends(authenticated_user)", self.route)
-        self.assertNotRegex(self.route, r"user_id\s*:\s*str\s*=\s*Field")
         self.assertIn('@field_validator("occurred_at")', self.route)
         self.assertIn("value.utcoffset() is None", self.route)
+        self.assertNotRegex(self.route, r"user_id\s*:\s*str\s*=\s*Field")
         self.assertIn("oria_commerce_customers_router", self.main)
 
     def test_c2_migration_is_additive_and_does_not_touch_existing_modules(self):
