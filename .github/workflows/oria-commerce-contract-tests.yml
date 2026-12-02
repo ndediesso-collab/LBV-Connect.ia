@@ -1,0 +1,30 @@
+name: ORIA Commerce C1-C2 contract tests
+
+on:
+  push:
+    branches:
+      - "chantier/oria-commerce"
+      - "chantier/oria-commerce-c2-*"
+  pull_request:
+    branches:
+      - "chantier/oria-commerce"
+
+permissions:
+  contents: read
+
+jobs:
+  backend-commerce-contracts:
+    name: Backend Commerce contract tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run C1 and C2 offline regression tests
+        working-directory: Backend
+        run: python -m unittest discover -s tests -p "test_oria_commerce_c*.py" -v
