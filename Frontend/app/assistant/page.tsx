@@ -182,13 +182,14 @@ async function launchMetaWhatsAppSignup(config: WhatsAppSignupConfig): Promise<{
       }
       if (message.event !== "FINISH" && message.event !== "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING") return;
       const data = message.data || {};
-      const messagingId = Array.isArray(data.messaging_account_ids)
-        ? data.messaging_account_ids[0]
-        : data.waba_id;
-      if (!data.phone_number_id || !messagingId) {
-        fail("Meta n'a pas retourné les informations nécessaires. Recommence la connexion.");
+      const messagingIds = Array.isArray(data.messaging_account_ids)
+        ? data.messaging_account_ids.map((value: unknown) => String(value))
+        : data.waba_id ? [String(data.waba_id)] : [];
+      if (!data.phone_number_id || messagingIds.length !== 1) {
+        fail("Sélectionne un seul compte WhatsApp Business et un numéro pour cette entreprise ORIA.");
         return;
       }
+      const messagingId = messagingIds[0];
       signup = {
         phone_number_id: String(data.phone_number_id),
         messaging_account_id: String(messagingId),
