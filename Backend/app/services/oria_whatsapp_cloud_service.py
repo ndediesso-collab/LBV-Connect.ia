@@ -56,10 +56,10 @@ def verify_webhook_signature(raw_body: bytes, signature: str | None, app_secret:
 
 
 def normalize_whatsapp_recipient(value: str) -> str:
-    digits = re.sub(r"\\D", "", str(value or ""))
+    digits = re.sub(r"\D", "", str(value or ""))
     # ORIA's initial ticketing market is Gabon. Accept the common local format
     # (e.g. 077xxxxxx) and convert it to an international destination.
-    default_country = re.sub(r"\\D", "", _env("ORIA_WHATSAPP_DEFAULT_COUNTRY_CODE", "241"))
+    default_country = re.sub(r"\D", "", _env("ORIA_WHATSAPP_DEFAULT_COUNTRY_CODE", "241"))
     if digits.startswith("0") and 8 <= len(digits) <= 10 and 1 <= len(default_country) <= 4:
         digits = default_country + digits
     if not 8 <= len(digits) <= 15 or digits.startswith("0"):
