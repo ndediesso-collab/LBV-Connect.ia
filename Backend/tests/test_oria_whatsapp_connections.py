@@ -35,6 +35,8 @@ class WhatsAppConnectionServiceTests(unittest.TestCase):
         os.environ["ORIA_WHATSAPP_META_APP_ID"] = "123456789"
         os.environ["ORIA_WHATSAPP_META_CONFIG_ID"] = "987654321"
         os.environ["ORIA_WHATSAPP_APP_SECRET"] = "test-app-secret"
+        os.environ["ORIA_WHATSAPP_WEBHOOK_VERIFY_TOKEN"] = "test-webhook-token"
+        os.environ["ORIA_WHATSAPP_SESSION_SECRET"] = "test-session-secret"
         os.environ["ORIA_WHATSAPP_GRAPH_API_VERSION"] = "v27.0"
         os.environ["ORIA_WHATSAPP_TOKEN_ENCRYPTION_KEY"] = Fernet.generate_key().decode("ascii")
 
@@ -63,6 +65,37 @@ class WhatsAppConnectionServiceTests(unittest.TestCase):
     def test_invalid_meta_ids_are_rejected(self):
         with self.assertRaises(HTTPException):
             connections._validate_id("bad-id", "phone")
+
+
+    def test_token_expiry_is_detected_and_unparseable_values_fail_closed(self):
+        self.assertTrue(connections._is_token_expired({
+            "token_expires_at": "2000-01-01T00:00:00+00:00"
+        }))
+        self.assertFalse(connections._is_token_expired({
+            "token_expires_at": "2999-01-01T00:00:00+00:00"
+        }))
+        self.assertTrue(connections._is_token_expired({
+            "token_expires_at": "not-a-date"
+        }))
+
+    @patch("app.services.oria_whatsapp_connection_service._deactivate_expired_connection")
+    @patch("app.services.oria_whatsapp_connection_service._decrypt_token")
+    def test_expired_phone_connection_is_not_used(self, decrypt, deactivate):
+        expired = {
+            "id": "expired-connection",
+            "phone_number_id": "1234567891",
+            "token_expires_at": "2000-01-01T00:00:00+00:00",
+            "access_token_encrypted": "encrypted",
+        }
+        table = MagicMock()
+        table.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value = SimpleNamespace(data=[expired])
+        fake_db = MagicMock()
+        fake_db.table.return_value = table
+        connections.supabase = fake_db
+        result = connections.get_connection_for_phone("1234567891")
+        self.assertIsNone(result)
+        deactivate.assert_called_once_with(expired)
+        decrypt.assert_not_called()
 
     @patch("app.services.oria_whatsapp_connection_service._check_owner_resources")
     @patch("app.services.oria_whatsapp_connection_service.get_owner_connection", return_value=None)
