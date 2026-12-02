@@ -8,6 +8,7 @@ on:
   pull_request:
     branches:
       - "chantier/oria-commerce"
+      - "main"
 
 permissions:
   contents: read
