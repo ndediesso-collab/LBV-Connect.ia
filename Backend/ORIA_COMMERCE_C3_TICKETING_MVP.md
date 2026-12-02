@@ -106,7 +106,7 @@ Ne pas rejouer C1 ou C2. La CI applique C1, son correctif, C2 puis C3 sur une ba
 - Le webhook Meta est exposé sur `GET/POST /webhooks/whatsapp`.
 - La requête GET répond au challenge Meta uniquement si `hub.verify_token` correspond à la variable serveur.
 - Chaque POST est vérifié avec `X-Hub-Signature-256` et le secret de l'application Meta avant traitement.
-- Les messages entrants sont rattachés à l'assistant public configuré par `ORIA_WHATSAPP_ASSISTANT_SLUG`.
+- Dans C3.1, les messages entrants étaient rattachés à un assistant global configuré par `ORIA_WHATSAPP_ASSISTANT_SLUG`. C3.2 remplace cette sélection globale par une association indépendante par entreprise.
 - Les numéros gabonais saisis au format local (ex. `077…`) sont convertis vers l'indicatif international configuré par `ORIA_WHATSAPP_DEFAULT_COUNTRY_CODE` (par défaut `241`).
 - La session WhatsApp réutilise le moteur Assistant ORIA existant, son historique, sa facturation en crédits Pro/Business et son système actuel de confirmation des demandes et de notifications propriétaire.
 - Le numéro WhatsApp fourni par le webhook Meta est traité comme identité de contact vérifiée pour la collecte ; il n'est pas demandé une seconde fois au client.
@@ -156,8 +156,7 @@ Configurer ensuite `ORIA_WHATSAPP_TICKET_TEMPLATE_NAME=oria_ticket_delivery` et 
 
 ### Limites de cette première connexion
 
-- Cette version relie un seul `phone_number_id` à un seul assistant public via les variables Render ci-dessus (premier raccordement After School Party).
-- L'onboarding libre-service de plusieurs entreprises, chacune connectant son propre numéro WhatsApp, nécessitera l'intégration Meta Embedded Signup / Tech Provider et une table de correspondance multi-tenant ; ce n'est pas activé dans ce premier lot.
+- Cette description correspond à la version historique C3.1. Le chantier C3.2 ci-dessous remplace la liaison globale par des connexions propres à chaque entreprise.
 - Le premier webhook traite les messages texte et les réponses interactives simples. Les médias, notes vocales et pièces jointes entrantes ne sont pas encore interprétés par l'assistant.
 - Le parcours conversationnel WhatsApp utilise le système générique de demandes de l'assistant déjà existant. Le raccordement d'un brouillon IA à une commande C3 structurée (type de billet, quantité, événement) doit être fait explicitement avant de considérer qu'une conversation crée directement une commande de billetterie.
 - L'API WhatsApp réelle ne sera active qu'après configuration des variables Render, validation du webhook côté Meta et abonnement au champ `messages`.
@@ -166,3 +165,78 @@ Configurer ensuite `ORIA_WHATSAPP_TICKET_TEMPLATE_NAME=oria_ticket_delivery` et 
 
 - `Backend/tests/test_oria_whatsapp_cloud.py` teste la vérification HMAC, la normalisation du numéro, l'envoi Graph API simulé et la vérification du challenge webhook.
 - Le workflow CI compile les nouveaux modules Assistant / WhatsApp et exécute ces tests hors ligne.
+
+
+## WhatsApp Business multi-entreprises — C3.2
+
+### Décision produit
+
+Chaque propriétaire connecte son propre compte WhatsApp Business depuis son espace ORIA. Il ne voit ni identifiant Meta, ni jeton API, ni webhook, ni variable serveur. L'interface lui propose une action « Connecter mon WhatsApp » et affiche ensuite le numéro et l'état de connexion.
+
+Une connexion relie :
+- le propriétaire Commerce et son portefeuille/pack ORIA ;
+- une entreprise Commerce ;
+- un assistant public appartenant au même propriétaire ;
+- le Messaging Account Meta et son phone_number_id.
+
+Le propriétaire doit disposer d'un pack Assistant ORIA actif et autorisé (Pro ou Business). La consommation de l'assistant continue d'être débitée du portefeuille de ce propriétaire. La connexion est limitée à une entreprise, un assistant et un numéro WhatsApp dans cette première version ; les connexions supplémentaires nécessiteront une évolution du modèle.
+
+### Architecture technique
+
+- Une seule application Meta ORIA et un seul webhook public reçoivent les événements des entreprises raccordées.
+- Embedded Signup v5 renvoie les informations de session. Le champ messaging_account_ids est utilisé à la place de l'ancien waba_id ; phone_number_id, business_id et is_on_biz_app sont également lus.
+- Le serveur échange le code de courte durée contre le business integration system user token, abonne l'application ORIA au Messaging Account, puis finalise l'inscription du numéro quand le parcours l'exige.
+- Si Meta indique is_on_biz_app=true (coexistence WhatsApp Business App), l'inscription du numéro est déjà gérée par le parcours Meta et ORIA ne rappelle pas l'API /{phone_number_id}/register.
+- Pour une connexion Cloud API standard, ORIA conserve temporairement l'état pending_pin et demande au propriétaire de choisir le PIN de vérification en deux étapes à 6 chiffres. Le PIN n'est pas stocké par ORIA ; il est transmis uniquement à Meta lors de l'inscription.
+- Les jetons client sont chiffrés avec Fernet avant stockage. Ils ne sont jamais retournés par les routes API et ne sont jamais envoyés au navigateur.
+- Le webhook identifie l'entreprise à partir du phone_number_id, charge l'assistant lié à cette connexion et utilise le jeton de cette entreprise pour répondre.
+- La livraison d'un billet après validation du paiement récupère la connexion WhatsApp de l'entreprise associée à la commande et envoie le PDF depuis le numéro correspondant. Une erreur d'envoi ne remet jamais en cause le paiement ni l'émission des billets ; le fallback de livraison reste disponible.
+- Les tables de connexion ont RLS activé, aucun droit direct pour anon ou authenticated, et les changements sont opérés côté backend avec le rôle serveur. Un trigger contrôle que le numéro, l'entreprise et l'assistant appartiennent bien au même propriétaire.
+
+### Routes propriétaires
+
+- GET /assistant/whatsapp/config : retourne uniquement les paramètres publics nécessaires à l'ouverture du SDK Meta.
+- GET /assistant/whatsapp/connection?business_id=... : retourne un statut utilisateur sans jeton ni identifiant technique.
+- POST /assistant/whatsapp/connect : reçoit côté serveur le code temporaire Embedded Signup et les informations de session v5.
+- POST /assistant/whatsapp/complete-registration : finalise une connexion standard avec le PIN choisi par le propriétaire.
+- DELETE /assistant/whatsapp/connection?business_id=... : se désabonne côté Meta puis déconnecte l'entreprise.
+
+### Configuration backend Render
+
+Ajouter les paramètres suivants au service backend uniquement :
+
+| Variable | Usage |
+| --- | --- |
+| ORIA_WHATSAPP_META_APP_ID | Identifiant public de l'application Meta ORIA |
+| ORIA_WHATSAPP_META_CONFIG_ID | Identifiant de configuration Facebook Login for Business / WhatsApp Embedded Signup |
+| ORIA_WHATSAPP_APP_SECRET | Secret Meta utilisé pour le code exchange serveur et la validation HMAC du webhook |
+| ORIA_WHATSAPP_WEBHOOK_VERIFY_TOKEN | Secret de vérification du webhook défini par ORIA |
+| ORIA_WHATSAPP_SESSION_SECRET | Secret serveur pour dériver les sessions visiteur |
+| ORIA_WHATSAPP_TOKEN_ENCRYPTION_KEY | Clé Fernet privée de chiffrement des jetons client ; sauvegarder hors de Git |
+| ORIA_WHATSAPP_GRAPH_API_VERSION | Version Graph API, par défaut v27.0 |
+
+Les anciennes variables globales ORIA_WHATSAPP_ACCESS_TOKEN, ORIA_WHATSAPP_PHONE_NUMBER_ID et ORIA_WHATSAPP_ASSISTANT_SLUG ne sont plus la source d'identité pour les connexions multi-entreprises C3.2. Elles ne doivent pas être utilisées pour router les conversations des clients.
+
+### Préparation Meta obligatoire avant ouverture aux clients
+
+1. Enregistrer ORIA comme Tech Provider / Tech Partner dans le parcours Meta requis.
+2. Configurer Facebook Login for Business avec une configuration WhatsApp Embedded Signup v5, le bon domaine HTTPS et les permissions requises.
+3. Faire approuver l'application Meta et demander l'accès avancé nécessaire, notamment pour la gestion et la messagerie WhatsApp.
+4. Configurer le webhook https://lbv-connect-api.onrender.com/webhooks/whatsapp, avec le verify token ORIA, puis s'abonner au moins au champ messages et aux événements de gestion de compte nécessaires.
+5. Tester une connexion standard et un numéro WhatsApp Business App en coexistence avant la mise à disposition générale.
+
+### Limites restant à traiter
+
+- L'application Meta ORIA, sa configuration Embedded Signup v5, les autorisations avancées et la validation Tech Provider restent des prérequis externes. Le code ne peut pas les activer à lui seul.
+- Les messages entrants utilisent toujours le moteur conversationnel générique Assistant ORIA. Un brouillon de demande confirmé n'est pas encore transformé automatiquement en commande de billetterie C3 structurée (événement, catégorie, quantité) ; cette liaison doit rester un chantier séparé.
+- Les modèles Utility WhatsApp sont propres au compte/à l'entreprise Meta. La livraison d'un PDF hors fenêtre de service de 24 h doit s'appuyer sur un modèle approuvé dans le Messaging Account du propriétaire. Sans modèle disponible, l'échec d'envoi conserve la validation et le fallback manuel.
+- Les événements de média, notes vocales et pièces jointes entrantes ne sont pas encore interprétés.
+- La CI vérifie l'isolation SQL, l'absence d'accès direct aux jetons, le chiffrement, les transitions standard/coexistence et le code Python hors ligne. Elle ne peut pas remplacer un essai réel sur l'application Meta approuvée.
+
+### Migration
+
+Après les fondations C1/C2/C3 et la migration Assistant qui ajoute oria_assistants.archived_at, exécuter :
+
+1. Backend/oria_commerce_c32_whatsapp_multitenant.sql
+
+Ne pas rejouer les migrations C1/C2/C3.
