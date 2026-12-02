@@ -199,6 +199,40 @@ def validate_order_payment(
     return result
 
 
+@router.post("/events/{event_id}/orders/{order_id}/reject-payment")
+def reject_order_payment(
+    event_id: UUID,
+    order_id: UUID,
+    body: ValidatePaymentBody,
+    user_id: str = Depends(authenticated_user),
+):
+    return {"order": _run(
+        ticketing_service.reject_payment, user_id, str(event_id), str(order_id), body.note
+    )}
+
+
+@router.get("/events/{event_id}/orders/{order_id}/tickets.pdf")
+def download_manager_tickets(
+    event_id: UUID,
+    order_id: UUID,
+    user_id: str = Depends(authenticated_user),
+):
+    data = _run(ticketing_service.get_order_for_manager, user_id, str(event_id), str(order_id))
+    from app.services.oria_commerce_ticket_pdf import build_ticket_pdf
+    try:
+        pdf_bytes, filename = build_ticket_pdf(data)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="Les billets seront disponibles après validation du paiement.",
+        ) from exc
+    return StreamingResponse(
+        BytesIO(pdf_bytes),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @router.post("/events/{event_id}/check-in")
 def checkin_ticket(
     event_id: UUID,
