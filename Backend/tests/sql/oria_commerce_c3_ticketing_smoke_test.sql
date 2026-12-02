@@ -54,16 +54,16 @@ begin
     ) into v_type;
     v_type_id := (v_type ->> 'id')::uuid;
 
+    select public.oria_commerce_ticket_type_create_v1(
+        v_owner, v_event_id, 'Vente équipe', null, 3500, 2
+    ) into v_type;
+    v_manual_type_id := (v_type ->> 'id')::uuid;
+
     select public.oria_commerce_event_set_status_v1(v_owner, v_event_id, 'published')
       into v_event;
     if v_event ->> 'status' <> 'published' then
         raise exception 'Event did not publish';
     end if;
-
-    select public.oria_commerce_ticket_type_create_v1(
-        v_owner, v_event_id, 'Vente équipe', null, 3500, 2
-    ) into v_type;
-    v_manual_type_id := (v_type ->> 'id')::uuid;
 
     -- A manual mobile-money sale stores the supplied transaction reference.
     select public.oria_commerce_order_create_manual_v1(
