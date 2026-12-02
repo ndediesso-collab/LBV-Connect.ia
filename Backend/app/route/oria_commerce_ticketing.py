@@ -126,6 +126,11 @@ def create_event(
     return {"event": event, "public_url_path": f"/e/{event['slug']}"}
 
 
+@router.get("/events/{event_id}")
+def get_event(event_id: UUID, user_id: str = Depends(authenticated_user)):
+    return {"event": _run(ticketing_service.get_event, user_id, str(event_id))}
+
+
 @router.patch("/events/{event_id}")
 def update_event(
     event_id: UUID,
