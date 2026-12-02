@@ -71,6 +71,18 @@ begin
         '+24106000501', 'airtel_money', 'AIR-MANUAL-REF-01'
     ) into v_order;
     v_manual_order_id := (v_order ->> 'id')::uuid;
+    if v_order ->> 'customer_id' is null then
+        raise exception 'Manual event sale must be linked to a CRM customer';
+    end if;
+    if not exists (
+        select 1 from public.oria_commerce_customer_identities i
+         where i.business_id = v_business_id
+           and i.customer_id = (v_order ->> 'customer_id')::uuid
+           and i.channel = 'manual' and i.identity_type = 'phone'
+           and i.value_normalized = '+24106000501'
+    ) then
+        raise exception 'Manual event sale must create or link its manual-channel phone identity';
+    end if;
     if v_order ->> 'payment_status' <> 'payment_submitted'
        or v_order ->> 'payment_reference' <> 'AIR-MANUAL-REF-01' then
         raise exception 'Manual Airtel sale must persist its transaction reference';
