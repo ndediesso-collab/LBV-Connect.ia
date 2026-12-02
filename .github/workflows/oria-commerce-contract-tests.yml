@@ -53,6 +53,9 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Lint ORIA Commerce page
+        run: npx eslint app/commerce/page.tsx
+
       - name: Build frontend
         run: npm run build
 
