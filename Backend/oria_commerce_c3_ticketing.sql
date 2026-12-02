@@ -746,7 +746,11 @@ begin
     end if;
     select coalesce(jsonb_agg(to_jsonb(t) order by t.issued_at,t.ticket_code),'[]'::jsonb)
       into v_tickets from public.oria_commerce_tickets t where t.order_id = v_order.id;
-    return (to_jsonb(v_order) - ARRAY['access_token_sha256']) || jsonb_build_object('tickets',v_tickets);
+    return (to_jsonb(v_order) - ARRAY['access_token_sha256']) || jsonb_build_object(
+        'tickets', v_tickets,
+        'event_title', (select e.title from public.oria_commerce_events e where e.id = v_order.event_id),
+        'ticket_type_name', (select t.name from public.oria_commerce_ticket_types t where t.id = v_order.ticket_type_id)
+    );
 end;
 $function$;
 
