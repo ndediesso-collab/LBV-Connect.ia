@@ -32,6 +32,10 @@ jobs:
         working-directory: Backend
         run: python -m unittest discover -s tests -p "test_oria_commerce_c*.py" -v
 
+      - name: Compile opt-in Supabase integration test
+        working-directory: Backend
+        run: python -m py_compile tests/test_oria_commerce_supabase_integration.py
+
   frontend-build:
     name: Frontend Next.js build
     runs-on: ubuntu-latest
