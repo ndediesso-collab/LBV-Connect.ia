@@ -14,6 +14,7 @@ import {
   Plus,
   Search,
   Send,
+  Ticket,
   UserRound,
   Users,
   X,
@@ -499,11 +500,16 @@ export default function OriaCommercePage() {
             <h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">Clients</h1>
             <p className="mt-1 text-sm text-muted">Centralise tes contacts et garde une trace de chaque échange.</p>
           </div>
-          {businessId && canWrite && (
-            <button type="button" onClick={() => setShowCreateCustomer(true)} className="inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background transition hover:opacity-85">
-              <Plus size={16} /> Nouveau client
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <Link href="/commerce/billetterie" className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-3 text-xs font-semibold hover:bg-surface-secondary">
+              <Ticket size={15} /> Billetterie
+            </Link>
+            {businessId && canWrite && (
+              <button type="button" onClick={() => setShowCreateCustomer(true)} className="inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background transition hover:opacity-85">
+                <Plus size={16} /> Nouveau client
+              </button>
+            )}
+          </div>
         </div>
 
         {error && (
