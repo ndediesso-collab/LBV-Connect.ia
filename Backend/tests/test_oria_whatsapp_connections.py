@@ -182,7 +182,7 @@ class WhatsAppConnectionServiceTests(unittest.TestCase):
         meta_request.side_effect = [
             {"access_token": "coexistence-token"},
             {"success": True},
-            {"display_phone_number": "+241 06000000", "verified_name": "Entreprise Test"},
+            {"data": [{"id": "1234567891", "display_phone_number": "+241 06000000", "verified_name": "Entreprise Test"}]},
         ]
         saved_row = {
             "id": "connection-2",
