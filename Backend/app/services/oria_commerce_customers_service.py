@@ -136,8 +136,12 @@ class OriaCommerceCustomerService:
         if not fields or set(fields) - allowed:
             raise CommerceError(422, "Aucun champ CRM valide à modifier.")
         status = fields.get("status")
-        if status is not None and status not in CUSTOMER_STATUSES:
+        if "status" in fields and (status is None or status not in CUSTOMER_STATUSES):
             raise CommerceError(422, "Statut client invalide.")
+        if "display_name" in fields and (
+            fields["display_name"] is None or not str(fields["display_name"]).strip()
+        ):
+            raise CommerceError(422, "Nom du client invalide.")
         return self._object_rpc("oria_commerce_customer_update_v1", {
             "p_user_id": _uuid(user_id, "utilisateur"),
             "p_business_id": _uuid(business_id, "entreprise"),
@@ -164,7 +168,8 @@ class OriaCommerceCustomerService:
             "p_customer_id": _uuid(customer_id, "client"),
             "p_channel": channel,
             "p_identity_type": identity_type,
-            "p_value": normalized if identity_type in {"email", "handle"} else display,
+            # SQL derives the normalized key and stores this original display value.
+            "p_value": display,
             "p_is_primary": bool(is_primary),
         })
 
