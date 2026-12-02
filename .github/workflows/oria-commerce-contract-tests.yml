@@ -9,6 +9,7 @@ on:
   pull_request:
     branches:
       - "chantier/oria-commerce"
+      - "chantier/oria-commerce-c2-*"
       - "main"
 
 permissions:
@@ -70,8 +71,8 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Lint ORIA Commerce page
-        run: npx eslint app/commerce/page.tsx
+      - name: Lint ORIA Assistant and Commerce pages
+        run: npx eslint app/assistant/page.tsx app/commerce/page.tsx
 
       - name: Build frontend
         run: npm run build
