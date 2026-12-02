@@ -29,6 +29,33 @@ jobs:
         working-directory: Backend
         run: python -m unittest discover -s tests -p "test_oria_commerce_c*.py" -v
 
+  frontend-build:
+    name: Frontend Next.js build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Frontend
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co"
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "ci-placeholder-publishable-key"
+      NEXT_PUBLIC_API_URL: "https://api.invalid"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: Frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build frontend
+        run: npm run build
+
   commerce-sql-migrations:
     name: Validate C1 and C2 migrations on isolated PostgreSQL
     runs-on: ubuntu-latest
