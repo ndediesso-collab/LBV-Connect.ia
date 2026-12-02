@@ -332,10 +332,14 @@ def get_public_assistant_for_generation(slug: str) -> dict[str, Any]:
     return item
 
 
-def start_visitor_conversation(assistant: Mapping[str, Any]) -> dict[str, str]:
+def start_visitor_conversation(
+    assistant: Mapping[str, Any], *, visitor_token: str | None = None,
+) -> dict[str, str]:
     _pack_wallet(str(assistant["owner_user_id"]))
     conversation_id = str(uuid.uuid4())
-    visitor_token = secrets.token_urlsafe(32)
+    visitor_token = visitor_token or secrets.token_urlsafe(32)
+    if len(visitor_token) < 32 or len(visitor_token) > 256:
+        raise HTTPException(422, "Jeton visiteur invalide.")
     token_hash = hashlib.sha256(visitor_token.encode("utf-8")).hexdigest()
     response = supabase.table("oria_assistant_conversations").insert({
         "id": conversation_id,
@@ -456,6 +460,7 @@ def _complete_saved_run(run: Mapping[str, Any]) -> dict[str, Any]:
 def send_visitor_message(
     *, assistant: Mapping[str, Any], conversation_id: str,
     visitor_token: str, request_id: str, message: str,
+    trusted_visitor_phone: str | None = None,
 ) -> dict[str, Any]:
     conversation = _visitor_conversation(str(assistant["id"]), conversation_id, visitor_token)
     clean_message = message.strip()
@@ -542,6 +547,14 @@ def send_visitor_message(
         whatsapp_number=str(assistant.get("whatsapp_number") or ""),
         collection_instructions=str(assistant.get("collection_instructions") or ""),
     )
+    trusted_phone = str(trusted_visitor_phone or "").strip()
+    if trusted_phone and re.fullmatch(r"\\+[1-9][0-9]{7,14}", trusted_phone):
+        system_instructions += (
+            "\\n\\nContexte de canal fiable : le client écrit depuis le numéro WhatsApp "
+            + trusted_phone
+            + ". Utilise ce numéro comme numéro de contact confirmé dans une demande, "
+              "sans demander au client de le ressaisir. Ne le modifie pas."
+        )
     try:
         quote = quote_assistant_request(
             selection, system_instructions=system_instructions,
@@ -631,10 +644,18 @@ def send_visitor_message(
             selection, system_instructions=system_instructions,
             message=clean_message, history=history,
         )
+        extraction_history = [*history, {"role": "user", "content": clean_message}]
+        if trusted_phone and re.fullmatch(r"\\+[1-9][0-9]{7,14}", trusted_phone):
+            # The sender identity is supplied by Meta's signed webhook, not inferred
+            # by the model. Include it only in draft validation context.
+            extraction_history.append({
+                "role": "user",
+                "content": "Numéro WhatsApp vérifié de cet interlocuteur : " + trusted_phone,
+            })
         visible_message, request_draft = extract_request_draft(
             str(result.get("message") or ""),
             collection_enabled=bool(str(assistant.get("collection_instructions") or "").strip()),
-            history=[*history, {"role": "user", "content": clean_message}],
+            history=extraction_history,
         )
         result["message"] = visible_message
         if request_draft is not None:
