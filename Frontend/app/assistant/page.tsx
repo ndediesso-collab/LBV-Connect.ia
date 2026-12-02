@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { Archive, BellRing, Bot, Check, Copy, ExternalLink, LoaderCircle, Plus, RotateCcw, RotateCw, Save, Smartphone } from "lucide-react";
+import { Archive, BellRing, Bot, Check, Copy, ExternalLink, LoaderCircle, MessageCircle, Plus, RotateCcw, RotateCw, Save, Smartphone, Unplug } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
@@ -38,6 +38,391 @@ function decodeVapidPublicKey(value: string): ArrayBuffer {
   const bytes = new Uint8Array(raw.length);
   for (let index = 0; index < raw.length; index += 1) bytes[index] = raw.charCodeAt(index);
   return bytes.buffer;
+}
+
+
+type CommerceBusinessOption = { id: string; name: string; member_role?: string };
+type WhatsAppSignupConfig = {
+  ready: boolean;
+  app_id: string;
+  config_id: string;
+  graph_version: string;
+};
+type WhatsAppConnectionStatus = {
+  connected: boolean;
+  status: "connected" | "pending_pin" | "disconnected";
+  display_phone_number?: string | null;
+  verified_name?: string | null;
+  assistant_id?: string | null;
+  business_id?: string | null;
+  is_on_biz_app?: boolean;
+  connected_at?: string | null;
+  requires_pin?: boolean;
+  message?: string;
+};
+type AssistantApi = (path: string, init?: RequestInit) => Promise<any>;
+
+declare global {
+  interface Window {
+    FB?: {
+      init: (options: { appId: string; cookie: boolean; xfbml: boolean; version: string }) => void;
+      login: (
+        callback: (response: { authResponse?: { code?: string } | null }) => void,
+        options: {
+          config_id: string;
+          response_type: "code";
+          override_default_response_type: boolean;
+          extras: { version: "v5" };
+        },
+      ) => void;
+    };
+    fbAsyncInit?: () => void;
+  }
+}
+
+let facebookSdkPromise: Promise<void> | null = null;
+
+function ensureFacebookSdk(appId: string, graphVersion: string): Promise<void> {
+  if (typeof window === "undefined") return Promise.reject(new Error("Connexion indisponible sur ce navigateur."));
+  if (window.FB) {
+    window.FB.init({ appId, cookie: true, xfbml: false, version: graphVersion });
+    return Promise.resolve();
+  }
+  if (!facebookSdkPromise) {
+    facebookSdkPromise = new Promise<void>((resolve, reject) => {
+      const timeout = window.setTimeout(() => reject(new Error("Meta ne répond pas. Recharge la page puis réessaie.")), 15000);
+      window.fbAsyncInit = () => {
+        window.clearTimeout(timeout);
+        if (!window.FB) {
+          reject(new Error("Impossible de charger la connexion Meta."));
+          return;
+        }
+        window.FB.init({ appId, cookie: true, xfbml: false, version: graphVersion });
+        resolve();
+      };
+      let script = document.getElementById("facebook-jssdk") as HTMLScriptElement | null;
+      if (!script) {
+        script = document.createElement("script");
+        script.id = "facebook-jssdk";
+        script.async = true;
+        script.defer = true;
+        script.crossOrigin = "anonymous";
+        script.src = "https://connect.facebook.net/en_US/sdk.js";
+        script.onerror = () => {
+          window.clearTimeout(timeout);
+          facebookSdkPromise = null;
+          reject(new Error("Impossible de charger la connexion Meta."));
+        };
+        document.head.appendChild(script);
+      }
+    });
+  }
+  return facebookSdkPromise.then(() => {
+    if (!window.FB) throw new Error("La connexion Meta n'est pas prête.");
+    window.FB.init({ appId, cookie: true, xfbml: false, version: graphVersion });
+  });
+}
+
+async function launchMetaWhatsAppSignup(config: WhatsAppSignupConfig): Promise<{
+  code: string;
+  phone_number_id: string;
+  messaging_account_id: string;
+  meta_business_id: string | null;
+  is_on_biz_app: boolean;
+}> {
+  await ensureFacebookSdk(config.app_id, config.graph_version);
+  if (!window.FB) throw new Error("La connexion Meta n'est pas prête.");
+
+  return new Promise((resolve, reject) => {
+    let authorizationCode = "";
+    let signup: {
+      phone_number_id: string;
+      messaging_account_id: string;
+      meta_business_id: string | null;
+      is_on_biz_app: boolean;
+    } | null = null;
+    let settled = false;
+
+    const cleanup = () => {
+      window.removeEventListener("message", onMessage);
+      window.clearTimeout(timeout);
+    };
+    const fail = (message: string) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(message));
+    };
+    const finishIfReady = () => {
+      if (settled || !authorizationCode || !signup) return;
+      settled = true;
+      cleanup();
+      resolve({ code: authorizationCode, ...signup });
+    };
+    const onMessage = (event: MessageEvent) => {
+      let host = "";
+      try {
+        host = new URL(event.origin).hostname;
+      } catch {
+        return;
+      }
+      if (host !== "facebook.com" && !host.endsWith(".facebook.com")) return;
+      let message: any = event.data;
+      if (typeof message === "string") {
+        try { message = JSON.parse(message); } catch { return; }
+      }
+      if (!message || message.type !== "WA_EMBEDDED_SIGNUP") return;
+      if (message.event === "CANCEL") {
+        fail("Connexion WhatsApp annulée.");
+        return;
+      }
+      if (message.event === "ERROR") {
+        fail("Meta n'a pas pu terminer la connexion WhatsApp.");
+        return;
+      }
+      if (message.event !== "FINISH" && message.event !== "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING") return;
+      const data = message.data || {};
+      const messagingId = Array.isArray(data.messaging_account_ids)
+        ? data.messaging_account_ids[0]
+        : data.waba_id;
+      if (!data.phone_number_id || !messagingId) {
+        fail("Meta n'a pas retourné les informations nécessaires. Recommence la connexion.");
+        return;
+      }
+      signup = {
+        phone_number_id: String(data.phone_number_id),
+        messaging_account_id: String(messagingId),
+        meta_business_id: data.business_id ? String(data.business_id) : null,
+        is_on_biz_app: Boolean(data.is_on_biz_app || message.event === "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING"),
+      };
+      finishIfReady();
+    };
+    const timeout = window.setTimeout(() => fail("La connexion Meta a pris trop de temps. Recommence."), 180000);
+    window.addEventListener("message", onMessage);
+    window.FB?.login(
+      response => {
+        const code = response.authResponse?.code;
+        if (!code) {
+          fail("La connexion Meta n'a pas été autorisée ou a été annulée.");
+          return;
+        }
+        authorizationCode = code;
+        finishIfReady();
+      },
+      {
+        config_id: config.config_id,
+        response_type: "code",
+        override_default_response_type: true,
+        extras: { version: "v5" },
+      },
+    );
+  });
+}
+
+function WhatsAppBusinessPanel({
+  assistant,
+  api,
+}: {
+  assistant: Assistant;
+  api: AssistantApi;
+}) {
+  const [businesses, setBusinesses] = useState<CommerceBusinessOption[]>([]);
+  const [businessId, setBusinessId] = useState("");
+  const [config, setConfig] = useState<WhatsAppSignupConfig | null>(null);
+  const [connection, setConnection] = useState<WhatsAppConnectionStatus | null>(null);
+  const [pin, setPin] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      api("/assistant/whatsapp/config"),
+      api("/commerce/businesses"),
+    ]).then(([configPayload, businessPayload]) => {
+      if (!active) return;
+      setConfig(configPayload as WhatsAppSignupConfig);
+      const rows = Array.isArray(businessPayload.businesses)
+        ? businessPayload.businesses as CommerceBusinessOption[]
+        : [];
+      setBusinesses(rows);
+      setBusinessId(current => current && rows.some(row => row.id === current) ? current : rows[0]?.id || "");
+    }).catch(err => {
+      if (active) setError(err instanceof Error ? err.message : "Impossible de préparer la connexion WhatsApp.");
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [api]);
+
+  useEffect(() => {
+    if (!businessId) {
+      setConnection(null);
+      return;
+    }
+    let active = true;
+    api("/assistant/whatsapp/connection?business_id=" + encodeURIComponent(businessId))
+      .then(payload => {
+        if (active) {
+          setConnection(payload as WhatsAppConnectionStatus);
+          setPin("");
+        }
+      })
+      .catch(err => {
+        if (active) setError(err instanceof Error ? err.message : "État WhatsApp indisponible.");
+      });
+    return () => { active = false; };
+  }, [api, businessId]);
+
+  const connect = async () => {
+    if (!config?.ready) {
+      setError("La connexion WhatsApp n'est pas encore activée sur ORIA.");
+      return;
+    }
+    if (!businessId) {
+      setError("Crée d'abord ton entreprise dans ORIA Commerce.");
+      return;
+    }
+    if (!assistant.is_public) {
+      setError("Publie d'abord cet assistant pour le connecter à WhatsApp.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const signup = await launchMetaWhatsAppSignup(config);
+      const result = await api("/assistant/whatsapp/connect", {
+        method: "POST",
+        body: JSON.stringify({
+          business_id: businessId,
+          assistant_id: assistant.id,
+          ...signup,
+        }),
+      }) as WhatsAppConnectionStatus;
+      setConnection(result);
+      setNotice(result.message || (result.connected ? "WhatsApp est connecté." : "Presque terminé."));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Connexion WhatsApp impossible.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const finishRegistration = async () => {
+    if (!businessId || !/^[0-9]{6}$/.test(pin)) {
+      setError("Entre un code de sécurité à 6 chiffres.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await api("/assistant/whatsapp/complete-registration", {
+        method: "POST",
+        body: JSON.stringify({ business_id: businessId, pin }),
+      }) as WhatsAppConnectionStatus;
+      setConnection(result);
+      setPin("");
+      setNotice("Ton WhatsApp Business est maintenant connecté à ORIA.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Activation WhatsApp impossible.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const disconnect = async () => {
+    if (!businessId) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await api("/assistant/whatsapp/connection?business_id=" + encodeURIComponent(businessId), { method: "DELETE" });
+      setConnection({ connected: false, status: "disconnected", business_id: businessId });
+      setNotice("WhatsApp a été déconnecté de cette entreprise.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Déconnexion WhatsApp impossible.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="rounded-2xl border border-border bg-surface-secondary p-4 sm:p-5" aria-label="Connexion WhatsApp Business">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex items-start gap-3">
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-surface"><MessageCircle size={19} /></span>
+          <div>
+            <h3 className="text-sm font-semibold">WhatsApp Business</h3>
+            <p className="mt-1 max-w-xl text-xs leading-5 text-muted">
+              Connecte le numéro professionnel de ton entreprise. Ton assistant répondra à tes clients depuis ce numéro.
+            </p>
+          </div>
+        </div>
+        {connection?.connected && <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300">Connecté</span>}
+      </div>
+
+      {loading ? (
+        <div className="mt-4 flex items-center gap-2 text-xs text-muted"><LoaderCircle size={14} className="animate-spin" /> Préparation…</div>
+      ) : businesses.length === 0 ? (
+        <p className="mt-4 rounded-xl border border-border bg-surface p-3 text-xs leading-5 text-muted">
+          Crée d'abord ton entreprise dans ORIA Commerce pour connecter son WhatsApp Business.
+        </p>
+      ) : (
+        <>
+          {businesses.length > 1 && (
+            <label className="mt-4 grid gap-2 text-xs font-medium">
+              Entreprise à connecter
+              <select value={businessId} onChange={event => { setBusinessId(event.target.value); setConnection(null); setError(""); setNotice(""); }} className="w-full rounded-xl border border-border bg-surface px-3 py-2.5 text-sm outline-none focus:border-foreground">
+                {businesses.map(business => <option key={business.id} value={business.id}>{business.name}</option>)}
+              </select>
+            </label>
+          )}
+
+          {connection?.connected ? (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-3">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold">{connection.verified_name || assistant.business_name || assistant.name}</p>
+                <p className="mt-1 text-xs text-muted">{connection.display_phone_number || "Numéro WhatsApp connecté"}</p>
+                <p className="mt-1 text-[11px] text-muted">Cet assistant est associé à cette entreprise.</p>
+              </div>
+              <button type="button" disabled={busy} onClick={() => void disconnect()} className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-semibold transition hover:bg-surface-secondary disabled:opacity-50">
+                {busy ? <LoaderCircle size={14} className="animate-spin" /> : <Unplug size={14} />} Déconnecter
+              </button>
+            </div>
+          ) : connection?.status === "pending_pin" ? (
+            <div className="mt-4 rounded-xl border border-border bg-surface p-3">
+              <p className="text-sm font-semibold">Dernière étape de sécurité</p>
+              <p className="mt-1 text-xs leading-5 text-muted">Choisis un code PIN de 6 chiffres pour la vérification en deux étapes de ton numéro WhatsApp. Garde-le en lieu sûr.</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <input aria-label="Code PIN WhatsApp à 6 chiffres" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={pin} onChange={event => setPin(event.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="000000" className="w-36 rounded-xl border border-border bg-background px-3 py-2.5 text-center text-base tracking-[0.25em] outline-none focus:border-foreground" />
+                <button type="button" disabled={busy || pin.length !== 6} onClick={() => void finishRegistration()} className="rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-50">
+                  {busy ? "Activation…" : "Finaliser"}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+              <p className="max-w-lg text-xs leading-5 text-muted">
+                {config?.ready
+                  ? "La connexion sécurisée s'ouvre sur Meta. Tu sélectionnes ton compte et ton numéro, puis tu reviens automatiquement dans ORIA."
+                  : "La connexion sera disponible dès que l'intégration Meta d'ORIA aura été activée."}
+              </p>
+              <button type="button" disabled={busy || !config?.ready || !assistant.is_public} onClick={() => void connect()} className="inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background transition hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50">
+                {busy ? <LoaderCircle size={14} className="animate-spin" /> : <MessageCircle size={14} />} Connecter mon WhatsApp
+              </button>
+            </div>
+          )}
+        </>
+      )}
+
+      {error && <p role="alert" className="mt-3 rounded-lg border border-border bg-surface px-3 py-2 text-xs leading-5 text-foreground">{error}</p>}
+      {notice && <p role="status" className="mt-3 rounded-lg border border-border bg-surface px-3 py-2 text-xs leading-5 text-muted">{notice}</p>}
+    </section>
+  );
 }
 
 const emptyEditor: Editor = {
@@ -485,6 +870,12 @@ export default function AssistantWorkspacePage() {
                 </div>
                 {selected && <span className="rounded-full border border-border px-3 py-1.5 text-xs text-muted">{selected.is_public ? "Public" : "Privé"}</span>}
               </div>
+
+              {selected && !creating && (
+                <div className="mt-6">
+                  <WhatsAppBusinessPanel assistant={selected} api={api} />
+                </div>
+              )}
 
               <div className="mt-7 grid gap-5">
                 <label className="grid gap-2 text-sm font-medium">Nom public de la boutique ou du service
