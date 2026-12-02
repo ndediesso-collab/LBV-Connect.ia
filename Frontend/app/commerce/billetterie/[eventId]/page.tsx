@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useParams } from "next/navigation";
 import {
   ArrowLeft, Check, Clipboard, Download, ExternalLink, LoaderCircle, Plus,
@@ -22,6 +22,7 @@ type Order = {
   id: string; reference: string; buyer_name: string; buyer_phone: string; quantity: number;
   total_amount: number; currency: string; payment_method: string; payment_status: string;
   payment_reference: string | null; payment_note: string | null; ticket_type_name: string;
+  source: "web" | "assistant" | "manual";
   tickets: number; created_at: string;
 };
 
@@ -119,7 +120,7 @@ export default function TicketingEventPage() {
     } finally { setBusy(false); }
   }
 
-  async function createManualSale(formEvent: React.FormEvent<HTMLFormElement>) {
+  async function createManualSale(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
     setBusy(true); setError(""); setNotice("");
     try {
@@ -151,12 +152,21 @@ export default function TicketingEventPage() {
     } finally { setBusy(false); }
   }
 
-  async function validatePayment(orderId: string) {
+  async function validatePayment(order: Order) {
+    let paymentReference = order.payment_reference || "";
+    if ((order.payment_method === "airtel_money" || order.payment_method === "moov_money") && !paymentReference) {
+      const entered = window.prompt("Saisis la référence du transfert confirmée dans le compte marchand :");
+      if (!entered || !entered.trim()) return;
+      paymentReference = entered.trim();
+    }
     setBusy(true); setError(""); setNotice("");
     try {
-      const result = await api<{ order: Order; whatsapp_url: string }>(`/commerce/events/${eventId}/orders/${orderId}/validate-payment`, {
+      const result = await api<{ order: Order; whatsapp_url: string }>(`/commerce/events/${eventId}/orders/${order.id}/validate-payment`, {
         method: "POST",
-        body: JSON.stringify({ note: "Paiement vérifié par l'organisateur." }),
+        body: JSON.stringify({
+          payment_reference: paymentReference || null,
+          note: "Encaissement vérifié par l'organisateur.",
+        }),
       });
       setNotice("Paiement confirmé. Les billets QR sont émis.");
       await load();
@@ -310,9 +320,9 @@ export default function TicketingEventPage() {
                             <td className="px-4 py-3"><span className={`rounded-full px-2 py-1 ${order.payment_status === "paid" ? "bg-emerald-50 text-emerald-800" : order.payment_status === "payment_submitted" ? "bg-amber-50 text-amber-800" : "bg-surface-secondary text-muted"}`}>{statusLabels[order.payment_status] || order.payment_status}</span></td>
                             <td className="px-4 py-3">
                               <div className="flex flex-wrap gap-2">
-                                {order.payment_status === "payment_submitted" && (
+                                {(order.payment_status === "payment_submitted" || (order.source === "manual" && order.payment_status === "pending_payment")) && (
                                   <>
-                                    <button disabled={busy} onClick={() => void validatePayment(order.id)} className="inline-flex items-center gap-1 rounded-lg bg-foreground px-2.5 py-2 font-semibold text-background disabled:opacity-40"><Check size={13} /> Valider</button>
+                                    <button disabled={busy} onClick={() => void validatePayment(order)} className="inline-flex items-center gap-1 rounded-lg bg-foreground px-2.5 py-2 font-semibold text-background disabled:opacity-40"><Check size={13} /> Valider</button>
                                     <button disabled={busy} onClick={() => void rejectPayment(order.id)} className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-2 disabled:opacity-40"><XCircle size={13} /> Refuser</button>
                                   </>
                                 )}
@@ -387,7 +397,7 @@ export default function TicketingEventPage() {
                 <label className="grid gap-1 text-xs font-semibold">Téléphone WhatsApp (format +241…)
                   <input required type="tel" maxLength={16} value={saleForm.buyer_phone} onChange={e => setSaleForm(v => ({ ...v, buyer_phone: e.target.value }))} placeholder="+24106000000" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
                 </label>
-                <label className="grid gap-1 text-xs font-semibold">Référence ou note de paiement (facultatif)
+                <label className="grid gap-1 text-xs font-semibold">Référence de transaction (si le transfert est déjà effectué)
                   <input maxLength={1000} value={saleForm.payment_note} onChange={e => setSaleForm(v => ({ ...v, payment_note: e.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
                 </label>
               </div>
