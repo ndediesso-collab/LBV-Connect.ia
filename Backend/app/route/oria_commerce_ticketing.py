@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import logging
 from io import BytesIO
 from typing import Literal
 from uuid import UUID
@@ -24,6 +25,8 @@ from app.services.oria_whatsapp_cloud_service import (
 )
 from app.services.oria_commerce_ticket_pdf import build_ticket_pdf
 
+
+logger = logging.getLogger("oria.commerce.ticketing")
 
 router = APIRouter(prefix="/commerce", tags=["ORIA Commerce Ticketing"])
 public_router = APIRouter(prefix="/public/commerce", tags=["ORIA Public Ticketing"])
