@@ -173,12 +173,15 @@ def _deactivate_expired_connection(row: Mapping[str, Any]) -> None:
     connection_id = str(row.get("id") or "")
     if not connection_id:
         return
+    current_status = str(row.get("status") or "")
+    if current_status not in {"connected", "pending_pin"}:
+        return
     try:
         supabase.table(TABLE).update({
             "status": "disconnected",
             "access_token_encrypted": "",
             "connected_at": None,
-        }).eq("id", connection_id).eq("status", "connected").execute()
+        }).eq("id", connection_id).eq("status", current_status).execute()
     except Exception:
         logger.exception("Failed to deactivate expired WhatsApp connection")
 
@@ -195,7 +198,7 @@ def get_owner_connection(owner_user_id: str, business_id: str) -> dict[str, Any]
     row = rows[0] if isinstance(rows, list) and rows else None
     if not isinstance(row, dict):
         return None
-    if row.get("status") == "connected" and _is_token_expired(row):
+    if row.get("status") in {"connected", "pending_pin"} and _is_token_expired(row):
         _deactivate_expired_connection(row)
         return {**row, "status": "disconnected", "access_token_encrypted": ""}
     return row
@@ -281,12 +284,9 @@ def start_embedded_signup(
     except (TypeError, ValueError):
         token_expires_at = None
 
-    # Subscribe ORIA's Meta app to the customer's messaging account before activation.
-    _meta_request("POST", f"{messaging_id}/subscribed_apps", token=token)
-
     # Do not trust phone_number_id supplied by the browser on its own.
     # Verify that the exchanged business token can see this phone under the
-    # Messaging Account selected during Embedded Signup.
+    # Messaging Account selected during Embedded Signup before subscribing ORIA.
     phone_listing = _meta_request(
         "GET", f"{messaging_id}/phone_numbers",
         token=token,
@@ -302,6 +302,10 @@ def start_embedded_signup(
             403,
             "Meta n'a pas confirmé que ce numéro appartient au compte WhatsApp sélectionné.",
         )
+
+    # Subscribe ORIA's Meta app to the customer's Messaging Account only after
+    # the phone-to-account relationship has been verified.
+    _meta_request("POST", f"{messaging_id}/subscribed_apps", token=token)
 
     current = get_owner_connection(owner_user_id, business_id)
     payload = {
@@ -376,7 +380,7 @@ def disconnect_owner_connection(*, owner_user_id: str, business_id: str) -> dict
     row = get_owner_connection(owner_user_id, business_id)
     if not row:
         return {"connected": False, "status": "disconnected"}
-    if row.get("status") == "connected":
+    if row.get("status") in {"connected", "pending_pin"} and row.get("access_token_encrypted"):
         token = _decrypt_token(str(row.get("access_token_encrypted") or ""))
         try:
             _meta_request("DELETE", f"{row['messaging_account_id']}/subscribed_apps", token=token)
