@@ -1,0 +1,125 @@
+name: ORIA Commerce C1-C2 contract tests
+
+on:
+  push:
+    branches:
+      - "chantier/oria-commerce"
+      - "chantier/oria-commerce-c2-*"
+  pull_request:
+    branches:
+      - "chantier/oria-commerce"
+
+permissions:
+  contents: read
+
+jobs:
+  backend-commerce-contracts:
+    name: Backend Commerce contract tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install minimal HTTP route test dependencies
+        run: python -m pip install fastapi==0.136.0 httpx==0.28.1 pydantic==2.12.5
+
+      - name: Run C1 and C2 offline regression tests
+        working-directory: Backend
+        run: python -m unittest discover -s tests -p "test_oria_commerce_c*.py" -v
+
+      - name: Compile opt-in Supabase integration test
+        working-directory: Backend
+        run: python -m py_compile tests/test_oria_commerce_supabase_integration.py
+
+  frontend-build:
+    name: Frontend Next.js build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Frontend
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co"
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "ci-placeholder-publishable-key"
+      NEXT_PUBLIC_API_URL: "https://api.invalid"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: Frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Lint ORIA Commerce page
+        run: npx eslint app/commerce/page.tsx
+
+      - name: Build frontend
+        run: npm run build
+
+  commerce-sql-migrations:
+    name: Validate C1 and C2 migrations on isolated PostgreSQL
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: oria_commerce_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d oria_commerce_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare minimal Supabase auth schema
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 <<'SQL'
+          create role anon nologin;
+          create role authenticated nologin;
+          create role service_role nologin;
+          create schema auth;
+          create table auth.users (
+              id uuid primary key,
+              email text,
+              email_confirmed_at timestamptz,
+              phone text,
+              phone_confirmed_at timestamptz
+          );
+          SQL
+
+      - name: Apply C1 foundation migration
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_commerce_c1_foundation.sql
+
+      - name: Apply C1 phone regex hotfix migration
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_commerce_c1_phone_regex_fix.sql
+
+      - name: Apply C2 CRM migration
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_commerce_c2_customers.sql
+
+      - name: Run CRM runtime, tenant-isolation and ACL smoke tests
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_commerce_c2_smoke_test.sql

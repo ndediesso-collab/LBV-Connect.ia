@@ -5,6 +5,7 @@ const privatePagePatterns = [
   "/chat/:path*",
   "/conversations/:path*",
   "/credits/:path*",
+  "/commerce/:path*",
   "/mes_creations/:path*",
   "/settings/:path*",
   "/login/:path*",
