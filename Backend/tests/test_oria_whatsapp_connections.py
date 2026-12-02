@@ -32,6 +32,7 @@ from app.services import oria_whatsapp_connection_service as connections
 class WhatsAppConnectionServiceTests(unittest.TestCase):
     def setUp(self):
         self.saved = dict(os.environ)
+        self.original_supabase = connections.supabase
         os.environ["ORIA_WHATSAPP_META_APP_ID"] = "123456789"
         os.environ["ORIA_WHATSAPP_META_CONFIG_ID"] = "987654321"
         os.environ["ORIA_WHATSAPP_APP_SECRET"] = "test-app-secret"
@@ -43,6 +44,7 @@ class WhatsAppConnectionServiceTests(unittest.TestCase):
     def tearDown(self):
         os.environ.clear()
         os.environ.update(self.saved)
+        connections.supabase = self.original_supabase
 
     def test_signup_config_exposes_only_public_meta_configuration(self):
         result = connections.public_signup_config()
@@ -96,6 +98,33 @@ class WhatsAppConnectionServiceTests(unittest.TestCase):
         self.assertIsNone(result)
         deactivate.assert_called_once_with(expired)
         decrypt.assert_not_called()
+
+
+    @patch("app.services.oria_whatsapp_connection_service._check_owner_resources")
+    @patch("app.services.oria_whatsapp_connection_service.get_owner_connection", return_value=None)
+    @patch("app.services.oria_whatsapp_connection_service._meta_request")
+    def test_signup_rejects_phone_not_owned_by_selected_messaging_account(
+        self, meta_request, get_current, check_owner
+    ):
+        meta_request.side_effect = [
+            {"access_token": "customer-token"},
+            {"success": True},
+            {"data": [{"id": "9999999999", "display_phone_number": "+241 06000000"}]},
+        ]
+        check_owner.return_value = {"id": "12345678-1234-1234-1234-123456789012", "is_public": True}
+        with self.assertRaises(HTTPException) as raised:
+            connections.start_embedded_signup(
+                owner_user_id="owner-uuid",
+                business_id="business-uuid",
+                assistant_id="12345678-1234-1234-1234-123456789012",
+                code="short-lived-meta-code-value",
+                phone_number_id="1234567891",
+                messaging_account_id="1234567890",
+                meta_business_id="1234567892",
+                is_on_biz_app=False,
+            )
+        self.assertEqual(raised.exception.status_code, 403)
+        self.assertEqual(meta_request.call_args.args[:2], ("GET", "1234567890/phone_numbers"))
 
     @patch("app.services.oria_whatsapp_connection_service._check_owner_resources")
     @patch("app.services.oria_whatsapp_connection_service.get_owner_connection", return_value=None)
