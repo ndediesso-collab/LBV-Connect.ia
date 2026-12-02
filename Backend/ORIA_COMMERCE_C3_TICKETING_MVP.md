@@ -107,6 +107,7 @@ Ne pas rejouer C1 ou C2. La CI applique C1, son correctif, C2 puis C3 sur une ba
 - La requête GET répond au challenge Meta uniquement si `hub.verify_token` correspond à la variable serveur.
 - Chaque POST est vérifié avec `X-Hub-Signature-256` et le secret de l'application Meta avant traitement.
 - Les messages entrants sont rattachés à l'assistant public configuré par `ORIA_WHATSAPP_ASSISTANT_SLUG`.
+- Les numéros gabonais saisis au format local (ex. `077…`) sont convertis vers l'indicatif international configuré par `ORIA_WHATSAPP_DEFAULT_COUNTRY_CODE` (par défaut `241`).
 - La session WhatsApp réutilise le moteur Assistant ORIA existant, son historique, sa facturation en crédits Pro/Business et son système actuel de confirmation des demandes et de notifications propriétaire.
 - Le numéro WhatsApp fourni par le webhook Meta est traité comme identité de contact vérifiée pour la collecte ; il n'est pas demandé une seconde fois au client.
 - Les commandes textuelles `CONFIRMER` et `ANNULER` permettent de confirmer ou d'annuler un brouillon de demande lorsque l'assistant en a préparé un.
@@ -157,6 +158,7 @@ Configurer ensuite `ORIA_WHATSAPP_TICKET_TEMPLATE_NAME=oria_ticket_delivery` et 
 
 - Cette version relie un seul `phone_number_id` à un seul assistant public via les variables Render ci-dessus (premier raccordement After School Party).
 - L'onboarding libre-service de plusieurs entreprises, chacune connectant son propre numéro WhatsApp, nécessitera l'intégration Meta Embedded Signup / Tech Provider et une table de correspondance multi-tenant ; ce n'est pas activé dans ce premier lot.
+- Le premier webhook traite les messages texte et les réponses interactives simples. Les médias, notes vocales et pièces jointes entrantes ne sont pas encore interprétés par l'assistant.
 - Le parcours conversationnel WhatsApp utilise le système générique de demandes de l'assistant déjà existant. Le raccordement d'un brouillon IA à une commande C3 structurée (type de billet, quantité, événement) doit être fait explicitement avant de considérer qu'une conversation crée directement une commande de billetterie.
 - L'API WhatsApp réelle ne sera active qu'après configuration des variables Render, validation du webhook côté Meta et abonnement au champ `messages`.
 
