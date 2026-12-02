@@ -293,6 +293,8 @@ class CustomerSqlContractTests(unittest.TestCase):
         self.assertIn('prefix="/commerce"', self.route)
         self.assertIn("Depends(authenticated_user)", self.route)
         self.assertNotRegex(self.route, r"user_id\s*:\s*str\s*=\s*Field")
+        self.assertIn('@field_validator("occurred_at")', self.route)
+        self.assertIn("value.utcoffset() is None", self.route)
         self.assertIn("oria_commerce_customers_router", self.main)
 
     def test_c2_migration_is_additive_and_does_not_touch_existing_modules(self):
