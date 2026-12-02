@@ -337,6 +337,11 @@ begin
     ) then
         raise exception 'At least one active ticket type is required' using errcode = '22023';
     end if;
+    if p_status = 'published'
+       and v_event.airtel_money_number is null
+       and v_event.moov_money_number is null then
+        raise exception 'Configure at least one Airtel Money or Moov Money number before publishing' using errcode = '22023';
+    end if;
     if v_event.status = 'cancelled' and p_status <> 'cancelled' then
         raise exception 'Cancelled event cannot be reopened in MVP' using errcode = '55000';
     end if;
@@ -610,6 +615,8 @@ declare
     v_role text;
     v_reserved bigint;
     v_reference text;
+    v_customer_id uuid;
+    v_phone text;
 begin
     select * into v_event from public.oria_commerce_events e where e.id = p_event_id for update;
     if not found then raise exception 'Commerce event not found' using errcode = 'P0002'; end if;
@@ -639,13 +646,37 @@ begin
     if v_reserved + p_quantity > v_type.quantity_total then
         raise exception 'Not enough tickets available' using errcode = '22023';
     end if;
+    -- Link manual/event-team sales to a CRM record through the manual channel.
+    -- We do not auto-merge this identity with WhatsApp or web identities.
+    v_phone := btrim(p_buyer_phone);
+    perform pg_advisory_xact_lock(hashtext(v_event.business_id::text), hashtext(v_phone));
+    select i.customer_id into v_customer_id
+      from public.oria_commerce_customer_identities i
+     where i.business_id = v_event.business_id and i.channel = 'manual'
+       and i.identity_type = 'phone' and i.value_normalized = v_phone
+     limit 1 for update;
+    if v_customer_id is null then
+        insert into public.oria_commerce_customers (
+            business_id, display_name, source_channel, created_by_user_id
+        ) values (
+            v_event.business_id, btrim(p_buyer_name), 'manual', p_user_id
+        ) returning id into v_customer_id;
+        insert into public.oria_commerce_customer_identities (
+            business_id, customer_id, channel, identity_type,
+            value_display, value_normalized, is_primary, created_by_user_id
+        ) values (
+            v_event.business_id, v_customer_id, 'manual', 'phone',
+            v_phone, v_phone, true, p_user_id
+        );
+    end if;
+
     v_reference := 'EVT-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
     insert into public.oria_commerce_ticket_orders (
-        business_id,event_id,ticket_type_id,reference,buyer_name,buyer_phone,
+        business_id,event_id,ticket_type_id,customer_id,reference,buyer_name,buyer_phone,
         quantity,unit_price,total_amount,currency,payment_method,payment_status,
         payment_reference,payment_note,source,created_by_user_id,expires_at
     ) values (
-        v_event.business_id,v_event.id,v_type.id,v_reference,btrim(p_buyer_name),btrim(p_buyer_phone),
+        v_event.business_id,v_event.id,v_type.id,v_customer_id,v_reference,btrim(p_buyer_name),v_phone,
         p_quantity,v_type.unit_price,v_type.unit_price*p_quantity,v_event.currency,
         p_payment_method,
         case when p_payment_method in ('airtel_money','moov_money') and nullif(btrim(p_payment_note),'') is not null
