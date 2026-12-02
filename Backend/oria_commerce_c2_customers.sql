@@ -337,7 +337,145 @@ begin
     if p_identity_type = 'email' and v_normalized !~ '^[^[:space:]@]+@[^[:space:]@]+.[^[:space:]@]+$' then
         raise exception 'Invalid identity email' using errcode = '22023';
     end if;
-    if p_identity_type = 'phone' and v_normalized !~ '^+[1-9][0-9]{7,14}$' then
+    if p_identity_type = 'phone' and v_normalized !~ '^[+][1-9][0-9]{7,14} then
+        raise exception 'Invalid identity phone' using errcode = '22023';
+    end if;
+
+    if coalesce(p_is_primary, false) then
+        update public.oria_commerce_customer_identities
+           set is_primary = false, updated_at = now()
+         where business_id = p_business_id and customer_id = p_customer_id
+           and identity_type = p_identity_type and is_primary = true;
+    end if;
+
+    insert into public.oria_commerce_customer_identities
+        (business_id, customer_id, channel, identity_type, value_display,
+         value_normalized, is_primary, created_by_user_id)
+    values
+        (p_business_id, p_customer_id, p_channel, p_identity_type, v_display,
+         v_normalized, coalesce(p_is_primary, false), p_user_id)
+    returning * into v_identity;
+    return to_jsonb(v_identity);
+end;
+$function$;
+
+create or replace function public.oria_commerce_customer_activities_list_v1(
+    p_user_id uuid, p_business_id uuid, p_customer_id uuid, p_limit integer, p_offset integer
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare v_result jsonb;
+begin
+    if not exists (
+        select 1 from public.oria_commerce_members m
+         where m.business_id = p_business_id and m.user_id = p_user_id and m.status = 'active'
+    ) then
+        raise exception 'Commerce membership required' using errcode = '42501';
+    end if;
+    if p_limit is null or p_limit not between 1 and 100
+       or p_offset is null or p_offset not between 0 and 100000 then
+        raise exception 'Invalid activity pagination' using errcode = '22023';
+    end if;
+    if not exists (
+        select 1 from public.oria_commerce_customers c
+         where c.id = p_customer_id and c.business_id = p_business_id
+    ) then
+        raise exception 'Commerce customer not found' using errcode = 'P0002';
+    end if;
+    select coalesce(jsonb_agg(to_jsonb(q) order by q.occurred_at desc, q.created_at desc), '[]'::jsonb)
+      into v_result
+      from (
+        select a.* from public.oria_commerce_customer_activities a
+         where a.business_id = p_business_id and a.customer_id = p_customer_id
+         order by a.occurred_at desc, a.created_at desc
+         limit p_limit offset p_offset
+      ) q;
+    return v_result;
+end;
+$function$;
+
+create or replace function public.oria_commerce_customer_activity_create_v1(
+    p_user_id uuid, p_business_id uuid, p_customer_id uuid,
+    p_activity_type text, p_channel text, p_direction text,
+    p_subject text, p_content text, p_occurred_at timestamptz
+) returns jsonb language plpgsql security definer set search_path = pg_catalog, public
+as $function$
+declare
+    v_business public.oria_commerce_businesses%rowtype;
+    v_role text;
+    v_customer public.oria_commerce_customers%rowtype;
+    v_activity public.oria_commerce_customer_activities%rowtype;
+begin
+    select * into v_business from public.oria_commerce_businesses b
+     where b.id = p_business_id for update;
+    if not found then raise exception 'Commerce business not found' using errcode = 'P0002'; end if;
+    if v_business.archived_at is not null then
+        raise exception 'Archived business is read only' using errcode = '55000';
+    end if;
+    select m.role into v_role from public.oria_commerce_members m
+     where m.business_id = p_business_id and m.user_id = p_user_id and m.status = 'active' for update;
+    if not found or v_role not in ('owner', 'admin', 'operator') then
+        raise exception 'Commerce write membership required' using errcode = '42501';
+    end if;
+    select * into v_customer from public.oria_commerce_customers c
+     where c.id = p_customer_id and c.business_id = p_business_id for update;
+    if not found then raise exception 'Commerce customer not found' using errcode = 'P0002'; end if;
+    if v_customer.status = 'archived' then
+        raise exception 'Archived customer is read only' using errcode = '55000';
+    end if;
+    if p_activity_type is null or p_activity_type not in
+       ('note', 'call', 'email', 'message', 'meeting', 'request', 'other') then
+        raise exception 'Invalid activity type' using errcode = '22023';
+    end if;
+    if p_channel is not null and p_channel not in
+       ('manual', 'web', 'whatsapp', 'instagram', 'tiktok', 'phone', 'email', 'in_person', 'other') then
+        raise exception 'Invalid activity channel' using errcode = '22023';
+    end if;
+    if p_direction is null or p_direction not in ('inbound', 'outbound', 'internal') then
+        raise exception 'Invalid activity direction' using errcode = '22023';
+    end if;
+    if (p_subject is not null and char_length(p_subject) > 180)
+       or (p_content is not null and char_length(p_content) > 6000)
+       or (nullif(btrim(coalesce(p_subject, '')), '') is null
+           and nullif(btrim(coalesce(p_content, '')), '') is null) then
+        raise exception 'Invalid activity content' using errcode = '22023';
+    end if;
+
+    insert into public.oria_commerce_customer_activities
+        (business_id, customer_id, activity_type, channel, direction,
+         subject, content, occurred_at, created_by_user_id)
+    values
+        (p_business_id, p_customer_id, p_activity_type, p_channel, p_direction,
+         nullif(btrim(p_subject), ''), nullif(btrim(p_content), ''),
+         coalesce(p_occurred_at, now()), p_user_id)
+    returning * into v_activity;
+    update public.oria_commerce_customers set updated_at = now()
+     where id = p_customer_id and business_id = p_business_id;
+    return to_jsonb(v_activity);
+end;
+$function$;
+
+revoke all on function public.oria_commerce_customer_create_v1(uuid,uuid,text,text,text,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_customer_list_v1(uuid,uuid,text,text,integer,integer) from public, anon, authenticated;
+revoke all on function public.oria_commerce_customer_get_v1(uuid,uuid,uuid) from public, anon, authenticated;
+revoke all on function public.oria_commerce_customer_update_v1(uuid,uuid,uuid,boolean,text,boolean,text,boolean,text,boolean,text) from public, anon, authenticated;
+revoke all on function public.oria_commerce_customer_identity_add_v1(uuid,uuid,uuid,text,text,text,boolean) from public, anon, authenticated;
+revoke all on function public.oria_commerce_customer_activities_list_v1(uuid,uuid,uuid,integer,integer) from public, anon, authenticated;
+revoke all on function public.oria_commerce_customer_activity_create_v1(uuid,uuid,uuid,text,text,text,text,text,timestamptz) from public, anon, authenticated;
+
+grant execute on function public.oria_commerce_customer_create_v1(uuid,uuid,text,text,text,text) to service_role;
+grant execute on function public.oria_commerce_customer_list_v1(uuid,uuid,text,text,integer,integer) to service_role;
+grant execute on function public.oria_commerce_customer_get_v1(uuid,uuid,uuid) to service_role;
+grant execute on function public.oria_commerce_customer_update_v1(uuid,uuid,uuid,boolean,text,boolean,text,boolean,text,boolean,text) to service_role;
+grant execute on function public.oria_commerce_customer_identity_add_v1(uuid,uuid,uuid,text,text,text,boolean) to service_role;
+grant execute on function public.oria_commerce_customer_activities_list_v1(uuid,uuid,uuid,integer,integer) to service_role;
+grant execute on function public.oria_commerce_customer_activity_create_v1(uuid,uuid,uuid,text,text,text,text,text,timestamptz) to service_role;
+
+comment on table public.oria_commerce_customers is 'ORIA Commerce CRM customer records, scoped to one business.';
+comment on table public.oria_commerce_customer_identities is 'Channel-scoped identifiers. Identifiers across channels are never auto-merged.';
+comment on table public.oria_commerce_customer_activities is 'Append-only CRM timeline of notes and commercial interactions.';
+
+commit;
+ then
         raise exception 'Invalid identity phone' using errcode = '22023';
     end if;
 
