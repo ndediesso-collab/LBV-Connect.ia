@@ -85,6 +85,9 @@ export default function PublicEventPurchasePage() {
         if (!active) return;
         setEvent(payload.event);
         setSelectedType(payload.event.ticket_types?.[0]?.id || "");
+        if (!payload.event.airtel_money_number && payload.event.moov_money_number) {
+          setPaymentMethod("moov_money");
+        }
       })
       .catch(err => { if (active) setError(err instanceof Error ? err.message : "Événement indisponible."); })
       .finally(() => { if (active) setLoading(false); });
@@ -107,6 +110,10 @@ export default function PublicEventPurchasePage() {
   async function createOrder(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
     if (!event || !selectedType) return;
+    if (!paymentNumber) {
+      setError("Aucun numéro de paiement n'est configuré pour cet événement.");
+      return;
+    }
     setSaving(true); setError(""); setNotice("");
     try {
       const payload = await api<{ order: { reference: string }; access_token: string }>(
@@ -234,9 +241,13 @@ export default function PublicEventPurchasePage() {
               </div>
               <div className="mt-5">
                 <p className="mb-2 text-xs font-semibold">Moyen de paiement</p>
-                <div className="grid grid-cols-2 gap-2">
-                  <button type="button" onClick={() => setPaymentMethod("airtel_money")} className={`rounded-xl border px-3 py-3 text-xs font-semibold ${paymentMethod === "airtel_money" ? "border-foreground bg-surface-secondary" : "border-border"}`}>Airtel Money</button>
-                  <button type="button" onClick={() => setPaymentMethod("moov_money")} className={`rounded-xl border px-3 py-3 text-xs font-semibold ${paymentMethod === "moov_money" ? "border-foreground bg-surface-secondary" : "border-border"}`}>Moov Money</button>
+                <div className="grid gap-2">
+                  {event.airtel_money_number && (
+                    <button type="button" onClick={() => setPaymentMethod("airtel_money")} className={`rounded-xl border px-3 py-3 text-xs font-semibold ${paymentMethod === "airtel_money" ? "border-foreground bg-surface-secondary" : "border-border"}`}>Airtel Money</button>
+                  )}
+                  {event.moov_money_number && (
+                    <button type="button" onClick={() => setPaymentMethod("moov_money")} className={`rounded-xl border px-3 py-3 text-xs font-semibold ${paymentMethod === "moov_money" ? "border-foreground bg-surface-secondary" : "border-border"}`}>Moov Money</button>
+                  )}
                 </div>
               </div>
               <button disabled={saving || !chosenType || chosenType.available < 1} className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-foreground px-4 py-3.5 text-sm font-semibold text-background disabled:opacity-40">
@@ -262,7 +273,7 @@ export default function PublicEventPurchasePage() {
                     </p>
                     <div className="mt-3 rounded-lg border border-border bg-background p-3">
                       <p className="text-[10px] uppercase tracking-wide text-muted">Numéro destinataire</p>
-                      <p className="mt-1 text-lg font-semibold">{order.order.payment_method === "airtel_money" ? event.airtel_money_number : event.moov_money_number || "À confirmer avec l'organisateur"}</p>
+                      <p className="mt-1 text-lg font-semibold">{paymentNumber || "Le numéro de paiement n'est pas configuré. Contacte l'organisateur."}</p>
                     </div>
                     {event.payment_instructions && <p className="mt-3 whitespace-pre-wrap text-xs leading-5 text-muted">{event.payment_instructions}</p>}
                   </div>
