@@ -152,6 +152,7 @@ export default function OriaCommercePage() {
   const [canLoadMore, setCanLoadMore] = useState(false);
   const [showCreateCustomer, setShowCreateCustomer] = useState(false);
   const [showCreateBusiness, setShowCreateBusiness] = useState(false);
+  const [showEditCustomer, setShowEditCustomer] = useState(false);
 
   const [newBusiness, setNewBusiness] = useState({
     name: "",
@@ -164,6 +165,11 @@ export default function OriaCommercePage() {
     company_name: "",
     notes: "",
     source_channel: "manual" as Channel,
+  });
+  const [editCustomer, setEditCustomer] = useState({
+    display_name: "",
+    company_name: "",
+    notes: "",
   });
   const [newIdentity, setNewIdentity] = useState({
     channel: "whatsapp" as Channel,
@@ -405,6 +411,40 @@ export default function OriaCommercePage() {
     }
   }
 
+  function openCustomerEditor() {
+    if (!detail) return;
+    setEditCustomer({
+      display_name: detail.customer.display_name,
+      company_name: detail.customer.company_name || "",
+      notes: detail.customer.notes || "",
+    });
+    setShowEditCustomer(true);
+  }
+
+  async function saveCustomerEdits(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!businessId || !selectedCustomerId) return;
+    setSaving(true);
+    setError("");
+    try {
+      await api(`/commerce/businesses/${businessId}/customers/${selectedCustomerId}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          display_name: editCustomer.display_name,
+          company_name: editCustomer.company_name.trim() || null,
+          notes: editCustomer.notes.trim() || null,
+        }),
+      });
+      setShowEditCustomer(false);
+      setNotice("Fiche client mise à jour.");
+      await refreshCurrentCustomer();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de mettre à jour la fiche client.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   function submitSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setOffset(0);
@@ -579,6 +619,9 @@ export default function OriaCommercePage() {
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
+                        {canWrite && (
+                          <button type="button" onClick={openCustomerEditor} className="rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary">Modifier</button>
+                        )}
                         <select disabled={!canWrite || saving} value={detail.customer.status} onChange={event => void updateStatus(event.target.value as CustomerStatus)} className="rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold">
                           {Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                         </select>
@@ -622,7 +665,7 @@ export default function OriaCommercePage() {
                         <select value={newIdentity.identity_type} onChange={event => setNewIdentity(value => ({ ...value, identity_type: event.target.value as IdentityType }))} className="min-w-0 rounded-lg border border-border bg-background px-2.5 py-2 text-xs">
                           <option value="phone">Téléphone</option><option value="email">E-mail</option><option value="handle">Identifiant / @</option><option value="external_id">ID externe</option>
                         </select>
-                        <input required maxLength={320} value={newIdentity.value} onChange={event => setNewIdentity(value => ({ ...value, value: event.target.value }))} placeholder="Valeur de la coordonnée" className="min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-xs" />
+                        <input required maxLength={320} value={newIdentity.value} onChange={event => setNewIdentity(value => ({ ...value, value: event.target.value }))} placeholder={newIdentity.identity_type === "phone" ? "+24106000000" : newIdentity.identity_type === "email" ? "contact@entreprise.ga" : newIdentity.identity_type === "handle" ? "@compte" : "Identifiant externe"} className="min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-xs" />
                         <button disabled={saving} type="submit" className="inline-flex items-center justify-center gap-1 rounded-lg bg-foreground px-3 py-2 text-xs font-semibold text-background disabled:opacity-50"><Plus size={13} />Ajouter</button>
                         <label className="flex items-center gap-2 text-[11px] text-muted sm:col-span-4"><input type="checkbox" checked={newIdentity.is_primary} onChange={event => setNewIdentity(value => ({ ...value, is_primary: event.target.checked }))} />Définir comme coordonnée principale de ce type</label>
                       </form>
@@ -709,6 +752,32 @@ export default function OriaCommercePage() {
             <div className="mt-6 flex justify-end gap-2">
               <button type="button" onClick={() => setShowCreateBusiness(false)} className="rounded-xl border border-border px-4 py-2.5 text-xs font-semibold">Annuler</button>
               <button disabled={saving || !newBusiness.name.trim()} type="submit" className="inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-50">{saving ? <LoaderCircle size={14} className="animate-spin" /> : <Plus size={14} />}Créer l&apos;entreprise</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {showEditCustomer && detail && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setShowEditCustomer(false); }}>
+          <form onSubmit={saveCustomerEdits} className="my-auto w-full max-w-lg rounded-2xl border border-border bg-surface p-5 shadow-2xl sm:p-7">
+            <div className="mb-5 flex items-start justify-between gap-3">
+              <div><h2 className="text-lg font-semibold">Modifier la fiche client</h2><p className="mt-1 text-xs text-muted">{detail.customer.display_name}</p></div>
+              <button type="button" onClick={() => setShowEditCustomer(false)} aria-label="Fermer" className="rounded-lg p-1 hover:bg-surface-secondary"><X size={18} /></button>
+            </div>
+            <div className="grid gap-4">
+              <label className="grid gap-1.5 text-xs font-semibold">Nom du client
+                <input required minLength={1} maxLength={160} value={editCustomer.display_name} onChange={event => setEditCustomer(value => ({ ...value, display_name: event.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+              </label>
+              <label className="grid gap-1.5 text-xs font-semibold">Entreprise
+                <input maxLength={180} value={editCustomer.company_name} onChange={event => setEditCustomer(value => ({ ...value, company_name: event.target.value }))} placeholder="Société ou organisation" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+              </label>
+              <label className="grid gap-1.5 text-xs font-semibold">Notes
+                <textarea rows={4} maxLength={4000} value={editCustomer.notes} onChange={event => setEditCustomer(value => ({ ...value, notes: event.target.value }))} placeholder="Contexte, besoins, préférences…" className="resize-y rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+              </label>
+            </div>
+            <div className="mt-6 flex justify-end gap-2">
+              <button type="button" onClick={() => setShowEditCustomer(false)} className="rounded-xl border border-border px-4 py-2.5 text-xs font-semibold">Annuler</button>
+              <button disabled={saving || !editCustomer.display_name.trim()} type="submit" className="inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-50">{saving ? <LoaderCircle size={14} className="animate-spin" /> : <Check size={14} />}Enregistrer</button>
             </div>
           </form>
         </div>
