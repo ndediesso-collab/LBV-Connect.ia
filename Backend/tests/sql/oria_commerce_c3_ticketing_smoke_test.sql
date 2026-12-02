@@ -127,6 +127,10 @@ begin
     if v_public_event ? 'created_by_user_id' or v_public_event ? 'business_id' then
         raise exception 'Public event response must not expose internal user/business IDs';
     end if;
+    if (v_public_event -> 'ticket_types' -> 0) ? 'business_id'
+       or (v_public_event -> 'ticket_types' -> 0) ? 'event_id' then
+        raise exception 'Public ticket types must not expose internal tenant/event IDs';
+    end if;
 
     select public.oria_commerce_public_order_create_v1(
         'c3-ticketing-smoke', v_type_id, 2, 'Jean-Marc Moussavou',
@@ -138,6 +142,9 @@ begin
     end if;
     if v_order ? 'access_token_sha256' then
         raise exception 'Public checkout response must not expose access-token hash';
+    end if;
+    if v_order ? 'business_id' or v_order ? 'event_id' or v_order ? 'customer_id' then
+        raise exception 'Public checkout response must not expose internal record relationships';
     end if;
     if (v_order ->> 'total_amount')::bigint <> 7000 then
         raise exception 'Ticket total must be unit price times quantity';
@@ -154,6 +161,9 @@ begin
     end if;
     if v_submitted ? 'access_token_sha256' then
         raise exception 'Payment submission response must not expose access-token hash';
+    end if;
+    if v_submitted ? 'business_id' or v_submitted ? 'event_id' or v_submitted ? 'customer_id' then
+        raise exception 'Payment submission response must not expose internal record relationships';
     end if;
 
     select public.oria_commerce_order_validate_payment_v1(
