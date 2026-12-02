@@ -549,7 +549,7 @@ def send_visitor_message(
         collection_instructions=str(assistant.get("collection_instructions") or ""),
     )
     trusted_phone = str(trusted_visitor_phone or "").strip()
-    if trusted_phone and re.fullmatch(r"\\+[1-9][0-9]{7,14}", trusted_phone):
+    if trusted_phone and re.fullmatch(r"\+[1-9][0-9]{7,14}", trusted_phone):
         system_instructions += (
             "\\n\\nContexte de canal fiable : le client écrit depuis le numéro WhatsApp "
             + trusted_phone
@@ -646,7 +646,7 @@ def send_visitor_message(
             message=clean_message, history=history,
         )
         extraction_history = [*history, {"role": "user", "content": clean_message}]
-        if trusted_phone and re.fullmatch(r"\\+[1-9][0-9]{7,14}", trusted_phone):
+        if trusted_phone and re.fullmatch(r"\+[1-9][0-9]{7,14}", trusted_phone):
             # The sender identity is supplied by Meta's signed webhook, not inferred
             # by the model. Include it only in draft validation context.
             extraction_history.append({
