@@ -87,7 +87,9 @@ def test_c1_http_supabase_lifecycle_uses_dedicated_test_accounts(monkeypatch):
     from supabase import create_client
 
     from app.route import oria_commerce as commerce_routes
+    from app.route import oria_commerce_customers as customer_routes
     from app.services.oria_commerce_service import OriaCommerceService
+    from app.services.oria_commerce_customers_service import OriaCommerceCustomerService
 
     test_supabase = create_client(
         test_url,
@@ -116,8 +118,15 @@ def test_c1_http_supabase_lifecycle_uses_dedicated_test_accounts(monkeypatch):
 
     monkeypatch.setattr(commerce_routes, "supabase", test_supabase)
     monkeypatch.setattr(commerce_routes, "commerce_service", OriaCommerceService(test_supabase))
+    monkeypatch.setattr(customer_routes, "supabase", test_supabase)
+    monkeypatch.setattr(
+        customer_routes,
+        "customer_service",
+        OriaCommerceCustomerService(test_supabase),
+    )
     app = FastAPI()
     app.include_router(commerce_routes.router)
+    app.include_router(customer_routes.router)
 
     owner_headers = {
         "Authorization": "Bearer " + config["ORIA_COMMERCE_TEST_OWNER_ACCESS_TOKEN"]
@@ -207,6 +216,111 @@ def test_c1_http_supabase_lifecycle_uses_dedicated_test_accounts(monkeypatch):
         _expect_status(demoted, 200)
         assert demoted.json()["role"] == "reader"
 
+        # C2: create and read a CRM customer with channel-specific identities.
+        created_customer = http.post(
+            f"/commerce/businesses/{business_id}/customers",
+            headers=owner_headers,
+            json={
+                "display_name": "ORIA C2 TEST " + uuid4().hex,
+                "company_name": "Atelier de test",
+                "notes": "Client créé par le test HTTP isolé",
+                "source_channel": "web",
+            },
+        )
+        _expect_status(created_customer, 201)
+        customer = created_customer.json()["customer"]
+        customer_id = str(UUID(customer["id"]))
+        assert customer["business_id"] == business_id
+        assert customer["status"] == "lead"
+
+        for channel in ("whatsapp", "instagram"):
+            identity = http.post(
+                f"/commerce/businesses/{business_id}/customers/{customer_id}/identities",
+                headers=owner_headers,
+                json={
+                    "channel": channel,
+                    "identity_type": "phone",
+                    "value": "+24106000010",
+                    "is_primary": channel == "whatsapp",
+                },
+            )
+            _expect_status(identity, 201)
+            assert identity.json()["identity"]["channel"] == channel
+
+        email_identity = http.post(
+            f"/commerce/businesses/{business_id}/customers/{customer_id}/identities",
+            headers=owner_headers,
+            json={
+                "channel": "web",
+                "identity_type": "email",
+                "value": "Client.C2@example.com",
+                "is_primary": True,
+            },
+        )
+        _expect_status(email_identity, 201)
+        assert email_identity.json()["identity"]["value_normalized"] == "client.c2@example.com"
+
+        customer_detail = http.get(
+            f"/commerce/businesses/{business_id}/customers/{customer_id}",
+            headers=owner_headers,
+        )
+        _expect_status(customer_detail, 200)
+        identities = customer_detail.json()["identities"]
+        assert len(identities) == 3
+        assert {row["channel"] for row in identities} == {"whatsapp", "instagram", "web"}
+
+        customer_search = http.get(
+            f"/commerce/businesses/{business_id}/customers",
+            headers=owner_headers,
+            params={"search": "+24106000010", "status": "lead"},
+        )
+        _expect_status(customer_search, 200)
+        assert any(row["id"] == customer_id for row in customer_search.json()["customers"])
+
+        activity = http.post(
+            f"/commerce/businesses/{business_id}/customers/{customer_id}/activities",
+            headers=owner_headers,
+            json={
+                "activity_type": "message",
+                "channel": "whatsapp",
+                "direction": "inbound",
+                "subject": "Demande de tarif",
+                "content": "Bonjour, pouvez-vous m'envoyer votre catalogue ?",
+                "occurred_at": "2026-12-02T11:30:00+01:00",
+            },
+        )
+        _expect_status(activity, 201)
+        assert activity.json()["activity"]["direction"] == "inbound"
+
+        status_update = http.patch(
+            f"/commerce/businesses/{business_id}/customers/{customer_id}",
+            headers=owner_headers,
+            json={"status": "customer"},
+        )
+        _expect_status(status_update, 200)
+        assert status_update.json()["customer"]["status"] == "customer"
+
+        timeline = http.get(
+            f"/commerce/businesses/{business_id}/customers/{customer_id}/activities",
+            headers=owner_headers,
+        )
+        _expect_status(timeline, 200)
+        assert len(timeline.json()["activities"]) == 3
+
+        reader_customers = http.get(
+            f"/commerce/businesses/{business_id}/customers",
+            headers=invitee_headers,
+        )
+        _expect_status(reader_customers, 200)
+        assert any(row["id"] == customer_id for row in reader_customers.json()["customers"])
+
+        reader_write = http.post(
+            f"/commerce/businesses/{business_id}/customers",
+            headers=invitee_headers,
+            json={"display_name": "Reader forbidden write", "source_channel": "manual"},
+        )
+        _expect_status(reader_write, 403)
+
         pending_for_revocation = http.post(
             f"/commerce/businesses/{business_id}/invitations",
             headers=owner_headers,
@@ -243,6 +357,18 @@ def test_c1_http_supabase_lifecycle_uses_dedicated_test_accounts(monkeypatch):
         )
         _expect_status(archived, 200)
         assert archived.json()["archived_at"] is not None
+
+        archived_customer_write = http.post(
+            f"/commerce/businesses/{business_id}/customers/{customer_id}/activities",
+            headers=owner_headers,
+            json={
+                "activity_type": "note",
+                "direction": "internal",
+                "subject": "Should fail",
+                "content": "Archived business is read-only",
+            },
+        )
+        _expect_status(archived_customer_write, 409)
 
         # SQLSTATE 55000 (archived business) maps to HTTP 409; P0002 maps to 404.
         archived_invite = http.post(
