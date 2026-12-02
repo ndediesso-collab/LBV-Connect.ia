@@ -76,3 +76,8 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_commerce_c2_customers.sql
+
+      - name: Run CRM runtime, tenant-isolation and ACL smoke tests
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_commerce_c2_smoke_test.sql
