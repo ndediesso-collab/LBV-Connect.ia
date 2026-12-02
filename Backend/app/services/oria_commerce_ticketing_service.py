@@ -1,0 +1,250 @@
+"""ORIA Commerce C3 ticketing service.
+
+One transaction engine serves dashboard sales, public checkout and future assistant sales.
+Payments are manually verified in this MVP; no provider API is called here.
+"""
+from __future__ import annotations
+
+import hashlib
+import re
+import secrets
+import unicodedata
+from datetime import datetime
+from typing import Any, Mapping
+from urllib.parse import quote
+from uuid import UUID
+
+from app.services.oria_commerce_service import CommerceError
+
+
+PAYMENT_METHODS = {"airtel_money", "moov_money", "cash", "other"}
+ONLINE_PAYMENT_METHODS = {"airtel_money", "moov_money"}
+
+
+def _uuid(value: object, field: str) -> str:
+    try:
+        return str(UUID(str(value)))
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise CommerceError(422, f"Identifiant {field} invalide.") from exc
+
+
+def _iso(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise CommerceError(422, "Les dates doivent inclure un fuseau horaire.")
+        return value.isoformat()
+    return str(value)
+
+
+def _slug(value: str) -> str:
+    normalized = unicodedata.normalize("NFKD", value)
+    ascii_value = normalized.encode("ascii", "ignore").decode("ascii").lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_value).strip("-")
+    slug = slug[:72].strip("-") or "evenement"
+    return f"{slug}-{secrets.token_hex(4)}"
+
+
+def _token() -> tuple[str, str]:
+    raw = secrets.token_urlsafe(32)
+    return raw, hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _hash_token(value: str) -> str:
+    if not value or len(value) > 256:
+        raise CommerceError(422, "Lien de commande invalide.")
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+class OriaCommerceTicketingService:
+    """Business-scoped ticketing through private SECURITY DEFINER RPCs."""
+
+    def __init__(self, supabase_service_client: Any):
+        self.client = supabase_service_client
+
+    def _rpc(self, name: str, params: dict[str, Any]) -> Any:
+        try:
+            response = self.client.rpc(name, params).execute()
+            data = getattr(response, "data", None)
+        except Exception as exc:
+            code = str(getattr(exc, "code", ""))
+            if code == "42501":
+                raise CommerceError(403, "Accès refusé à cette entreprise ou opération.") from exc
+            if code in {"P0002", "23503"}:
+                raise CommerceError(404, "Ressource de billetterie introuvable.") from exc
+            if code in {"23505", "55000"}:
+                raise CommerceError(409, "Cette opération est en conflit avec l'état actuel de la vente.") from exc
+            if code in {"22023", "22001", "23502", "23514"}:
+                raise CommerceError(422, "Les informations de billetterie fournies sont invalides.") from exc
+            raise CommerceError(503, "Le service de billetterie est temporairement indisponible.") from exc
+        if data is None:
+            raise CommerceError(503, "Réponse Supabase invalide pour la billetterie.")
+        return data
+
+    def _object(self, name: str, params: dict[str, Any]) -> dict[str, Any]:
+        data = self._rpc(name, params)
+        if isinstance(data, list) and len(data) == 1:
+            data = data[0]
+        if not isinstance(data, dict):
+            raise CommerceError(503, "Réponse objet de billetterie invalide.")
+        return data
+
+    def _list(self, name: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        data = self._rpc(name, params)
+        if not isinstance(data, list) or any(not isinstance(item, dict) for item in data):
+            raise CommerceError(503, "Réponse de liste de billetterie invalide.")
+        return data
+
+    def create_event(self, user_id: str, business_id: str, fields: Mapping[str, Any]) -> dict[str, Any]:
+        title = str(fields.get("title", "")).strip()
+        if not title:
+            raise CommerceError(422, "Le nom de l'événement est obligatoire.")
+        return self._object("oria_commerce_event_create_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_business_id": _uuid(business_id, "entreprise"),
+            "p_slug": _slug(title),
+            "p_title": title,
+            "p_description": fields.get("description") or None,
+            "p_venue": str(fields.get("venue", "")).strip(),
+            "p_starts_at": _iso(fields.get("starts_at")),
+            "p_ends_at": _iso(fields.get("ends_at")),
+            "p_sales_open_at": _iso(fields.get("sales_open_at")),
+            "p_sales_close_at": _iso(fields.get("sales_close_at")),
+            "p_airtel_money_number": fields.get("airtel_money_number") or None,
+            "p_moov_money_number": fields.get("moov_money_number") or None,
+            "p_payment_instructions": fields.get("payment_instructions") or None,
+        })
+
+    def list_events(self, user_id: str, business_id: str) -> list[dict[str, Any]]:
+        return self._list("oria_commerce_event_list_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_business_id": _uuid(business_id, "entreprise"),
+        })
+
+    def update_event(self, user_id: str, event_id: str, fields: Mapping[str, Any]) -> dict[str, Any]:
+        return self._object("oria_commerce_event_update_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_event_id": _uuid(event_id, "événement"),
+            "p_title": str(fields.get("title", "")).strip(),
+            "p_description": fields.get("description") or None,
+            "p_venue": str(fields.get("venue", "")).strip(),
+            "p_starts_at": _iso(fields.get("starts_at")),
+            "p_ends_at": _iso(fields.get("ends_at")),
+            "p_sales_open_at": _iso(fields.get("sales_open_at")),
+            "p_sales_close_at": _iso(fields.get("sales_close_at")),
+            "p_airtel_money_number": fields.get("airtel_money_number") or None,
+            "p_moov_money_number": fields.get("moov_money_number") or None,
+            "p_payment_instructions": fields.get("payment_instructions") or None,
+        })
+
+    def set_event_status(self, user_id: str, event_id: str, status: str) -> dict[str, Any]:
+        if status not in {"draft", "published", "cancelled", "completed"}:
+            raise CommerceError(422, "Statut d'événement invalide.")
+        return self._object("oria_commerce_event_set_status_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_event_id": _uuid(event_id, "événement"),
+            "p_status": status,
+        })
+
+    def create_ticket_type(self, user_id: str, event_id: str, fields: Mapping[str, Any]) -> dict[str, Any]:
+        return self._object("oria_commerce_ticket_type_create_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_event_id": _uuid(event_id, "événement"),
+            "p_name": str(fields.get("name", "")).strip(),
+            "p_description": fields.get("description") or None,
+            "p_unit_price": int(fields.get("unit_price", -1)),
+            "p_quantity_total": int(fields.get("quantity_total", 0)),
+        })
+
+    def list_ticket_types(self, user_id: str, event_id: str) -> list[dict[str, Any]]:
+        return self._list("oria_commerce_ticket_types_list_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_event_id": _uuid(event_id, "événement"),
+        })
+
+    def get_public_event(self, slug: str) -> dict[str, Any]:
+        if not re.fullmatch(r"[a-z0-9-]{3,100}", slug or ""):
+            raise CommerceError(404, "Événement introuvable.")
+        return self._object("oria_commerce_event_public_get_v1", {"p_slug": slug})
+
+    def create_public_order(self, slug: str, fields: Mapping[str, Any]) -> dict[str, Any]:
+        method = fields.get("payment_method")
+        if method not in ONLINE_PAYMENT_METHODS:
+            raise CommerceError(422, "Choisis Airtel Money ou Moov Money.")
+        raw_token, token_hash = _token()
+        order = self._object("oria_commerce_public_order_create_v1", {
+            "p_slug": slug,
+            "p_ticket_type_id": _uuid(fields.get("ticket_type_id"), "catégorie de billet"),
+            "p_quantity": int(fields.get("quantity", 0)),
+            "p_buyer_name": str(fields.get("buyer_name", "")).strip(),
+            "p_buyer_phone": str(fields.get("buyer_phone", "")).strip(),
+            "p_buyer_email": str(fields.get("buyer_email", "")).strip() or None,
+            "p_payment_method": method,
+            "p_access_token_sha256": token_hash,
+        })
+        return {"order": order, "access_token": raw_token}
+
+    def submit_public_payment(self, access_token: str, payment_reference: str, payer_phone: str | None) -> dict[str, Any]:
+        return self._object("oria_commerce_public_order_submit_payment_v1", {
+            "p_access_token_sha256": _hash_token(access_token),
+            "p_payment_reference": payment_reference.strip(),
+            "p_payer_phone": payer_phone.strip() if payer_phone else None,
+        })
+
+    def get_public_order(self, access_token: str) -> dict[str, Any]:
+        return self._object("oria_commerce_public_order_get_v1", {
+            "p_access_token_sha256": _hash_token(access_token),
+        })
+
+    def list_orders(self, user_id: str, event_id: str) -> list[dict[str, Any]]:
+        return self._list("oria_commerce_order_list_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_event_id": _uuid(event_id, "événement"),
+        })
+
+    def create_manual_order(self, user_id: str, event_id: str, fields: Mapping[str, Any]) -> dict[str, Any]:
+        method = fields.get("payment_method")
+        if method not in PAYMENT_METHODS:
+            raise CommerceError(422, "Moyen de paiement invalide.")
+        order = self._object("oria_commerce_order_create_manual_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_event_id": _uuid(event_id, "événement"),
+            "p_ticket_type_id": _uuid(fields.get("ticket_type_id"), "catégorie de billet"),
+            "p_quantity": int(fields.get("quantity", 0)),
+            "p_buyer_name": str(fields.get("buyer_name", "")).strip(),
+            "p_buyer_phone": str(fields.get("buyer_phone", "")).strip(),
+            "p_payment_method": method,
+            "p_payment_note": fields.get("payment_note") or None,
+        })
+        if method == "cash":
+            return self.validate_payment(user_id, order["id"], "Paiement en espèces reçu.")
+        return order
+
+    def validate_payment(self, user_id: str, order_id: str, note: str | None = None) -> dict[str, Any]:
+        return self._object("oria_commerce_order_validate_payment_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_order_id": _uuid(order_id, "commande"),
+            "p_payment_note": note,
+        })
+
+    def checkin(self, user_id: str, event_id: str, qr_token: str) -> dict[str, Any]:
+        try:
+            token = str(UUID(qr_token))
+        except (TypeError, ValueError, AttributeError) as exc:
+            raise CommerceError(422, "Code QR invalide.") from exc
+        return self._object("oria_commerce_ticket_checkin_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_event_id": _uuid(event_id, "événement"),
+            "p_qr_token": token,
+        })
+
+    @staticmethod
+    def whatsapp_confirmation_url(phone: str, event_title: str, reference: str, total: int, currency: str) -> str:
+        digits = re.sub(r"\D", "", phone or "")
+        message = (
+            f"Bonjour ! Votre paiement pour {event_title} est confirmé. "
+            f"Commande {reference} — {total} {currency}. "
+            "Votre billet électronique est prêt."
+        )
+        return f"https://wa.me/{digits}?text={quote(message)}"
