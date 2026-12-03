@@ -741,7 +741,8 @@ declare
     v_content text;
 begin
     if new.payment_status='payment_submitted'
-       and (old.payment_status is distinct from new.payment_status
+       and (tg_op='INSERT'
+            or old.payment_status is distinct from new.payment_status
             or old.payer_name is distinct from new.payer_name
             or old.payer_phone is distinct from new.payer_phone) then
         select b.owner_user_id into v_owner
@@ -769,7 +770,8 @@ begin
         end if;
     end if;
 
-    if new.payment_status='paid' and old.payment_status is distinct from new.payment_status
+    if new.payment_status='paid'
+       and (tg_op='INSERT' or old.payment_status is distinct from new.payment_status)
        and new.customer_id is not null then
         v_subject:='Paiement de billets confirmé';
         v_content:=format(
@@ -799,7 +801,7 @@ $function$;
 
 drop trigger if exists oria_commerce_ticket_payment_activity on public.oria_commerce_ticket_orders;
 create trigger oria_commerce_ticket_payment_activity
-after update of payment_status,payer_name,payer_phone on public.oria_commerce_ticket_orders
+after insert or update on public.oria_commerce_ticket_orders
 for each row execute function public.oria_commerce_ticket_payment_activity_trigger_v1();
 
 revoke all on function public.oria_commerce_ticket_order_crm_sync_trigger_v1()
@@ -1352,5 +1354,107 @@ revoke all on function public.oria_commerce_assistant_ticket_orders_list_v1(uuid
     from public,anon,authenticated;
 grant execute on function public.oria_commerce_assistant_ticket_orders_list_v1(uuid,uuid,text)
     to service_role;
+
+-- Manual / event-team sales use the same CRM identity resolver and the same
+-- payer-name/phone requirement as public checkout. New Mobile Money orders no
+-- longer store free-form transaction references.
+create or replace function public.oria_commerce_order_create_manual_v2(
+    p_user_id uuid,
+    p_event_id uuid,
+    p_ticket_type_id uuid,
+    p_quantity integer,
+    p_buyer_name text,
+    p_buyer_phone text,
+    p_payment_method text,
+    p_payer_name text,
+    p_payer_phone text,
+    p_payment_note text
+) returns jsonb
+language plpgsql
+security definer
+set search_path=pg_catalog,public
+as $function$
+declare
+    v_event public.oria_commerce_events%rowtype;
+    v_type public.oria_commerce_ticket_types%rowtype;
+    v_order public.oria_commerce_ticket_orders%rowtype;
+    v_role text;
+    v_reserved bigint;
+    v_customer_id uuid;
+    v_is_mobile_money boolean;
+begin
+    select * into v_event from public.oria_commerce_events e where e.id=p_event_id for update;
+    if not found then raise exception 'Commerce event not found' using errcode='P0002'; end if;
+
+    select m.role into v_role from public.oria_commerce_members m
+     where m.business_id=v_event.business_id and m.user_id=p_user_id and m.status='active'
+     for update;
+    if not found or v_role not in ('owner','admin','operator') then
+        raise exception 'Commerce write membership required' using errcode='42501';
+    end if;
+    if v_event.status not in ('draft','published') then
+        raise exception 'Event not available for sales' using errcode='55000';
+    end if;
+
+    select * into v_type from public.oria_commerce_ticket_types t
+     where t.id=p_ticket_type_id and t.event_id=p_event_id
+       and t.business_id=v_event.business_id and t.is_active=true
+     for update;
+    if not found then raise exception 'Ticket type not found' using errcode='P0002'; end if;
+
+    v_is_mobile_money:=p_payment_method in ('airtel_money','moov_money');
+    if p_quantity is null or p_quantity not between 1 and 8
+       or p_buyer_name is null or char_length(btrim(p_buyer_name)) not between 1 and 160
+       or p_buyer_phone is null or p_buyer_phone !~ '^[+][1-9][0-9]{7,14}$'
+       or p_payment_method not in ('airtel_money','moov_money','cash','other')
+       or (v_is_mobile_money and (
+            p_payer_name is null or char_length(btrim(p_payer_name)) not between 2 and 160
+            or p_payer_phone is null or p_payer_phone !~ '^[+][1-9][0-9]{7,14}$'
+       ))
+       or (p_payment_note is not null and char_length(p_payment_note)>1000) then
+        raise exception 'Invalid manual order details; Mobile Money payer name and phone are required'
+            using errcode='22023';
+    end if;
+
+    select coalesce(sum(o.quantity),0) into v_reserved
+      from public.oria_commerce_ticket_orders o
+     where o.ticket_type_id=v_type.id
+       and o.payment_status in ('pending_payment','payment_submitted','paid')
+       and (o.payment_status='paid' or o.expires_at>now());
+    if v_reserved+p_quantity>v_type.quantity_total then
+        raise exception 'Not enough tickets available' using errcode='22023';
+    end if;
+
+    v_customer_id:=public.oria_commerce_customer_resolve_identity_internal_v1(
+        v_event.business_id,null,'manual','phone',btrim(p_buyer_phone),btrim(p_buyer_name),p_user_id
+    );
+
+    insert into public.oria_commerce_ticket_orders (
+        business_id,event_id,ticket_type_id,customer_id,reference,buyer_name,buyer_phone,
+        quantity,unit_price,total_amount,currency,payment_method,payment_status,
+        payer_name,payer_phone,payment_reference,payment_note,source,created_by_user_id,expires_at
+    ) values (
+        v_event.business_id,v_event.id,v_type.id,v_customer_id,
+        'EVT-'||upper(substr(replace(gen_random_uuid()::text,'-',''),1,10)),
+        btrim(p_buyer_name),btrim(p_buyer_phone),
+        p_quantity,v_type.unit_price,v_type.unit_price*p_quantity,v_event.currency,
+        p_payment_method,
+        case when v_is_mobile_money then 'payment_submitted' else 'pending_payment' end,
+        case when v_is_mobile_money then btrim(p_payer_name) else null end,
+        case when v_is_mobile_money then btrim(p_payer_phone) else null end,
+        null,nullif(btrim(coalesce(p_payment_note,'')),''),
+        'manual',p_user_id,now()+interval '24 hours'
+    ) returning * into v_order;
+
+    return (to_jsonb(v_order)-ARRAY['access_token_sha256'])
+        || jsonb_build_object('ticket_type_name',v_type.name,'event_title',v_event.title);
+end;
+$function$;
+
+revoke all on function public.oria_commerce_order_create_manual_v2(uuid,uuid,uuid,integer,text,text,text,text,text,text)
+    from public,anon,authenticated;
+grant execute on function public.oria_commerce_order_create_manual_v2(uuid,uuid,uuid,integer,text,text,text,text,text,text)
+    to service_role;
+
 
 commit;
