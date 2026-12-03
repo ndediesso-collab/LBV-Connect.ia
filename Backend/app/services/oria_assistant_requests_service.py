@@ -118,7 +118,9 @@ def confirm_visitor_request(
             )
             message = (
                 f"Votre demande est déjà enregistrée dans l'espace professionnel de {assistant['name']}. "
-                "L'entreprise pourra vous recontacter."
+                "Elle ne sera pas traitée automatiquement : le marchand doit vérifier et valider votre demande. "
+                "Si un ticket ou un reçu est prévu, il ne sera généré et publié dans cette boutique qu'après cette validation. "
+                "Vous recevrez un message ici dès que votre document sera disponible pour consultation et téléchargement."
             )
             _queue_request_push(str(conversation["owner_user_id"]), assistant, str(existing["id"]))
             return {"success": True, "request_id": str(existing["id"]), "email_queued": bool(queued), "message": message, "already_created": True}
@@ -182,14 +184,18 @@ def confirm_visitor_request(
     if email_queued:
         message = (
             f"Votre demande est bien enregistrée dans l'espace professionnel de {assistant['name']} "
-            "et mise en file pour notification par e-mail. L'entreprise pourra vous recontacter. "
-            "Elle reste responsable de vérifier et de traiter votre demande."
+            "et mise en file pour notification par e-mail. Elle ne sera pas traitée automatiquement : "
+            "le marchand doit vérifier et valider votre demande. Si un ticket ou un reçu est prévu, "
+            "il ne sera généré et publié dans cette boutique qu'après cette validation. "
+            "Vous recevrez un message ici dès que votre document sera disponible pour consultation et téléchargement."
         )
     else:
         message = (
             f"Votre demande est bien enregistrée dans l'espace professionnel de {assistant['name']}. "
-            "L'entreprise pourra la consulter et vous recontacter. Son adresse e-mail n'étant pas configurée, "
-            "aucune notification e-mail automatique n'a été créée."
+            "Elle ne sera pas traitée automatiquement : le marchand doit vérifier et valider votre demande. "
+            "Si un ticket ou un reçu est prévu, il ne sera généré et publié dans cette boutique qu'après cette validation. "
+            "Vous recevrez un message ici dès que votre document sera disponible pour consultation et téléchargement. "
+            "L'adresse e-mail de l'entreprise n'étant pas configurée, aucune notification e-mail automatique n'a été créée."
         )
     # Message de confirmation système non facturé, conservé dans l'historique.
     try:
