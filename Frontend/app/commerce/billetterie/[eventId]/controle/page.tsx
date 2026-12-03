@@ -63,9 +63,11 @@ export default function TicketCheckinPage() {
         method: "POST",
         body: JSON.stringify({ qr_token: token }),
       });
+      feedbackUntilRef.current = Date.now() + 1500;
       setResult(payload);
       setManualToken("");
     } catch (err) {
+      feedbackUntilRef.current = Date.now() + 2200;
       setError(err instanceof Error ? err.message : "Vérification impossible.");
     } finally {
       processingRef.current = false;
