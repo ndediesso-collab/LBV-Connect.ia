@@ -158,9 +158,12 @@ export default function PublicAssistantPage() {
   const [visitorPushBusy, setVisitorPushBusy] = useState(false);
   const [visitorPushNotice, setVisitorPushNotice] = useState("");
   const [identityRecoveryOpen, setIdentityRecoveryOpen] = useState(false);
-  const [identityRecoveryMode, setIdentityRecoveryMode] = useState<"idle" | "created" | "verify">("idle");
+  const [identityRecoveryMode, setIdentityRecoveryMode] = useState<"idle" | "created" | "verify" | "email">("idle");
   const [identityRecoveryBundle, setIdentityRecoveryBundle] = useState("");
   const [identityRecoveryInput, setIdentityRecoveryInput] = useState("");
+  const [identityRecoveryEmailInput, setIdentityRecoveryEmailInput] = useState("");
+  const [identityRecoveryEmailCode, setIdentityRecoveryEmailCode] = useState("");
+  const [identityRecoveryEmailChallengeId, setIdentityRecoveryEmailChallengeId] = useState("");
   const [identityRecoveryExpiresAt, setIdentityRecoveryExpiresAt] = useState("");
   const [identityRecoveryBusy, setIdentityRecoveryBusy] = useState(false);
   const [identityRecoveryNotice, setIdentityRecoveryNotice] = useState("");
@@ -578,6 +581,26 @@ export default function PublicAssistantPage() {
     }
   };
 
+  const completeIdentityRecovery = async (session: VisitorSession) => {
+    const conversations = await listVisitorConversations(session.visitor_token);
+    const previousConversation = conversations.find(item => item.conversation_id !== session.conversation_id);
+    const restoredSession = previousConversation
+      ? { ...session, conversation_id: previousConversation.conversation_id }
+      : session;
+    await loadMessages(restoredSession);
+    setVisitor(restoredSession);
+    persistVisitorIdentity(restoredSession.visitor_token, restoredSession.conversation_id, conversations);
+    setIdentityRecoveryMode("idle");
+    setIdentityRecoveryInput("");
+    setIdentityRecoveryEmailCode("");
+    setIdentityRecoveryEmailChallengeId("");
+    setIdentityRecoveryNotice(
+      previousConversation
+        ? "Votre fiche et vos anciennes conversations ont été retrouvées. La discussion précédente la plus récente est rouverte."
+        : "Votre fiche client a été retrouvée. ORIA pourra désormais utiliser votre contexte commercial précédent dans cette boutique.",
+    );
+  };
+
   const verifyIdentityRecoveryCode = async () => {
     if (!visitor || identityRecoveryBusy) return;
     const [challengeId = "", recoveryCode = ""] = identityRecoveryInput.trim().split(".");
@@ -597,10 +620,67 @@ export default function PublicAssistantPage() {
           body: JSON.stringify({ challenge_id: challengeId, recovery_code: recoveryCode }),
         },
       );
-      await loadMessages(visitor);
-      setIdentityRecoveryMode("idle");
-      setIdentityRecoveryInput("");
-      setIdentityRecoveryNotice("Votre fiche client a été retrouvée. ORIA pourra désormais utiliser votre contexte commercial précédent dans cette boutique.");
+      await completeIdentityRecovery(visitor);
+    } catch (err) {
+      setIdentityRecoveryError(err instanceof PublicApiError ? err.message : err instanceof Error ? err.message : "Impossible de vérifier ce code.");
+    } finally {
+      setIdentityRecoveryBusy(false);
+    }
+  };
+
+  const startEmailIdentityRecovery = async () => {
+    if (!visitor || identityRecoveryBusy) return;
+    const email = identityRecoveryEmailInput.trim().toLowerCase();
+    if (!email) {
+      setIdentityRecoveryError("Saisissez l'adresse e-mail utilisée lors de vos précédentes discussions.");
+      return;
+    }
+    setIdentityRecoveryBusy(true);
+    setIdentityRecoveryError("");
+    setIdentityRecoveryNotice("");
+    setIdentityRecoveryEmailChallengeId("");
+    setIdentityRecoveryEmailCode("");
+    try {
+      const payload = await fetchPublic(
+        `/assistant/public/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(visitor.conversation_id)}/identity/recovery/email/start`,
+        {
+          method: "POST",
+          headers: { "x-oria-visitor-token": visitor.visitor_token },
+          body: JSON.stringify({ email }),
+        },
+      );
+      const challengeId = String(payload.challenge_id || "");
+      if (!challengeId) throw new Error("La demande de récupération n'a pas pu être initialisée.");
+      setIdentityRecoveryEmailChallengeId(challengeId);
+      setIdentityRecoveryEmailInput(email);
+      setIdentityRecoveryNotice(String(payload.message || "Si cette adresse correspond à une fiche client, un code vient d'être envoyé."));
+    } catch (err) {
+      setIdentityRecoveryError(err instanceof PublicApiError ? err.message : err instanceof Error ? err.message : "Impossible d'envoyer le code de vérification.");
+    } finally {
+      setIdentityRecoveryBusy(false);
+    }
+  };
+
+  const verifyEmailIdentityRecovery = async () => {
+    if (!visitor || identityRecoveryBusy || !identityRecoveryEmailChallengeId) return;
+    const code = identityRecoveryEmailCode.trim();
+    if (!/^\\d{8}$/.test(code)) {
+      setIdentityRecoveryError("Saisissez le code à 8 chiffres reçu par e-mail.");
+      return;
+    }
+    setIdentityRecoveryBusy(true);
+    setIdentityRecoveryError("");
+    setIdentityRecoveryNotice("");
+    try {
+      await fetchPublic(
+        `/assistant/public/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(visitor.conversation_id)}/identity/recovery/email/verify`,
+        {
+          method: "POST",
+          headers: { "x-oria-visitor-token": visitor.visitor_token },
+          body: JSON.stringify({ challenge_id: identityRecoveryEmailChallengeId, code }),
+        },
+      );
+      await completeIdentityRecovery(visitor);
     } catch (err) {
       setIdentityRecoveryError(err instanceof PublicApiError ? err.message : err instanceof Error ? err.message : "Impossible de vérifier ce code.");
     } finally {
@@ -1286,6 +1366,20 @@ export default function PublicAssistantPage() {
                           >
                             J&apos;ai déjà un code
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIdentityRecoveryMode("email");
+                              setIdentityRecoveryError("");
+                              setIdentityRecoveryNotice("");
+                              setIdentityRecoveryEmailChallengeId("");
+                              setIdentityRecoveryEmailCode("");
+                            }}
+                            disabled={identityRecoveryBusy}
+                            className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-[10px] font-semibold text-neutral-700 disabled:opacity-50"
+                          >
+                            J&apos;ai perdu mon ancien appareil
+                          </button>
                         </div>
                         {identityRecoveryMode === "created" && identityRecoveryBundle && (
                           <div className="mt-3 rounded-lg border border-neutral-200 bg-white p-3">
@@ -1321,6 +1415,62 @@ export default function PublicAssistantPage() {
                               Vérifier et retrouver ma fiche
                             </button>
                           </form>
+                        )}
+                        {identityRecoveryMode === "email" && (
+                          <div className="mt-3 rounded-lg border border-neutral-200 bg-white p-3">
+                            {!identityRecoveryEmailChallengeId ? (
+                              <form onSubmit={event => { event.preventDefault(); void startEmailIdentityRecovery(); }} className="flex flex-col gap-2 sm:flex-row">
+                                <input
+                                  type="email"
+                                  value={identityRecoveryEmailInput}
+                                  onChange={event => setIdentityRecoveryEmailInput(event.target.value)}
+                                  maxLength={254}
+                                  autoComplete="email"
+                                  required
+                                  placeholder="Adresse e-mail utilisée auparavant"
+                                  aria-label="Adresse e-mail de récupération"
+                                  className="h-10 min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-3 text-[11px] outline-none focus:border-neutral-500"
+                                />
+                                <button type="submit" disabled={identityRecoveryBusy || !identityRecoveryEmailInput.trim()} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-neutral-950 px-4 text-[10px] font-semibold text-white disabled:opacity-50">
+                                  {identityRecoveryBusy ? <LoaderCircle size={12} className="animate-spin" /> : null}
+                                  Envoyer un code
+                                </button>
+                              </form>
+                            ) : (
+                              <form onSubmit={event => { event.preventDefault(); void verifyEmailIdentityRecovery(); }} className="flex flex-col gap-2 sm:flex-row">
+                                <input
+                                  inputMode="numeric"
+                                  type="text"
+                                  value={identityRecoveryEmailCode}
+                                  onChange={event => setIdentityRecoveryEmailCode(event.target.value.replace(/[^0-9]/g, "").slice(0, 8))}
+                                  maxLength={8}
+                                  autoComplete="one-time-code"
+                                  required
+                                  placeholder="Code reçu par e-mail · 8 chiffres"
+                                  aria-label="Code de récupération reçu par e-mail"
+                                  className="h-10 min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-3 font-mono text-[12px] tracking-[0.2em] outline-none focus:border-neutral-500"
+                                />
+                                <button type="submit" disabled={identityRecoveryBusy || identityRecoveryEmailCode.length !== 8} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-neutral-950 px-4 text-[10px] font-semibold text-white disabled:opacity-50">
+                                  {identityRecoveryBusy ? <LoaderCircle size={12} className="animate-spin" /> : null}
+                                  Vérifier le code
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setIdentityRecoveryEmailChallengeId("");
+                                    setIdentityRecoveryEmailCode("");
+                                    setIdentityRecoveryNotice("");
+                                    setIdentityRecoveryError("");
+                                  }}
+                                  disabled={identityRecoveryBusy}
+                                  className="h-10 rounded-lg border border-neutral-200 px-3 text-[10px] font-semibold text-neutral-700 disabled:opacity-50"
+                                >
+                                  Changer d&apos;adresse
+                                </button>
+                              </form>
+                            )}
+                            <p className="mt-2 text-[10px] leading-4 text-neutral-500">Un code ne sera envoyé que si cette adresse figure déjà dans votre fiche client. Il expire après 10 minutes. Vérifiez aussi vos courriers indésirables.</p>
+                          </div>
                         )}
                         {identityRecoveryNotice && <p className="mt-2 text-[10px] leading-4 text-neutral-600" role="status">{identityRecoveryNotice}</p>}
                         {identityRecoveryError && <p className="mt-2 text-[10px] leading-4 text-red-700" role="alert">{identityRecoveryError}</p>}
