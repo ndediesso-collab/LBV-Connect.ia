@@ -18,6 +18,13 @@ from app.repositories.supabase_credit_repository import SupabaseCreditRepository
 from app.services.oria_assistant_request_protocol import extract_request_draft
 from app.services.oria_assistant_push_service import enqueue_credit_threshold_notifications
 from app.services.oria_assistant_banner_service import public_banner_url
+from app.services.oria_assistant_customer_service import (
+    customer_context_instructions,
+    ensure_visitor_customer,
+    get_visitor_customer_context,
+    previous_customer_history,
+    record_visitor_turn,
+)
 
 from app.services.oria_assistant_provider_adapter import (
     ASSISTANT_HISTORY_LIMIT,
@@ -380,6 +387,11 @@ def start_visitor_conversation(
     }).select("id").execute()
     if _first(response.data) is None:
         raise HTTPException(500, "Impossible de démarrer cette conversation.")
+    try:
+        ensure_visitor_customer(assistant, conversation_id, visitor_token)
+    except Exception:
+        # CRM enrichment is additive: a transient Commerce failure must not prevent a public conversation.
+        logger.exception("ORIA Assistant conversation started but provisional CRM profile creation failed")
     return {"conversation_id": conversation_id, "visitor_token": visitor_token}
 
 
@@ -435,7 +447,7 @@ def visitor_messages(assistant_id: str, conversation_id: str, visitor_token: str
     for run in _rows(settled_runs.data):
         _complete_saved_run(run)
     response = (
-        supabase.table("oria_assistant_messages").select("id,role,content,created_at")
+        supabase.table("oria_assistant_messages").select("id,role,sender_type,content,created_at")
         .eq("conversation_id", conversation_id).order("created_at", desc=True)
         .limit(100).execute()
     )
@@ -478,6 +490,7 @@ def visitor_messages(assistant_id: str, conversation_id: str, visitor_token: str
             messages.append({
                 "id": f"document-{document['id']}",
                 "role": "assistant",
+                "sender_type": "assistant",
                 "content": content,
                 "created_at": document.get("published_at"),
                 "attachments": [{
@@ -567,6 +580,8 @@ def send_visitor_message(
     trusted_visitor_phone: str | None = None,
 ) -> dict[str, Any]:
     conversation = _visitor_conversation(str(assistant["id"]), conversation_id, visitor_token)
+    if conversation.get("human_takeover_active") is True:
+        raise HTTPException(409, "Le propriétaire a pris la main sur cette conversation. Tu recevras sa réponse ici.")
     clean_message = message.strip()
     if not clean_message or len(clean_message) > ASSISTANT_MAX_MESSAGE_CHARS:
         raise HTTPException(422, f"Le message doit contenir entre 1 et {ASSISTANT_MAX_MESSAGE_CHARS} caractères.")
@@ -632,16 +647,29 @@ def send_visitor_message(
     }:
         raise HTTPException(403, "Le modèle Assistant ORIA n'est pas autorisé pour ce pack.")
 
+    customer_context = None
+    try:
+        # Also lazily attach conversations created before the CRM layer was enabled.
+        ensure_visitor_customer(assistant, conversation_id, visitor_token)
+        customer_context = get_visitor_customer_context(assistant, conversation_id, visitor_token)
+    except Exception:
+        # The Assistant remains usable even if the optional CRM read is temporarily unavailable.
+        logger.exception("ORIA Assistant could not load the customer's CRM memory")
+
     history_response = (
         supabase.table("oria_assistant_messages").select("role,content")
         .eq("conversation_id", conversation_id).order("created_at", desc=True)
         .limit(ASSISTANT_HISTORY_LIMIT).execute()
     )
     history_rows = list(reversed(_rows(history_response.data)))
-    history = [
+    current_history = [
         {"role": row["role"], "content": row["content"]}
         for row in history_rows if row.get("role") in {"user", "assistant"}
     ]
+    history = [
+        *previous_customer_history(customer_context),
+        *current_history,
+    ][-ASSISTANT_HISTORY_LIMIT:]
     system_instructions = build_owner_instructions(
         name=str(assistant["name"]),
         description=str(assistant.get("description") or ""),
@@ -651,6 +679,8 @@ def send_visitor_message(
         whatsapp_number=str(assistant.get("whatsapp_number") or ""),
         collection_instructions=str(assistant.get("collection_instructions") or ""),
     )
+    # Customer memory is appended as data context; owner-written preconfiguration is never edited.
+    system_instructions += customer_context_instructions(customer_context)
     trusted_phone = str(trusted_visitor_phone or "").strip()
     if trusted_phone and re.fullmatch(r"\+[1-9][0-9]{7,14}", trusted_phone):
         system_instructions += (
@@ -866,6 +896,20 @@ def send_visitor_message(
         # regenerate: reconciliation can restore the visible transcript.
         _update_run(run_id, {"status": "settled_pending_persist", "error_code": "assistant_message_persist_failed"})
         raise HTTPException(503, "Réponse réglée mais transcript en cours de synchronisation. Ne renvoie pas le même message.") from exc
+
+    try:
+        record_visitor_turn(
+            assistant=assistant,
+            conversation_id=conversation_id,
+            visitor_token=visitor_token,
+            run_id=run_id,
+            visitor_message=clean_message,
+            assistant_message=str(result.get("message") or ""),
+            request_draft=request_draft,
+        )
+    except Exception:
+        # CRM capture runs after the paid answer is safely stored and must never duplicate or block it.
+        logger.exception("ORIA Assistant answer persisted but CRM customer enrichment failed")
 
     return {
         "success": True,
