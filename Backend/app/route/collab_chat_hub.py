@@ -30,6 +30,10 @@ class EditHumanMessage(BaseModel):
     content: str = Field(min_length=1,max_length=4000)
 
 
+class DeleteGroupMessages(BaseModel):
+    message_ids: list[UUID] = Field(min_length=1, max_length=50)
+
+
 @router.get("/boot")
 def boot(workspace_id: UUID, user_id: str|None=Header(None,alias="user-id"),
          authorization: str|None=Header(None,alias="authorization")):
@@ -78,6 +82,23 @@ def send(workspace_id:UUID,room_type:str,room_id:UUID,body:SendMessage,
     if len(body.content)>max_len:
         raise HTTPException(422,"Message trop long.")
     return srv.send(actor,str(workspace_id),room_type,str(room_id),body.content,str(body.client_message_id))
+
+
+@router.delete("/groups/{group_id}")
+def delete_group(workspace_id: UUID, group_id: UUID,
+                 user_id: str|None=Header(None,alias="user-id"),
+                 authorization: str|None=Header(None,alias="authorization")):
+    srv,actor=service(user_id,authorization)
+    return srv.delete_group(actor,str(workspace_id),str(group_id))
+
+
+@router.post("/groups/{group_id}/messages/delete")
+def delete_group_messages(workspace_id: UUID, group_id: UUID, body: DeleteGroupMessages,
+                          user_id: str|None=Header(None,alias="user-id"),
+                          authorization: str|None=Header(None,alias="authorization")):
+    srv,actor=service(user_id,authorization)
+    return srv.delete_messages(actor,str(workspace_id),str(group_id),
+                               [str(item) for item in body.message_ids])
 
 
 @router.patch("/groups/{group_id}/messages/{message_id}")
