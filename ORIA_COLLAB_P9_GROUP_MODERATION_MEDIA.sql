@@ -54,6 +54,39 @@ BEGIN
 END;
 $oria_collab_pack_seats$;
 
+-- Ne pas laisser les salons supprimés occuper les 50 entrées de la liste workspace.
+DO $oria_collab_group_list$
+DECLARE
+  v_oid oid;
+  v_definition text;
+  v_updated text;
+BEGIN
+  SELECT p.oid INTO v_oid
+  FROM pg_catalog.pg_proc p
+  JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = 'public'
+    AND p.proname = 'oria_collab_workspace_groups_v3'
+    AND p.prokind = 'f'
+  LIMIT 1;
+
+  IF v_oid IS NULL THEN
+    RAISE EXCEPTION 'oria_collab_workspace_groups_v3_not_found';
+  END IF;
+
+  v_definition := pg_catalog.pg_get_functiondef(v_oid);
+  v_updated := replace(
+    v_definition,
+    'WHERE g.workspace_id=p_workspace_id AND (',
+    'WHERE g.workspace_id=p_workspace_id AND g.deleted_at IS NULL AND ('
+  );
+  IF v_updated <> v_definition THEN
+    EXECUTE v_updated;
+  ELSIF v_definition NOT LIKE '%g.deleted_at IS NULL%' THEN
+    RAISE EXCEPTION 'oria_collab_group_list_soft_delete_filter_failed';
+  END IF;
+END;
+$oria_collab_group_list$;
+
 ALTER TABLE public.oria_collab_groups
   ADD COLUMN IF NOT EXISTS deleted_at timestamptz,
   ADD COLUMN IF NOT EXISTS deleted_by_user_id uuid;
