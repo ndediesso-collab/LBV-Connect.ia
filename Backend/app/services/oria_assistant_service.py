@@ -219,6 +219,7 @@ def update_owner_assistant(owner_user_id: str, assistant_id: str, payload: Mappi
                 raise HTTPException(exc.status_code, exc.detail) from exc
             if str(context.get("owner_user_id") or "") != str(owner_user_id):
                 raise HTTPException(403, "Seul le propriétaire de l'entreprise Commerce peut l'associer à cet assistant.")
+            data["commerce_business_id"] = str(commerce_business_id)
         else:
             data["commerce_business_id"] = None
     data.update(_clean_assistant_contact_fields(data))
