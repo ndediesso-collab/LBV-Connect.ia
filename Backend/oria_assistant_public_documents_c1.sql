@@ -271,7 +271,9 @@ create or replace function public.oria_commerce_assistant_requests_list_v1(
     p_business_id uuid,
     p_status text default null,
     p_limit integer default 25,
-    p_offset integer default 0
+    p_offset integer default 0,
+    p_search text default null,
+    p_assistant_id uuid default null
 ) returns jsonb
 language plpgsql
 security definer
@@ -296,6 +298,9 @@ begin
     if p_status is not null and p_status not in ('pending', 'new', 'in_progress', 'treated', 'cancelled') then
         raise exception 'Invalid assistant request status' using errcode = '22023';
     end if;
+    if p_search is not null and char_length(btrim(p_search)) > 120 then
+        raise exception 'Assistant request search is too long' using errcode = '22023';
+    end if;
 
     select coalesce(jsonb_agg(to_jsonb(q) order by q.created_at desc, q.id desc), '[]'::jsonb)
       into v_result
@@ -312,6 +317,16 @@ begin
           join public.oria_commerce_customers c
             on c.id = l.customer_id and c.business_id = l.business_id
          where l.business_id = p_business_id
+           and (p_assistant_id is null or l.assistant_id = p_assistant_id)
+           and (
+               nullif(btrim(p_search), '') is null
+               or position(lower(btrim(p_search)) in lower(coalesce(r.customer_name, ''))) > 0
+               or position(lower(btrim(p_search)) in lower(coalesce(r.customer_phone, ''))) > 0
+               or position(lower(btrim(p_search)) in lower(coalesce(r.customer_email, ''))) > 0
+               or position(lower(btrim(p_search)) in lower(coalesce(r.request_type, ''))) > 0
+               or position(lower(btrim(p_search)) in lower(coalesce(r.summary, ''))) > 0
+               or position(lower(btrim(p_search)) in lower(coalesce(r.access_code, ''))) > 0
+           )
            and (
                p_status is null
                or (p_status = 'pending' and r.status in ('new', 'in_progress'))
@@ -330,7 +345,7 @@ revoke all on function public.oria_commerce_assistant_document_publish_v1(uuid,u
     from public, anon, authenticated;
 revoke all on function public.oria_commerce_assistant_document_public_get_v1(uuid,uuid,uuid,text)
     from public, anon, authenticated;
-revoke all on function public.oria_commerce_assistant_requests_list_v1(uuid,uuid,text,integer,integer)
+revoke all on function public.oria_commerce_assistant_requests_list_v1(uuid,uuid,text,integer,integer,text,uuid)
     from public, anon, authenticated;
 
 grant execute on function public.oria_commerce_assistant_request_validate_v1(uuid,uuid,uuid)
@@ -339,7 +354,7 @@ grant execute on function public.oria_commerce_assistant_document_publish_v1(uui
     to service_role;
 grant execute on function public.oria_commerce_assistant_document_public_get_v1(uuid,uuid,uuid,text)
     to service_role;
-grant execute on function public.oria_commerce_assistant_requests_list_v1(uuid,uuid,text,integer,integer)
+grant execute on function public.oria_commerce_assistant_requests_list_v1(uuid,uuid,text,integer,integer,text,uuid)
     to service_role;
 
 comment on table public.oria_commerce_assistant_documents is
