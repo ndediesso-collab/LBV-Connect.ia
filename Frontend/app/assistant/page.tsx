@@ -154,6 +154,8 @@ export default function AssistantWorkspacePage() {
 
   const beginCreate = () => {
     setSelected(null);
+    setBannerError("");
+    setBannerNotice("");
     setEditor(emptyEditor);
     setCreating(true);
     setNotice("");
@@ -162,6 +164,8 @@ export default function AssistantWorkspacePage() {
 
   const openAssistant = (assistant: Assistant) => {
     setSelected(assistant);
+    setBannerError("");
+    setBannerNotice("");
     setCreating(false);
     setEditor({
       name: assistant.name,
@@ -651,7 +655,7 @@ export default function AssistantWorkspacePage() {
                       </div>
                     </>
                   ) : (
-                    <p className="mt-4 rounded-xl bg-surface-secondary p-3 text-xs leading-5 text-muted">Enregistre d'abord l'assistant. Tu pourras ensuite ajouter ou remplacer sa bannière ici.</p>
+                    <p className="mt-4 rounded-xl bg-surface-secondary p-3 text-xs leading-5 text-muted">Enregistre d&apos;abord l&apos;assistant. Tu pourras ensuite ajouter ou remplacer sa bannière ici.</p>
                   )}
                   {bannerError && <p role="alert" className="mt-3 text-xs leading-5 text-red-600">{bannerError}</p>}
                   {bannerNotice && <p role="status" className="mt-3 text-xs leading-5 text-emerald-700">{bannerNotice}</p>}
