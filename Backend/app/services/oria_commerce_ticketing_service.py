@@ -332,7 +332,14 @@ class OriaCommerceTicketingService:
         method = fields.get("payment_method")
         if method not in PAYMENT_METHODS:
             raise CommerceError(422, "Moyen de paiement invalide.")
-        order = self._object("oria_commerce_order_create_manual_v1", {
+        payer_name = str(fields.get("payer_name") or "").strip() or None
+        payer_phone = str(fields.get("payer_phone") or "").strip() or None
+        if method in {"airtel_money", "moov_money"}:
+            if not payer_name or not 2 <= len(payer_name) <= 160:
+                raise CommerceError(422, "Saisis le nom du titulaire du compte Mobile Money.")
+            if not payer_phone or not re.fullmatch(r"\\+[1-9][0-9]{7,14}", payer_phone):
+                raise CommerceError(422, "Saisis le numéro international du compte Mobile Money.")
+        order = self._object("oria_commerce_order_create_manual_v2", {
             "p_user_id": _uuid(user_id, "utilisateur"),
             "p_event_id": _uuid(event_id, "événement"),
             "p_ticket_type_id": _uuid(fields.get("ticket_type_id"), "catégorie de billet"),
@@ -340,6 +347,8 @@ class OriaCommerceTicketingService:
             "p_buyer_name": str(fields.get("buyer_name", "")).strip(),
             "p_buyer_phone": str(fields.get("buyer_phone", "")).strip(),
             "p_payment_method": method,
+            "p_payer_name": payer_name,
+            "p_payer_phone": payer_phone,
             "p_payment_note": fields.get("payment_note") or None,
         })
         if method == "cash":
