@@ -1,0 +1,427 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useParams } from "next/navigation";
+import {
+  ArrowLeft, Check, Clipboard, Download, ExternalLink, LoaderCircle, Plus,
+  ScanLine, Ticket, XCircle,
+} from "lucide-react";
+import { createClient } from "@/lib/supabase/client";
+
+const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
+
+type EventItem = {
+  id: string; slug: string; title: string; description: string | null; venue: string;
+  starts_at: string; ends_at: string | null; status: string; currency: string;
+  airtel_money_number: string | null; moov_money_number: string | null;
+  payment_instructions: string | null;
+};
+type TicketType = { id: string; name: string; description: string | null; unit_price: number; quantity_total: number; sold: number; is_active: boolean };
+type Order = {
+  id: string; reference: string; buyer_name: string; buyer_phone: string; quantity: number;
+  total_amount: number; currency: string; payment_method: string; payment_status: string;
+  payment_reference: string | null; payment_note: string | null; ticket_type_name: string;
+  source: "web" | "assistant" | "manual";
+  tickets: number; created_at: string;
+};
+
+const paymentLabels: Record<string, string> = {
+  airtel_money: "Airtel Money", moov_money: "Moov Money", cash: "Espèces", other: "Autre",
+};
+const statusLabels: Record<string, string> = {
+  pending_payment: "En attente", payment_submitted: "Référence reçue",
+  paid: "Payée", rejected: "Refusée", cancelled: "Annulée",
+  refunded: "Remboursée", expired: "Expirée",
+};
+
+function formatDate(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? value
+    : new Intl.DateTimeFormat("fr-GA", { dateStyle: "medium", timeStyle: "short" }).format(date);
+}
+function money(value: number, currency: string) {
+  return new Intl.NumberFormat("fr-GA").format(value) + " " + currency;
+}
+
+export default function TicketingEventPage() {
+  const params = useParams<{ eventId: string }>();
+  const eventId = params.eventId;
+  const supabase = useMemo(() => createClient(), []);
+  const [event, setEvent] = useState<EventItem | null>(null);
+  const [types, setTypes] = useState<TicketType[]>([]);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [showTypeForm, setShowTypeForm] = useState(false);
+  const [showManualForm, setShowManualForm] = useState(false);
+  const [typeForm, setTypeForm] = useState({ name: "", description: "", unit_price: "4000", quantity_total: "100" });
+  const [saleForm, setSaleForm] = useState({
+    ticket_type_id: "", quantity: "1", buyer_name: "", buyer_phone: "",
+    payment_method: "cash" as "airtel_money" | "moov_money" | "cash" | "other",
+    payment_note: "",
+  });
+
+  const api = useCallback(async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.access_token) throw new Error("Session ORIA expirée. Reconnecte-toi.");
+    const headers = new Headers(init.headers);
+    headers.set("Content-Type", "application/json");
+    headers.set("Authorization", `Bearer ${session.access_token}`);
+    const response = await fetch(`${API_URL}${path}`, { ...init, headers, cache: "no-store" });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : "Une erreur est survenue.");
+    return payload as T;
+  }, [supabase]);
+
+  const load = useCallback(async () => {
+    if (!eventId) return;
+    setLoading(true);
+    setError("");
+    try {
+      const [eventPayload, typePayload, orderPayload] = await Promise.all([
+        api<{ event: EventItem }>(`/commerce/events/${eventId}`),
+        api<{ ticket_types: TicketType[] }>(`/commerce/events/${eventId}/ticket-types`),
+        api<{ orders: Order[] }>(`/commerce/events/${eventId}/orders`),
+      ]);
+      setEvent(eventPayload.event);
+      setTypes(typePayload.ticket_types || []);
+      setOrders(orderPayload.orders || []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de charger l'événement.");
+    } finally {
+      setLoading(false);
+    }
+  }, [api, eventId]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  async function createTicketType(formEvent: React.FormEvent<HTMLFormElement>) {
+    formEvent.preventDefault();
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await api(`/commerce/events/${eventId}/ticket-types`, {
+        method: "POST",
+        body: JSON.stringify({
+          ...typeForm,
+          unit_price: Number(typeForm.unit_price),
+          quantity_total: Number(typeForm.quantity_total),
+        }),
+      });
+      setShowTypeForm(false);
+      setTypeForm({ name: "", description: "", unit_price: "4000", quantity_total: "100" });
+      setNotice("Catégorie de billet ajoutée.");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible d'ajouter la catégorie.");
+    } finally { setBusy(false); }
+  }
+
+  async function createManualSale(formEvent: FormEvent<HTMLFormElement>) {
+    formEvent.preventDefault();
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await api<{ order: Order; whatsapp_url?: string; delivery?: { status: string; detail?: string } }>(`/commerce/events/${eventId}/orders/manual`, {
+        method: "POST",
+        body: JSON.stringify({
+          ...saleForm,
+          quantity: Number(saleForm.quantity),
+        }),
+      });
+      setShowManualForm(false);
+      setSaleForm({ ticket_type_id: types[0]?.id || "", quantity: "1", buyer_name: "", buyer_phone: "", payment_method: "cash", payment_note: "" });
+      const deliveryStatus = result.delivery?.status;
+      setNotice(result.order.payment_status !== "paid"
+        ? "Commande enregistrée. Elle reste en attente de vérification."
+        : deliveryStatus === "sent"
+          ? "Vente enregistrée. Les billets sont émis et envoyés sur WhatsApp."
+          : "Vente enregistrée et billets émis. L'envoi WhatsApp automatique n'a pas abouti ; utilise le lien de secours.");
+      await load();
+      if (result.whatsapp_url && deliveryStatus !== "sent") window.open(result.whatsapp_url, "_blank", "noopener,noreferrer");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible d'enregistrer la vente.");
+    } finally { setBusy(false); }
+  }
+
+  async function setStatus(status: "published" | "draft" | "cancelled" | "completed") {
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await api(`/commerce/events/${eventId}/status`, { method: "POST", body: JSON.stringify({ status }) });
+      setNotice(status === "published" ? "Événement publié. Le lien public est prêt." : "Statut de l'événement mis à jour.");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de modifier le statut.");
+    } finally { setBusy(false); }
+  }
+
+  async function validatePayment(order: Order) {
+    let paymentReference = order.payment_reference || "";
+    if ((order.payment_method === "airtel_money" || order.payment_method === "moov_money") && !paymentReference) {
+      const entered = window.prompt("Saisis la référence du transfert confirmée dans le compte marchand :");
+      if (!entered || !entered.trim()) return;
+      paymentReference = entered.trim();
+    }
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await api<{ order: Order; whatsapp_url: string; delivery?: { status: string; detail?: string } }>(`/commerce/events/${eventId}/orders/${order.id}/validate-payment`, {
+        method: "POST",
+        body: JSON.stringify({
+          payment_reference: paymentReference || null,
+          note: "Encaissement vérifié par l'organisateur.",
+        }),
+      });
+      const deliveryStatus = result.delivery?.status;
+      setNotice(deliveryStatus === "sent"
+        ? "Paiement confirmé. Les billets QR sont émis et envoyés automatiquement sur WhatsApp."
+        : deliveryStatus === "not_configured"
+          ? "Paiement confirmé et billets émis. Connecte WhatsApp Cloud API pour activer la livraison automatique."
+          : "Paiement confirmé et billets émis. L'envoi automatique WhatsApp n'a pas abouti ; le lien manuel va s'ouvrir.");
+      await load();
+      if (result.whatsapp_url && deliveryStatus !== "sent") window.open(result.whatsapp_url, "_blank", "noopener,noreferrer");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de confirmer le paiement.");
+    } finally { setBusy(false); }
+  }
+
+  async function rejectPayment(orderId: string) {
+    const note = window.prompt("Motif du refus (facultatif) :") || "";
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await api(`/commerce/events/${eventId}/orders/${orderId}/reject-payment`, {
+        method: "POST", body: JSON.stringify({ note }),
+      });
+      setNotice("Paiement refusé. Le client peut soumettre une nouvelle référence.");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de refuser le paiement.");
+    } finally { setBusy(false); }
+  }
+
+  async function downloadTickets(orderId: string) {
+    setBusy(true); setError("");
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error("Session ORIA expirée.");
+      const response = await fetch(`${API_URL}/commerce/events/${eventId}/orders/${orderId}/tickets.pdf`, {
+        headers: { Authorization: `Bearer ${session.access_token}` },
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        throw new Error(payload.detail || "Téléchargement impossible.");
+      }
+      const blob = await response.blob();
+      const disposition = response.headers.get("Content-Disposition") || "";
+      const filenameMatch = disposition.match(/filename="([^"]+)"/i);
+      const filename = filenameMatch?.[1] || "billets-oria.pdf";
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de télécharger les billets.");
+    } finally { setBusy(false); }
+  }
+
+  async function copyPublicLink() {
+    if (!event) return;
+    const url = `https://myoriaai.com/e/${event.slug}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setNotice("Lien public copié.");
+    } catch {
+      setNotice(url);
+    }
+  }
+
+  if (loading) {
+    return <main className="grid min-h-screen place-items-center bg-background text-muted"><LoaderCircle className="animate-spin" size={24} /></main>;
+  }
+
+  return (
+    <main className="min-h-screen bg-background px-4 py-6 text-foreground sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-6xl">
+        <Link href="/commerce/billetterie" className="inline-flex items-center gap-2 text-sm text-muted hover:text-foreground"><ArrowLeft size={16} /> Tous les événements</Link>
+
+        {!event ? (
+          <div className="mt-8 rounded-xl border border-border bg-surface p-6 text-sm">Événement introuvable.</div>
+        ) : (
+          <>
+            <header className="mt-6 rounded-2xl border border-border bg-surface p-5 sm:p-7">
+              <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-start">
+                <div>
+                  <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${event.status === "published" ? "bg-emerald-50 text-emerald-800" : "bg-surface-secondary text-muted"}`}>{event.status === "published" ? "Publié" : event.status === "draft" ? "Brouillon" : event.status}</span>
+                  <h1 className="mt-3 text-2xl font-semibold sm:text-3xl">{event.title}</h1>
+                  <p className="mt-2 text-sm text-muted">{event.venue} · {formatDate(event.starts_at)}</p>
+                  {event.description && <p className="mt-3 max-w-2xl whitespace-pre-wrap text-sm leading-6 text-muted">{event.description}</p>}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {event.status === "draft" && (
+                    <button disabled={busy || types.length === 0} onClick={() => void setStatus("published")} className="rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-40">Publier l'événement</button>
+                  )}
+                  {event.status === "published" && (
+                    <>
+                      <button onClick={() => void copyPublicLink()} className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-xs font-semibold"><Clipboard size={14} /> Copier le lien</button>
+                      <a href={`https://myoriaai.com/e/${event.slug}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-xs font-semibold"><ExternalLink size={14} /> Voir la page publique</a>
+                    </>
+                  )}
+                  <Link href={`/commerce/billetterie/${eventId}/controle`} className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-xs font-semibold"><ScanLine size={14} /> Contrôle des entrées</Link>
+                </div>
+              </div>
+              {event.status === "draft" && <p className="mt-4 text-xs text-muted">Ajoute au moins une catégorie de billet avant de publier.</p>}
+            </header>
+
+            {error && <div role="alert" className="mt-4 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>}
+            {notice && <div className="mt-4 rounded-xl border border-border bg-surface-secondary px-4 py-3 text-sm">{notice}</div>}
+
+            <section className="mt-6">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                <div><h2 className="text-lg font-semibold">Catégories de billets</h2><p className="text-xs text-muted">Prix et quantités disponibles pour cet événement.</p></div>
+                {event.status === "draft" && <button onClick={() => setShowTypeForm(true)} className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-xs font-semibold"><Plus size={14} /> Ajouter une catégorie</button>}
+              </div>
+              {types.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-border bg-surface px-5 py-8 text-center text-sm text-muted">Aucune catégorie définie.</div>
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {types.map(type => (
+                    <div key={type.id} className="rounded-xl border border-border bg-surface p-4">
+                      <h3 className="font-semibold">{type.name}</h3>
+                      {type.description && <p className="mt-1 text-xs text-muted">{type.description}</p>}
+                      <p className="mt-3 text-xl font-semibold">{money(type.unit_price, event.currency)}</p>
+                      <p className="mt-2 text-xs text-muted">{type.sold || 0} vendus sur {type.quantity_total}</p>
+                      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-secondary"><div className="h-full rounded-full bg-foreground" style={{ width: `${Math.min(100, ((type.sold || 0) / type.quantity_total) * 100)}%` }} /></div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className="mt-8">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                <div><h2 className="text-lg font-semibold">Commandes</h2><p className="text-xs text-muted">Vérifie les références Airtel/Moov avant d'émettre les billets.</p></div>
+                <button onClick={() => { setSaleForm(v => ({ ...v, ticket_type_id: types[0]?.id || "" })); setShowManualForm(true); }} disabled={!types.length} className="inline-flex items-center gap-2 rounded-xl bg-foreground px-3 py-2.5 text-xs font-semibold text-background disabled:opacity-40"><Plus size={14} /> Vente manuelle</button>
+              </div>
+              {orders.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-border bg-surface px-5 py-10 text-center text-sm text-muted">Aucune commande pour le moment.</div>
+              ) : (
+                <div className="overflow-hidden rounded-xl border border-border bg-surface">
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[820px] text-left text-xs">
+                      <thead className="bg-surface-secondary text-muted"><tr><th className="px-4 py-3 font-medium">Commande / Client</th><th className="px-4 py-3 font-medium">Billets</th><th className="px-4 py-3 font-medium">Montant</th><th className="px-4 py-3 font-medium">Paiement</th><th className="px-4 py-3 font-medium">Statut</th><th className="px-4 py-3 font-medium">Actions</th></tr></thead>
+                      <tbody>
+                        {orders.map(order => (
+                          <tr key={order.id} className="border-t border-border align-top">
+                            <td className="px-4 py-3">
+                              <p className="font-semibold">{order.reference}</p>
+                              <p className="mt-1">{order.buyer_name}</p>
+                              <p className="mt-0.5 text-muted">{order.buyer_phone}</p>
+                            </td>
+                            <td className="px-4 py-3">{order.ticket_type_name} × {order.quantity}</td>
+                            <td className="px-4 py-3 font-semibold">{money(order.total_amount, order.currency)}</td>
+                            <td className="px-4 py-3">
+                              <p>{paymentLabels[order.payment_method] || order.payment_method}</p>
+                              {order.payment_reference && <p className="mt-1 text-muted">Réf. {order.payment_reference}</p>}
+                              {order.payment_note && <p className="mt-1 text-muted">{order.payment_note}</p>}
+                            </td>
+                            <td className="px-4 py-3"><span className={`rounded-full px-2 py-1 ${order.payment_status === "paid" ? "bg-emerald-50 text-emerald-800" : order.payment_status === "payment_submitted" ? "bg-amber-50 text-amber-800" : "bg-surface-secondary text-muted"}`}>{statusLabels[order.payment_status] || order.payment_status}</span></td>
+                            <td className="px-4 py-3">
+                              <div className="flex flex-wrap gap-2">
+                                {(order.payment_status === "payment_submitted" || (order.source === "manual" && order.payment_status === "pending_payment")) && (
+                                  <>
+                                    <button disabled={busy} onClick={() => void validatePayment(order)} className="inline-flex items-center gap-1 rounded-lg bg-foreground px-2.5 py-2 font-semibold text-background disabled:opacity-40"><Check size={13} /> Valider</button>
+                                    <button disabled={busy} onClick={() => void rejectPayment(order.id)} className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-2 disabled:opacity-40"><XCircle size={13} /> Refuser</button>
+                                  </>
+                                )}
+                                {order.payment_status === "paid" && (
+                                  <button disabled={busy} onClick={() => void downloadTickets(order.id)} className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-2 disabled:opacity-40"><Download size={13} /> PDF billets</button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </section>
+          </>
+        )}
+
+        {showTypeForm && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4">
+            <form onSubmit={createTicketType} className="w-full max-w-md rounded-2xl border border-border bg-surface p-5 shadow-2xl">
+              <h2 className="text-lg font-semibold">Nouvelle catégorie</h2>
+              <div className="mt-4 grid gap-3">
+                <label className="grid gap-1 text-xs font-semibold">Nom
+                  <input required maxLength={100} value={typeForm.name} onChange={e => setTypeForm(v => ({ ...v, name: e.target.value }))} placeholder="Standard, VIP…" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                </label>
+                <label className="grid gap-1 text-xs font-semibold">Description
+                  <input maxLength={2000} value={typeForm.description} onChange={e => setTypeForm(v => ({ ...v, description: e.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                </label>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="grid gap-1 text-xs font-semibold">Prix (FCFA)
+                    <input required type="number" min="0" value={typeForm.unit_price} onChange={e => setTypeForm(v => ({ ...v, unit_price: e.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                  </label>
+                  <label className="grid gap-1 text-xs font-semibold">Quantité
+                    <input required type="number" min="1" max="1000000" value={typeForm.quantity_total} onChange={e => setTypeForm(v => ({ ...v, quantity_total: e.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                  </label>
+                </div>
+              </div>
+              <div className="mt-5 flex justify-end gap-2">
+                <button type="button" onClick={() => setShowTypeForm(false)} className="rounded-xl border border-border px-4 py-2.5 text-xs font-semibold">Annuler</button>
+                <button disabled={busy} className="rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-40">Ajouter</button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {showManualForm && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4">
+            <form onSubmit={createManualSale} className="w-full max-w-md rounded-2xl border border-border bg-surface p-5 shadow-2xl">
+              <h2 className="text-lg font-semibold">Enregistrer une vente</h2>
+              <p className="mt-1 text-xs text-muted">Pour une vente en espèces, les billets sont émis immédiatement. Airtel/Moov restent en attente de validation.</p>
+              <div className="mt-4 grid gap-3">
+                <label className="grid gap-1 text-xs font-semibold">Catégorie
+                  <select required value={saleForm.ticket_type_id} onChange={e => setSaleForm(v => ({ ...v, ticket_type_id: e.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal">
+                    {types.map(type => <option key={type.id} value={type.id}>{type.name} — {money(type.unit_price, event?.currency || "XAF")}</option>)}
+                  </select>
+                </label>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="grid gap-1 text-xs font-semibold">Quantité
+                    <input required type="number" min="1" max="8" value={saleForm.quantity} onChange={e => setSaleForm(v => ({ ...v, quantity: e.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                  </label>
+                  <label className="grid gap-1 text-xs font-semibold">Paiement
+                    <select value={saleForm.payment_method} onChange={e => setSaleForm(v => ({ ...v, payment_method: e.target.value as typeof v.payment_method }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal">
+                      <option value="cash">Espèces</option><option value="airtel_money">Airtel Money</option><option value="moov_money">Moov Money</option><option value="other">Autre</option>
+                    </select>
+                  </label>
+                </div>
+                <label className="grid gap-1 text-xs font-semibold">Nom complet
+                  <input required maxLength={160} value={saleForm.buyer_name} onChange={e => setSaleForm(v => ({ ...v, buyer_name: e.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                </label>
+                <label className="grid gap-1 text-xs font-semibold">Téléphone WhatsApp (format +241…)
+                  <input required type="tel" maxLength={16} value={saleForm.buyer_phone} onChange={e => setSaleForm(v => ({ ...v, buyer_phone: e.target.value }))} placeholder="+24106000000" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                </label>
+                <label className="grid gap-1 text-xs font-semibold">Référence de transaction (si le transfert est déjà effectué)
+                  <input maxLength={1000} value={saleForm.payment_note} onChange={e => setSaleForm(v => ({ ...v, payment_note: e.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                </label>
+              </div>
+              <div className="mt-5 flex justify-end gap-2">
+                <button type="button" onClick={() => setShowManualForm(false)} className="rounded-xl border border-border px-4 py-2.5 text-xs font-semibold">Annuler</button>
+                <button disabled={busy} className="rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-40">Enregistrer la vente</button>
+              </div>
+            </form>
+          </div>
+        )}
+      </div>
+    </main>
+  );
+}

@@ -1,0 +1,361 @@
+"""Authenticated organizer and public checkout endpoints for ORIA Commerce ticketing."""
+from __future__ import annotations
+
+from datetime import datetime
+import logging
+from io import BytesIO
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.core.supabase import supabase
+from app.services.oria_commerce_service import (
+    CommerceAuthenticationError,
+    CommerceError,
+    verify_supabase_access_token,
+)
+from app.services.oria_commerce_ticketing_service import OriaCommerceTicketingService
+from app.services.oria_whatsapp_cloud_service import (
+    WhatsAppCloudError,
+    send_whatsapp_pdf,
+    whatsapp_cloud_ready,
+)
+
+
+logger = logging.getLogger("oria.commerce.ticketing")
+
+router = APIRouter(prefix="/commerce", tags=["ORIA Commerce Ticketing"])
+public_router = APIRouter(prefix="/public/commerce", tags=["ORIA Public Ticketing"])
+ticketing_service = OriaCommerceTicketingService(supabase)
+
+
+def authenticated_user(
+    authorization: str | None = Header(default=None, alias="authorization"),
+) -> str:
+    try:
+        return verify_supabase_access_token(supabase, authorization)
+    except CommerceAuthenticationError as exc:
+        raise HTTPException(status_code=401, detail="Authentification Supabase requise ou invalide.") from exc
+
+
+def _run(call, *args, **kwargs):
+    try:
+        return call(*args, **kwargs)
+    except CommerceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+
+def _deliver_ticket_to_whatsapp(user_id: str, event_id: str, order_id: str) -> dict:
+    """Deliver an already-paid order PDF; payment state is checked by the private RPC."""
+    if not whatsapp_cloud_ready():
+        return {"status": "not_configured", "detail": "WhatsApp Cloud API n'est pas encore configurée."}
+    try:
+        from app.services.oria_commerce_ticket_pdf import build_ticket_pdf
+        payload = ticketing_service.get_order_for_manager(user_id, event_id, order_id)
+        order = payload.get("order") or {}
+        event = payload.get("event") or {}
+        if order.get("payment_status") != "paid" or not payload.get("tickets"):
+            return {"status": "not_paid", "detail": "Le billet ne peut être livré qu'après validation du paiement."}
+        pdf_bytes, filename = build_ticket_pdf(payload)
+        buyer_name = str(order.get("buyer_name") or "Client")
+        event_title = str(event.get("title") or payload.get("event_title") or "votre événement")
+        reference = str(order.get("reference") or "")
+        # The template body, when configured, receives these three ordered values.
+        caption = f"{buyer_name}|{event_title}|{reference}"
+        sent = send_whatsapp_pdf(
+            str(order.get("buyer_phone") or ""),
+            pdf_bytes,
+            filename,
+            caption,
+        )
+        return {"status": "sent", "message_id": sent["message_id"], "mode": sent["mode"]}
+    except (ValueError, WhatsAppCloudError) as exc:
+        logger.warning("WhatsApp ticket delivery failed (order_id=%s): %s", order_id, str(exc))
+        return {"status": "failed", "detail": str(exc)}
+    except CommerceError as exc:
+        logger.warning("WhatsApp ticket delivery lookup failed (order_id=%s, status=%s)", order_id, exc.status_code)
+        return {"status": "failed", "detail": "Impossible de préparer le billet pour WhatsApp."}
+    except Exception:
+        # The payment is already committed as paid. A delivery issue must not
+        # turn that successful owner action into an HTTP 500 or undo the tickets.
+        logger.exception("Unexpected WhatsApp ticket delivery error (order_id=%s)", order_id)
+        return {"status": "failed", "detail": "Le paiement est confirmé, mais la livraison WhatsApp a échoué."}
+
+
+class EventBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(min_length=1, max_length=180)
+    description: str | None = Field(default=None, max_length=5000)
+    venue: str = Field(min_length=1, max_length=220)
+    starts_at: datetime
+    ends_at: datetime | None = None
+    sales_open_at: datetime | None = None
+    sales_close_at: datetime | None = None
+    airtel_money_number: str | None = Field(default=None, max_length=24)
+    moov_money_number: str | None = Field(default=None, max_length=24)
+    payment_instructions: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("starts_at", "ends_at", "sales_open_at", "sales_close_at")
+    @classmethod
+    def require_explicit_timezone(cls, value: datetime | None) -> datetime | None:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("La date doit inclure un fuseau horaire explicite.")
+        return value
+
+
+class TicketTypeBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=100)
+    description: str | None = Field(default=None, max_length=2000)
+    unit_price: int = Field(ge=0, le=100000000)
+    quantity_total: int = Field(ge=1, le=1000000)
+
+
+class EventStatusBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: Literal["draft", "published", "cancelled", "completed"]
+
+
+class ManualOrderBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ticket_type_id: UUID
+    quantity: int = Field(ge=1, le=8)
+    buyer_name: str = Field(min_length=1, max_length=160)
+    buyer_phone: str = Field(min_length=9, max_length=16)
+    payment_method: Literal["airtel_money", "moov_money", "cash", "other"]
+    payment_note: str | None = Field(default=None, max_length=1000)
+
+
+class ValidatePaymentBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    payment_reference: str | None = Field(default=None, min_length=3, max_length=120)
+    note: str | None = Field(default=None, max_length=1000)
+
+
+class CheckinBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    qr_token: UUID
+
+
+class PublicOrderBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ticket_type_id: UUID
+    quantity: int = Field(ge=1, le=8)
+    buyer_name: str = Field(min_length=1, max_length=160)
+    buyer_phone: str = Field(min_length=9, max_length=16)
+    buyer_email: str | None = Field(default=None, max_length=320)
+    payment_method: Literal["airtel_money", "moov_money"]
+
+
+class PublicPaymentSubmissionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    access_token: str = Field(min_length=32, max_length=256)
+    payment_reference: str = Field(min_length=3, max_length=120)
+    payer_phone: str | None = Field(default=None, min_length=9, max_length=16)
+
+
+@router.get("/businesses/{business_id}/events")
+def list_events(business_id: UUID, user_id: str = Depends(authenticated_user)):
+    return {"events": _run(ticketing_service.list_events, user_id, str(business_id))}
+
+
+@router.post("/businesses/{business_id}/events", status_code=201)
+def create_event(
+    business_id: UUID,
+    body: EventBody,
+    user_id: str = Depends(authenticated_user),
+):
+    event = _run(ticketing_service.create_event, user_id, str(business_id), body.model_dump())
+    return {"event": event, "public_url_path": f"/e/{event['slug']}"}
+
+
+@router.get("/events/{event_id}")
+def get_event(event_id: UUID, user_id: str = Depends(authenticated_user)):
+    return {"event": _run(ticketing_service.get_event, user_id, str(event_id))}
+
+
+@router.patch("/events/{event_id}")
+def update_event(
+    event_id: UUID,
+    body: EventBody,
+    user_id: str = Depends(authenticated_user),
+):
+    event = _run(ticketing_service.update_event, user_id, str(event_id), body.model_dump())
+    return {"event": event}
+
+
+@router.post("/events/{event_id}/status")
+def set_event_status(
+    event_id: UUID,
+    body: EventStatusBody,
+    user_id: str = Depends(authenticated_user),
+):
+    event = _run(ticketing_service.set_event_status, user_id, str(event_id), body.status)
+    return {"event": event}
+
+
+@router.get("/events/{event_id}/ticket-types")
+def list_ticket_types(event_id: UUID, user_id: str = Depends(authenticated_user)):
+    return {"ticket_types": _run(ticketing_service.list_ticket_types, user_id, str(event_id))}
+
+
+@router.post("/events/{event_id}/ticket-types", status_code=201)
+def create_ticket_type(
+    event_id: UUID,
+    body: TicketTypeBody,
+    user_id: str = Depends(authenticated_user),
+):
+    ticket_type = _run(ticketing_service.create_ticket_type, user_id, str(event_id), body.model_dump())
+    return {"ticket_type": ticket_type}
+
+
+@router.get("/events/{event_id}/orders")
+def list_orders(event_id: UUID, user_id: str = Depends(authenticated_user)):
+    return {"orders": _run(ticketing_service.list_orders, user_id, str(event_id))}
+
+
+@router.post("/events/{event_id}/orders/manual", status_code=201)
+def create_manual_order(
+    event_id: UUID,
+    body: ManualOrderBody,
+    user_id: str = Depends(authenticated_user),
+):
+    order = _run(ticketing_service.create_manual_order, user_id, str(event_id), body.model_dump())
+    result = {"order": order}
+    if order.get("payment_status") == "paid":
+        result["delivery"] = _deliver_ticket_to_whatsapp(user_id, str(event_id), str(order["id"]))
+        result["whatsapp_url"] = ticketing_service.whatsapp_confirmation_url(
+            order.get("buyer_phone", ""), order.get("event_title", "votre événement"),
+            order.get("reference", ""), int(order.get("total_amount", 0)), order.get("currency", "XAF"),
+        )
+    return result
+
+
+@router.post("/events/{event_id}/orders/{order_id}/validate-payment")
+def validate_order_payment(
+    event_id: UUID,
+    order_id: UUID,
+    body: ValidatePaymentBody,
+    user_id: str = Depends(authenticated_user),
+):
+    # Read the previous state so a repeated validation request never sends a second ticket.
+    previous = _run(ticketing_service.get_order_for_manager, user_id, str(event_id), str(order_id))
+    was_paid = (previous.get("order") or {}).get("payment_status") == "paid"
+    order = _run(
+        ticketing_service.validate_payment,
+        user_id, str(event_id), str(order_id),
+        body.payment_reference, body.note,
+    )
+    result = {"order": order}
+    result["delivery"] = (
+        {"status": "already_paid", "detail": "La commande était déjà payée ; aucun nouvel envoi automatique n'a été lancé."}
+        if was_paid else _deliver_ticket_to_whatsapp(user_id, str(event_id), str(order_id))
+    )
+    result["whatsapp_url"] = ticketing_service.whatsapp_confirmation_url(
+        order.get("buyer_phone", ""), order.get("event_title", "votre événement"),
+        order.get("reference", ""), int(order.get("total_amount", 0)), order.get("currency", "XAF"),
+    )
+    return result
+
+
+@router.post("/events/{event_id}/orders/{order_id}/deliver-ticket")
+def retry_ticket_delivery(
+    event_id: UUID,
+    order_id: UUID,
+    user_id: str = Depends(authenticated_user),
+):
+    """Explicit retry if Meta temporarily rejected the initial document delivery."""
+    payload = _run(ticketing_service.get_order_for_manager, user_id, str(event_id), str(order_id))
+    if (payload.get("order") or {}).get("payment_status") != "paid":
+        raise HTTPException(409, "Le billet ne peut être envoyé qu'après validation du paiement.")
+    return {"delivery": _deliver_ticket_to_whatsapp(user_id, str(event_id), str(order_id))}
+
+
+@router.post("/events/{event_id}/orders/{order_id}/reject-payment")
+def reject_order_payment(
+    event_id: UUID,
+    order_id: UUID,
+    body: ValidatePaymentBody,
+    user_id: str = Depends(authenticated_user),
+):
+    return {"order": _run(
+        ticketing_service.reject_payment, user_id, str(event_id), str(order_id), body.note
+    )}
+
+
+@router.get("/events/{event_id}/orders/{order_id}/tickets.pdf")
+def download_manager_tickets(
+    event_id: UUID,
+    order_id: UUID,
+    user_id: str = Depends(authenticated_user),
+):
+    data = _run(ticketing_service.get_order_for_manager, user_id, str(event_id), str(order_id))
+    from app.services.oria_commerce_ticket_pdf import build_ticket_pdf
+    try:
+        pdf_bytes, filename = build_ticket_pdf(data)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="Les billets seront disponibles après validation du paiement.",
+        ) from exc
+    return StreamingResponse(
+        BytesIO(pdf_bytes),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post("/events/{event_id}/check-in")
+def checkin_ticket(
+    event_id: UUID,
+    body: CheckinBody,
+    user_id: str = Depends(authenticated_user),
+):
+    return _run(ticketing_service.checkin, user_id, str(event_id), str(body.qr_token))
+
+
+@public_router.get("/events/{slug}")
+def get_public_event(slug: str):
+    return {"event": _run(ticketing_service.get_public_event, slug)}
+
+
+@public_router.post("/events/{slug}/orders", status_code=201)
+def create_public_order(slug: str, body: PublicOrderBody):
+    return _run(ticketing_service.create_public_order, slug, body.model_dump())
+
+
+@public_router.post("/orders/payment-submission")
+def submit_public_payment(body: PublicPaymentSubmissionBody):
+    order = _run(
+        ticketing_service.submit_public_payment,
+        body.access_token,
+        body.payment_reference,
+        body.payer_phone,
+    )
+    return {"order": order, "message": "Référence transmise. Le vendeur doit vérifier le paiement."}
+
+
+@public_router.get("/orders/{access_token}")
+def get_public_order(access_token: str):
+    return _run(ticketing_service.get_public_order, access_token)
+
+
+@public_router.get("/orders/{access_token}/tickets.pdf")
+def download_public_tickets(access_token: str):
+    data = _run(ticketing_service.get_public_order, access_token)
+    from app.services.oria_commerce_ticket_pdf import build_ticket_pdf
+    try:
+        pdf_bytes, filename = build_ticket_pdf(data)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="Les billets seront disponibles après validation du paiement.",
+        ) from exc
+    return StreamingResponse(
+        BytesIO(pdf_bytes),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

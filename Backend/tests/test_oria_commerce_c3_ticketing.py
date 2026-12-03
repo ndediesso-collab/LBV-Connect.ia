@@ -1,0 +1,230 @@
+"""Offline regression tests for ORIA Commerce C3 ticketing API and service."""
+from __future__ import annotations
+
+import hashlib
+import sys
+import types
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+BACKEND = Path(__file__).resolve().parents[1]
+if str(BACKEND) not in sys.path:
+    sys.path.insert(0, str(BACKEND))
+
+if "app.core.supabase" not in sys.modules:
+    core_module = sys.modules.get("app.core")
+    if core_module is None:
+        core_module = types.ModuleType("app.core")
+        core_module.__path__ = [str(BACKEND / "app" / "core")]
+        sys.modules["app.core"] = core_module
+    supabase_module = types.ModuleType("app.core.supabase")
+    supabase_module.supabase = object()
+    sys.modules["app.core.supabase"] = supabase_module
+
+from app.services.oria_commerce_service import CommerceError  # noqa: E402
+from app.services.oria_commerce_ticketing_service import OriaCommerceTicketingService  # noqa: E402
+from app.route import oria_commerce_ticketing as routes  # noqa: E402
+
+
+USER_ID = "12121212-1212-4212-8212-121212121212"
+BUSINESS_ID = "11111111-1111-4111-8111-111111111111"
+EVENT_ID = "33333333-3333-4333-8333-333333333333"
+TYPE_ID = "44444444-4444-4444-8444-444444444444"
+ORDER_ID = "55555555-5555-4555-8555-555555555555"
+
+
+class FakeRpc:
+    def __init__(self, client, name, params):
+        self.client, self.name, self.params = client, name, params
+
+    def execute(self):
+        self.client.calls.append((self.name, self.params))
+        result = self.client.responses.get(self.name, {})
+        if isinstance(result, Exception):
+            raise result
+        return SimpleNamespace(data=result)
+
+
+class FakeSupabaseClient:
+    def __init__(self):
+        self.calls = []
+        self.responses = {}
+
+    def rpc(self, name, params):
+        return FakeRpc(self, name, params)
+
+
+class TicketingServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.client = FakeSupabaseClient()
+        self.service = OriaCommerceTicketingService(self.client)
+
+    def test_create_event_generates_slug_and_uses_business_scoped_rpc(self):
+        self.client.responses["oria_commerce_event_create_v1"] = {
+            "id": EVENT_ID, "business_id": BUSINESS_ID, "title": "After School Party",
+        }
+        result = self.service.create_event(USER_ID, BUSINESS_ID, {
+            "title": "After School Party",
+            "venue": "Libreville",
+            "starts_at": "2026-12-20T19:00:00+01:00",
+        })
+        name, params = self.client.calls[0]
+        self.assertEqual(name, "oria_commerce_event_create_v1")
+        self.assertEqual(params["p_user_id"], USER_ID)
+        self.assertEqual(params["p_business_id"], BUSINESS_ID)
+        self.assertTrue(params["p_slug"].startswith("after-school-party-"))
+        self.assertEqual(result["id"], EVENT_ID)
+
+    def test_public_order_uses_random_access_token_and_only_sends_hash_to_database(self):
+        self.client.responses["oria_commerce_public_order_create_v1"] = {
+            "id": ORDER_ID, "reference": "EVT-ABC1234567", "payment_status": "pending_payment",
+        }
+        result = self.service.create_public_order("after-school-party-a1b2c3d4", {
+            "ticket_type_id": TYPE_ID,
+            "quantity": 2,
+            "buyer_name": "Jean-Marc Moussavou",
+            "buyer_phone": "+24106000000",
+            "buyer_email": "",
+            "payment_method": "airtel_money",
+        })
+        params = self.client.calls[0][1]
+        self.assertEqual(params["p_access_token_sha256"], hashlib.sha256(result["access_token"].encode()).hexdigest())
+        self.assertNotIn("access_token", params)
+        self.assertNotIn("access_token_sha256", result["order"])
+        self.assertEqual(result["order"]["id"], ORDER_ID)
+
+    def test_only_airtel_and_moov_are_allowed_for_public_checkout(self):
+        with self.assertRaises(CommerceError):
+            self.service.create_public_order("event-abc", {
+                "ticket_type_id": TYPE_ID,
+                "quantity": 1,
+                "buyer_name": "Jean",
+                "buyer_phone": "+24106000000",
+                "payment_method": "cash",
+            })
+        self.assertEqual(self.client.calls, [])
+
+    def test_payment_validation_is_scoped_to_event_and_order(self):
+        self.client.responses["oria_commerce_order_validate_payment_v1"] = {
+            "id": ORDER_ID, "event_id": EVENT_ID, "payment_status": "paid",
+        }
+        self.service.validate_payment(
+            USER_ID, EVENT_ID, ORDER_ID,
+            payment_reference="AIR-REF-123456",
+            note="Vérifié",
+        )
+        name, params = self.client.calls[0]
+        self.assertEqual(name, "oria_commerce_order_validate_payment_v1")
+        self.assertEqual(params["p_event_id"], EVENT_ID)
+        self.assertEqual(params["p_order_id"], ORDER_ID)
+        self.assertEqual(params["p_payment_reference"], "AIR-REF-123456")
+        self.assertEqual(params["p_payment_note"], "Vérifié")
+
+    def test_checkin_rejects_malformed_qr_before_rpc(self):
+        with self.assertRaises(CommerceError):
+            self.service.checkin(USER_ID, EVENT_ID, "not-a-uuid")
+        self.assertEqual(self.client.calls, [])
+
+    def test_whatsapp_confirmation_link_is_prefilled_not_sent(self):
+        url = self.service.whatsapp_confirmation_url(
+            "+24106000000", "After School Party", "EVT-ABC123", 7000, "XAF"
+        )
+        self.assertTrue(url.startswith("https://wa.me/24106000000?text="))
+        self.assertNotIn("messages", url)
+
+
+class FakeAuth:
+    def get_user(self, token: str):
+        if token != "valid-access-token":
+            raise RuntimeError("invalid token")
+        return SimpleNamespace(user=SimpleNamespace(id=USER_ID))
+
+
+class FakeSupabase:
+    auth = FakeAuth()
+
+
+class FakeTicketingService:
+    def __init__(self):
+        self.calls = []
+
+    def create_event(self, user_id, business_id, fields):
+        self.calls.append(("create_event", user_id, business_id, fields))
+        return {"id": EVENT_ID, "business_id": business_id, "slug": "after-school-party-a1b2c3d4"}
+
+    def get_public_event(self, slug):
+        self.calls.append(("get_public_event", slug))
+        return {"slug": slug, "title": "After School Party", "ticket_types": []}
+
+    def create_public_order(self, slug, fields):
+        self.calls.append(("create_public_order", slug, fields))
+        return {"order": {"id": ORDER_ID, "payment_status": "pending_payment"}, "access_token": "x" * 43}
+
+    def checkin(self, user_id, event_id, qr_token):
+        self.calls.append(("checkin", user_id, event_id, qr_token))
+        return {"result": "accepted"}
+
+
+class TicketingRouteTests(unittest.TestCase):
+    def setUp(self):
+        routes.supabase = FakeSupabase()
+        self.service = FakeTicketingService()
+        routes.ticketing_service = self.service
+        app = FastAPI()
+        app.include_router(routes.router)
+        app.include_router(routes.public_router)
+        self.http = TestClient(app)
+        self.auth = {"Authorization": "Bearer valid-access-token"}
+
+    def tearDown(self):
+        self.http.close()
+
+    def test_private_event_creation_requires_bearer_and_timezone(self):
+        base = f"/commerce/businesses/{BUSINESS_ID}/events"
+        unauthorized = self.http.post(base, json={"title": "After School Party", "venue": "Libreville", "starts_at": "2026-12-20T19:00:00+01:00"})
+        self.assertEqual(unauthorized.status_code, 401)
+        naive = self.http.post(
+            base, headers=self.auth,
+            json={"title": "After School Party", "venue": "Libreville", "starts_at": "2026-12-20T19:00:00"},
+        )
+        self.assertEqual(naive.status_code, 422)
+        valid = self.http.post(
+            base, headers=self.auth,
+            json={"title": "After School Party", "venue": "Libreville", "starts_at": "2026-12-20T19:00:00+01:00"},
+        )
+        self.assertEqual(valid.status_code, 201)
+        self.assertEqual(valid.json()["public_url_path"], "/e/after-school-party-a1b2c3d4")
+        self.assertEqual(self.service.calls[-1][1], USER_ID)
+
+    def test_public_event_and_order_checkout_do_not_require_oria_session(self):
+        event = self.http.get("/public/commerce/events/after-school-party-a1b2c3d4")
+        self.assertEqual(event.status_code, 200)
+        order = self.http.post(
+            "/public/commerce/events/after-school-party-a1b2c3d4/orders",
+            json={
+                "ticket_type_id": TYPE_ID,
+                "quantity": 2,
+                "buyer_name": "Jean-Marc Moussavou",
+                "buyer_phone": "+24106000000",
+                "payment_method": "moov_money",
+            },
+        )
+        self.assertEqual(order.status_code, 201)
+        self.assertEqual(order.json()["order"]["payment_status"], "pending_payment")
+        self.assertEqual(len(order.json()["access_token"]), 43)
+
+    def test_checkin_requires_authenticated_organizer(self):
+        path = f"/commerce/events/{EVENT_ID}/check-in"
+        response = self.http.post(path, headers=self.auth, json={"qr_token": str(uuid4())})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["result"], "accepted")
+        self.assertEqual(self.service.calls[-1][1], USER_ID)
+
+
+if __name__ == "__main__":
+    unittest.main()
