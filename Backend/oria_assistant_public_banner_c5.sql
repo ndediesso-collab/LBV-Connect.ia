@@ -19,7 +19,7 @@ begin
             add constraint oria_assistants_banner_storage_path_valid
             check (
                 banner_storage_path is null
-                or banner_storage_path ~ '^[0-9a-fA-F-]{36}/[0-9a-f]{32}\\.(jpg|png|webp)$'
+                or banner_storage_path ~ '^[0-9a-fA-F-]{36}/[0-9a-f]{32}[.](jpg|png|webp)$'
             );
     end if;
 end;
