@@ -27,6 +27,32 @@ def _queue_request_push(owner_user_id: str, assistant: dict[str, Any], request_i
         logger.exception("ORIA Assistant request saved; Push enqueue failed")
 
 
+def _link_request_to_commerce(assistant: dict[str, Any], request_id: str) -> dict[str, Any] | None:
+    """Attach the existing Assistant request to one Commerce CRM customer without copying the request."""
+    business_id = str(assistant.get("commerce_business_id") or "").strip()
+    if not business_id:
+        return None
+    try:
+        response = supabase.rpc("oria_commerce_assistant_request_upsert_v1", {
+            "p_user_id": str(assistant["owner_user_id"]),
+            "p_assistant_id": str(assistant["id"]),
+            "p_business_id": business_id,
+            "p_request_id": request_id,
+        }).execute()
+        result = getattr(response, "data", None)
+        if isinstance(result, list) and len(result) == 1:
+            result = result[0]
+        if not isinstance(result, dict) or result.get("linked") is not True:
+            raise RuntimeError("assistant_commerce_request_link_rpc_invalid")
+        return result
+    except Exception as exc:
+        logger.exception("ORIA Assistant request saved but Commerce customer linkage failed")
+        raise HTTPException(
+            503,
+            "Votre demande est enregistrée, mais sa fiche client Commerce n'a pas encore pu être créée. Réessayez sans renvoyer une nouvelle demande.",
+        ) from exc
+
+
 def _uuid(value: Any, label: str) -> str:
     try:
         return str(UUID(str(value)))
@@ -112,6 +138,7 @@ def confirm_visitor_request(
             .limit(1).execute().data
         )
         if existing:
+            _link_request_to_commerce(assistant, str(existing["id"]))
             queued = _first(
                 supabase.table("oria_assistant_email_outbox").select("id")
                 .eq("request_id", str(existing["id"])).limit(1).execute().data
@@ -179,6 +206,8 @@ def confirm_visitor_request(
             raise HTTPException(409, "Cette demande n'attend plus de confirmation.") from exc
         logger.exception("ORIA Assistant request persistence failed")
         raise HTTPException(503, "Impossible d'enregistrer la demande pour le moment. Réessayez.") from exc
+
+    _link_request_to_commerce(assistant, saved_request_id)
 
     email_queued = bool(result.get("email_queued"))
     if email_queued:
