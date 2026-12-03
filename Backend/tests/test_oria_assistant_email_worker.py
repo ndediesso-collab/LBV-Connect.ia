@@ -79,3 +79,21 @@ def test_brevo_payload_omits_reply_to_when_not_configured(monkeypatch):
         "ORIA Assistant",
     )
     assert "replyTo" not in payload
+
+
+
+def test_assistant_email_worker_reserves_capacity_for_recovery_otp(monkeypatch):
+    _clear(monkeypatch)
+    assert worker._effective_daily_limit() == 275
+
+
+def test_assistant_email_worker_never_exceeds_reserved_account_limit(monkeypatch):
+    _clear(monkeypatch)
+    monkeypatch.setenv("ORIA_ASSISTANT_EMAIL_DAILY_LIMIT", "300")
+    assert worker._effective_daily_limit() == 275
+
+
+def test_assistant_email_worker_respects_lower_configured_limit(monkeypatch):
+    _clear(monkeypatch)
+    monkeypatch.setenv("ORIA_ASSISTANT_EMAIL_DAILY_LIMIT", "120")
+    assert worker._effective_daily_limit() == 120

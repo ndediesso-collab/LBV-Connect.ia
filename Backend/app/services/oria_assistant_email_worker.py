@@ -11,6 +11,17 @@ import requests
 logger = logging.getLogger("oria.assistant.email")
 BREVO_URL = "https://api.brevo.com/v3/smtp/email"
 LOCAL_TZ = ZoneInfo("Africa/Libreville")
+BREVO_DAILY_ACCOUNT_LIMIT = 300
+RECOVERY_EMAIL_DAILY_RESERVATION = 25
+
+
+def _effective_daily_limit() -> int:
+    """Reserve the OTP allocation from the shared 300-message Assistant Brevo quota."""
+    try:
+        configured = int(os.getenv("ORIA_ASSISTANT_EMAIL_DAILY_LIMIT", str(BREVO_DAILY_ACCOUNT_LIMIT)))
+    except ValueError:
+        configured = BREVO_DAILY_ACCOUNT_LIMIT
+    return max(1, min(configured, BREVO_DAILY_ACCOUNT_LIMIT - RECOVERY_EMAIL_DAILY_RESERVATION))
 
 
 def worker_ready() -> bool:
@@ -70,11 +81,7 @@ def dispatch_batch(db: Any, batch_size: int = 10) -> dict[str, int]:
     if not worker_ready():
         return {"claimed": 0, "sent": 0, "retry": 0, "failed": 0, "disabled": 1}
     key, sender, sender_name = _configuration()
-    try:
-        daily_limit = int(os.getenv("ORIA_ASSISTANT_EMAIL_DAILY_LIMIT", "300"))
-    except ValueError:
-        daily_limit = 300
-    daily_limit = max(1, min(daily_limit, 300))
+    daily_limit = _effective_daily_limit()
 
     claimed = _rpc(db, "oria_assistant_email_claim_v1", {
         "p_limit": max(1, min(int(batch_size), 30)),

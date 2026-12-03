@@ -55,6 +55,8 @@ from app.services.oria_assistant_customer_service import (
 )
 from app.services.oria_assistant_identity_service import (
     create_recovery_challenge,
+    start_email_recovery,
+    verify_email_recovery,
     verify_recovery_challenge,
 )
 from app.services.oria_assistant_requests_service import (
@@ -164,6 +166,17 @@ class VisitorIdentityRecoveryVerifyPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
     challenge_id: UUID
     recovery_code: str = Field(min_length=12, max_length=20)
+
+
+class VisitorIdentityEmailRecoveryStartPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str = Field(min_length=6, max_length=254)
+
+
+class VisitorIdentityEmailRecoveryVerifyPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    challenge_id: UUID
+    code: str = Field(min_length=8, max_length=8, pattern=r"^[0-9]{8}$")
 
 
 class AssistantTicketOrderPayload(BaseModel):
@@ -630,6 +643,39 @@ def public_verify_identity_recovery(
         visitor_token=visitor_token or "",
         challenge_id=str(payload.challenge_id),
         recovery_code=payload.recovery_code,
+    )
+
+
+@router.post("/public/{slug}/conversations/{conversation_id}/identity/recovery/email/start")
+def public_start_identity_email_recovery(
+    slug: str,
+    conversation_id: UUID,
+    payload: VisitorIdentityEmailRecoveryStartPayload,
+    visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
+):
+    assistant = get_public_assistant(slug)
+    return start_email_recovery(
+        assistant=assistant,
+        conversation_id=str(conversation_id),
+        visitor_token=visitor_token or "",
+        email=payload.email,
+    )
+
+
+@router.post("/public/{slug}/conversations/{conversation_id}/identity/recovery/email/verify")
+def public_verify_identity_email_recovery(
+    slug: str,
+    conversation_id: UUID,
+    payload: VisitorIdentityEmailRecoveryVerifyPayload,
+    visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
+):
+    assistant = get_public_assistant(slug)
+    return verify_email_recovery(
+        assistant=assistant,
+        conversation_id=str(conversation_id),
+        visitor_token=visitor_token or "",
+        challenge_id=str(payload.challenge_id),
+        code=payload.code,
     )
 
 
