@@ -33,7 +33,7 @@ def _link_request_to_commerce(assistant: dict[str, Any], request_id: str) -> dic
     if not business_id:
         return None
     try:
-        response = supabase.rpc("oria_commerce_assistant_request_upsert_v1", {
+        response = supabase.rpc("oria_commerce_assistant_request_upsert_v2", {
             "p_user_id": str(assistant["owner_user_id"]),
             "p_assistant_id": str(assistant["id"]),
             "p_business_id": business_id,
