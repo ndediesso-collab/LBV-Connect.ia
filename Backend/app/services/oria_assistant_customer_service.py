@@ -171,6 +171,24 @@ def previous_customer_history(context: Mapping[str, Any] | None) -> list[dict[st
     return result
 
 
+def register_visitor_push_subscription(
+    assistant: Mapping[str, Any],
+    conversation_id: str,
+    visitor_token: str,
+    endpoint: str,
+    p256dh: str,
+    auth_key: str,
+) -> dict[str, Any]:
+    return _run_rpc("oria_assistant_visitor_push_subscribe_v1", {
+        "p_assistant_id": str(assistant["id"]),
+        "p_conversation_id": str(conversation_id),
+        "p_visitor_token_sha256": _visitor_hash(visitor_token),
+        "p_endpoint": endpoint,
+        "p_p256dh": p256dh,
+        "p_auth_key": auth_key,
+    })
+
+
 def link_ticket_order_customer(
     assistant_id: str,
     conversation_id: str,
