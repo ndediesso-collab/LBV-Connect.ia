@@ -41,7 +41,10 @@ def business_insights_requested(prompt: str) -> bool:
 def resolve_period(prompt: str, today: date | None = None) -> tuple[date, date]:
     """Resolve an explicit ISO date range or a bounded natural-language period."""
     end_today = today or datetime.now(ZONE).date()
-    explicit = [date.fromisoformat(value) for value in ISO_DATE.findall(prompt or "")]
+    try:
+        explicit = [date.fromisoformat(value) for value in ISO_DATE.findall(prompt or "")]
+    except ValueError as exc:
+        raise HTTPException(422, "Une date du bilan est invalide. Utilisez le format AAAA-MM-JJ.") from exc
     if len(explicit) >= 2:
         start, end = explicit[0], explicit[1]
     elif len(explicit) == 1:
@@ -62,7 +65,7 @@ def resolve_period(prompt: str, today: date | None = None) -> tuple[date, date]:
             start = end_today.replace(month=1, day=1)
             end = end_today
         else:
-            match = re.search(r"(?:derniers?|sur les)\s+(\d{1,3})\s+jours?", normalized)
+            match = re.search(r"(?:derniers?|derni[eè]res?|sur les)\s+(\d{1,3})\s+jours?", normalized)
             days = min(366, max(1, int(match.group(1)))) if match else 30
             start = end_today - timedelta(days=days - 1)
             end = end_today
@@ -305,7 +308,8 @@ def _collect_all_ticketing(db: Any, business_ids: list[str],
     return aggregate_ticketing(events, list(orders_by_id.values()), checkins, start_utc, end_utc)
 
 
-def _commerce_request_metrics(commerce: Any, businesses: list[dict[str, Any]],
+def _commerce_request_metrics(commerce: Any, owner_user_id: str,
+                              businesses: list[dict[str, Any]],
                               start_utc: datetime, end_utc: datetime) -> dict[str, Any]:
     statuses: dict[str, int] = defaultdict(int)
     requests_read = 0
@@ -320,7 +324,7 @@ def _commerce_request_metrics(commerce: Any, businesses: list[dict[str, Any]],
                 page = commerce.list_assistant_requests(
                     # Called with the authenticated workspace owner's ID by the
                     # caller's already-authorized server-side service context.
-                    _commerce_request_metrics.owner_user_id,
+                    owner_user_id,
                     business_id, limit=100, offset=offset,
                 )
             except Exception as exc:
@@ -414,14 +418,9 @@ def collect_workspace_business_context(
     # events, preventing both omissions and double counting.
     assistant_summary["ticketing"] = ticketing_summary
 
-    _commerce_request_metrics.owner_user_id = owner_user_id
-    try:
-        commerce_requests = _commerce_request_metrics(commerce, businesses, start_utc, end_utc)
-    finally:
-        try:
-            delattr(_commerce_request_metrics, "owner_user_id")
-        except AttributeError:
-            pass
+    commerce_requests = _commerce_request_metrics(
+        commerce, owner_user_id, businesses, start_utc, end_utc,
+    )
 
     business_names = [
         str(row.get("name") or row.get("business_name") or "Entreprise Commerce")[:100]
