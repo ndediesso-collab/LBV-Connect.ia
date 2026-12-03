@@ -580,7 +580,8 @@ def public_assistant_info(slug: str):
     assistant = get_public_assistant(slug)
     ticketing_events = []
     ticketing_enabled = False
-    if assistant.get("commerce_business_id") and assistant_ticketing_pack_eligible(str(assistant["owner_user_id"])):
+    owner_user_id = str(assistant.get("owner_user_id") or "")
+    if assistant.get("commerce_business_id") and owner_user_id and assistant_ticketing_pack_eligible(owner_user_id):
         try:
             ticketing_events = _assistant_ticketing_run(
                 assistant_ticketing_service.list_public_events_for_assistant, slug,
