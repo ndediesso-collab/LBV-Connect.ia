@@ -8,12 +8,14 @@ on:
       - "chantier/oria-assistant-public-commerce-c1"
       - "chantier/oria-assistant-ticketing-bridge"
       - "chantier/oria-assistant-crm-inbox-c6"
+      - "chantier/oria-assistant-identity-recovery-c7"
   pull_request:
     branches:
       - "chantier/oria-commerce"
       - "chantier/oria-commerce-c2-ticketing-mvp"
       - "chantier/oria-assistant-public-commerce-c1"
       - "chantier/oria-assistant-ticketing-bridge"
+      - "chantier/oria-assistant-crm-inbox-c6"
       - "main"
 
 permissions:
@@ -43,9 +45,9 @@ jobs:
         working-directory: Backend
         run: python -m unittest discover -s tests -p "test_oria_commerce_assistant_*.py" -v
 
-      - name: Run Assistant visitor history and request protocol tests
+      - name: Run Assistant visitor history, identity recovery and request protocol tests
         working-directory: Backend
-        run: python -m pytest tests/test_oria_assistant_customer_service.py tests/test_oria_assistant_history_stability.py tests/test_oria_assistant_request_protocol.py -q
+        run: python -m pytest tests/test_oria_assistant_customer_service.py tests/test_oria_assistant_history_stability.py tests/test_oria_assistant_identity_recovery_service.py tests/test_oria_assistant_request_protocol.py -q
 
       - name: Run Assistant public banner storage tests
         working-directory: Backend
@@ -57,7 +59,7 @@ jobs:
 
       - name: Compile Commerce, Assistant and WhatsApp modules
         working-directory: Backend
-        run: python -m py_compile app/route/oria_commerce.py app/route/oria_assistant.py app/route/oria_commerce_ticketing.py app/services/oria_commerce_service.py app/services/oria_commerce_assistant_documents_service.py app/services/oria_commerce_ticketing_service.py app/services/oria_commerce_ticket_pdf.py app/services/oria_assistant_service.py app/services/oria_assistant_customer_service.py app/services/oria_assistant_banner_service.py app/services/oria_assistant_requests_service.py app/route/oria_whatsapp.py app/services/oria_whatsapp_cloud_service.py
+        run: python -m py_compile app/route/oria_commerce.py app/route/oria_assistant.py app/route/oria_commerce_ticketing.py app/services/oria_commerce_service.py app/services/oria_commerce_assistant_documents_service.py app/services/oria_commerce_ticketing_service.py app/services/oria_commerce_ticket_pdf.py app/services/oria_assistant_service.py app/services/oria_assistant_customer_service.py app/services/oria_assistant_identity_service.py app/services/oria_assistant_banner_service.py app/services/oria_assistant_requests_service.py app/route/oria_whatsapp.py app/services/oria_whatsapp_cloud_service.py
 
       - name: Compile opt-in Supabase integration test
         working-directory: Backend
@@ -215,3 +217,13 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_assistant_customer_memory_c6_smoke_test.sql
+
+      - name: Apply Assistant identity recovery C7 migration
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_assistant_identity_recovery_c7.sql
+
+      - name: Run Assistant identity recovery C7 smoke test
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_assistant_identity_recovery_c7_smoke_test.sql
