@@ -179,8 +179,14 @@ class PublicOrderBody(BaseModel):
 class PublicPaymentSubmissionBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     access_token: str = Field(min_length=32, max_length=256)
-    payment_reference: str = Field(min_length=3, max_length=120)
-    payer_phone: str | None = Field(default=None, min_length=9, max_length=16)
+    payer_name: str = Field(min_length=2, max_length=160)
+    payer_phone: str = Field(min_length=9, max_length=16, pattern=r"^\\+[1-9][0-9]{7,14}$")
+
+
+class EventAssistantLinkBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    assistant_id: UUID
+    enabled: bool
 
 
 @router.get("/businesses/{business_id}/events")
@@ -201,6 +207,24 @@ def create_event(
 @router.get("/events/{event_id}")
 def get_event(event_id: UUID, user_id: str = Depends(authenticated_user)):
     return {"event": _run(ticketing_service.get_event, user_id, str(event_id))}
+
+@router.get("/events/{event_id}/assistant-links")
+def list_event_assistant_links(event_id: UUID, user_id: str = Depends(authenticated_user)):
+    return {"assistants": _run(ticketing_service.list_event_assistant_links, user_id, str(event_id))}
+
+
+@router.put("/events/{event_id}/assistant-links")
+def set_event_assistant_link(
+    event_id: UUID,
+    body: EventAssistantLinkBody,
+    user_id: str = Depends(authenticated_user),
+):
+    result = _run(
+        ticketing_service.set_event_assistant_link,
+        user_id, str(event_id), str(body.assistant_id), body.enabled,
+    )
+    return {"success": True, "link": result}
+
 
 
 @router.patch("/events/{event_id}")
@@ -370,10 +394,13 @@ def submit_public_payment(body: PublicPaymentSubmissionBody):
     order = _run(
         ticketing_service.submit_public_payment,
         body.access_token,
-        body.payment_reference,
+        body.payer_name,
         body.payer_phone,
     )
-    return {"order": order, "message": "Référence transmise. Le vendeur doit vérifier le paiement."}
+    return {
+        "order": order,
+        "message": "Coordonnées du compte payeur transmises. Le vendeur vérifiera le transfert sur son compte Airtel Money ou Moov Money.",
+    }
 
 
 @public_router.get("/orders/{access_token}")
