@@ -123,6 +123,35 @@ class OriaCommerceService:
         })
         if not isinstance(data, list) or any(not isinstance(row, dict) for row in data):
             raise CommerceError(503, "Réponse de liste des demandes assistant invalide.")
+
+        # Keep the existing Assistant email notification queue as the source of
+        # delivery state. It is optional metadata: a queue/schema incident must
+        # not hide the already saved Commerce requests.
+        request_ids = [str(row["id"]) for row in data if row.get("id")]
+        if request_ids:
+            try:
+                response = (
+                    self.client.table("oria_assistant_email_outbox")
+                    .select("request_id,status,attempt_count,sent_at,last_error")
+                    .in_("request_id", request_ids)
+                    .execute()
+                )
+                email_rows = getattr(response, "data", None) or []
+                email_map = {
+                    str(item["request_id"]): {
+                        "status": item.get("status"),
+                        "attempt_count": item.get("attempt_count") or 0,
+                        "sent_at": item.get("sent_at"),
+                        "last_error": item.get("last_error"),
+                    }
+                    for item in email_rows
+                    if isinstance(item, dict) and item.get("request_id")
+                }
+                for row in data:
+                    row["email_delivery"] = email_map.get(str(row.get("id")))
+            except Exception:
+                for row in data:
+                    row["email_delivery"] = None
         return data
 
     def get_context(self, user_id: str, business_id: str) -> dict[str, Any]:
