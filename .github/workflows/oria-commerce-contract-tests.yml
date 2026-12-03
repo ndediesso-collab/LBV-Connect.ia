@@ -7,11 +7,13 @@ on:
       - "chantier/oria-commerce-c2-*"
       - "chantier/oria-assistant-public-commerce-c1"
       - "chantier/oria-assistant-ticketing-bridge"
+      - "chantier/oria-assistant-crm-inbox-c6"
   pull_request:
     branches:
       - "chantier/oria-commerce"
       - "chantier/oria-commerce-c2-ticketing-mvp"
       - "chantier/oria-assistant-public-commerce-c1"
+      - "chantier/oria-assistant-ticketing-bridge"
       - "main"
 
 permissions:
@@ -43,7 +45,7 @@ jobs:
 
       - name: Run Assistant visitor history and request protocol tests
         working-directory: Backend
-        run: python -m pytest tests/test_oria_assistant_history_stability.py tests/test_oria_assistant_request_protocol.py -q
+        run: python -m pytest tests/test_oria_assistant_customer_service.py tests/test_oria_assistant_history_stability.py tests/test_oria_assistant_request_protocol.py -q
 
       - name: Run Assistant public banner storage tests
         working-directory: Backend
@@ -55,7 +57,7 @@ jobs:
 
       - name: Compile Commerce, Assistant and WhatsApp modules
         working-directory: Backend
-        run: python -m py_compile app/route/oria_commerce.py app/route/oria_assistant.py app/route/oria_commerce_ticketing.py app/services/oria_commerce_service.py app/services/oria_commerce_assistant_documents_service.py app/services/oria_commerce_ticketing_service.py app/services/oria_commerce_ticket_pdf.py app/services/oria_assistant_service.py app/services/oria_assistant_banner_service.py app/services/oria_assistant_requests_service.py app/route/oria_whatsapp.py app/services/oria_whatsapp_cloud_service.py
+        run: python -m py_compile app/route/oria_commerce.py app/route/oria_assistant.py app/route/oria_commerce_ticketing.py app/services/oria_commerce_service.py app/services/oria_commerce_assistant_documents_service.py app/services/oria_commerce_ticketing_service.py app/services/oria_commerce_ticket_pdf.py app/services/oria_assistant_service.py app/services/oria_assistant_customer_service.py app/services/oria_assistant_banner_service.py app/services/oria_assistant_requests_service.py app/route/oria_whatsapp.py app/services/oria_whatsapp_cloud_service.py
 
       - name: Compile opt-in Supabase integration test
         working-directory: Backend
@@ -86,7 +88,7 @@ jobs:
         run: npm ci
 
       - name: Lint changed Commerce and public shop pages
-        run: npx eslint app/commerce/page.tsx app/commerce/demandes/page.tsx app/assistant/page.tsx "app/a/[slug]/page.tsx"
+        run: npx eslint app/commerce/page.tsx app/commerce/demandes/page.tsx app/assistant/page.tsx app/assistant/inbox/page.tsx "app/a/[slug]/page.tsx"
 
       - name: Build frontend
         run: npm run build
@@ -203,3 +205,13 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_assistant_public_banner_c5_smoke_test.sql
+
+      - name: Apply Assistant customer memory and human inbox C6 migration
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_assistant_customer_memory_c6.sql
+
+      - name: Run Assistant CRM memory, request linkage and human inbox C6 smoke tests
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_assistant_customer_memory_c6_smoke_test.sql
