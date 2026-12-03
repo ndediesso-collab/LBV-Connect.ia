@@ -109,7 +109,8 @@ class TestOriaAssistantEmailIdentityRecovery(unittest.TestCase):
         post.assert_not_called()
 
     @patch.object(service, "_run_rpc")
-    def test_verify_uses_peppered_hmac(self, rpc):
+    @patch.object(service, "ensure_visitor_customer")
+    def test_verify_uses_peppered_hmac(self, ensure_customer, rpc):
         os.environ["ORIA_ASSISTANT_RECOVERY_HMAC_KEY"] = "p" * 48
         rpc.return_value = {
             "success": True,
@@ -136,7 +137,8 @@ class TestOriaAssistantEmailIdentityRecovery(unittest.TestCase):
         )
 
     @patch.object(service, "_run_rpc")
-    def test_invalid_otp_is_unauthorized(self, rpc):
+    @patch.object(service, "ensure_visitor_customer")
+    def test_invalid_otp_is_unauthorized(self, ensure_customer, rpc):
         os.environ["ORIA_ASSISTANT_RECOVERY_HMAC_KEY"] = "p" * 48
         rpc.return_value = {"success": False}
         with self.assertRaises(HTTPException) as context:
