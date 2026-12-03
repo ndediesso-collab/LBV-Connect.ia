@@ -67,6 +67,7 @@ class AssistantCreatePayload(BaseModel):
     whatsapp_number: str = Field(default="", max_length=40)
     collection_instructions: str = Field(default="", max_length=8000)
     timezone: str = Field(default="Africa/Libreville", min_length=1, max_length=80)
+    commerce_business_id: UUID | None = None
     is_public: bool = False
 
 
@@ -82,6 +83,7 @@ class AssistantUpdatePayload(BaseModel):
     whatsapp_number: str | None = Field(default=None, max_length=40)
     collection_instructions: str | None = Field(default=None, max_length=8000)
     timezone: str | None = Field(default=None, min_length=1, max_length=80)
+    commerce_business_id: UUID | None = None
     is_public: bool | None = None
 
 
@@ -199,7 +201,7 @@ def owner_update_assistant(
     owner_user_id: str = Depends(_owner_headers),
 ):
     values = payload.model_dump(exclude_unset=True)
-    if any(value is None for value in values.values()):
+    if any(value is None and key != "commerce_business_id" for key, value in values.items()):
         raise HTTPException(422, "Les champs transmis ne peuvent pas être nuls.")
     assistant = update_owner_assistant(owner_user_id, str(assistant_id), values)
     return {"success": True, "assistant": assistant}
