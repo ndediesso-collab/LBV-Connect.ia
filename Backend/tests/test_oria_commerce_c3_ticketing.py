@@ -344,11 +344,15 @@ class TicketingRouteTests(unittest.TestCase):
                 "quantity": 2,
                 "buyer_name": "Jean-Marc Moussavou",
                 "buyer_phone": "+24106000000",
+                "payer_name": "Aline Moussavou",
+                "payer_phone": "+24106000999",
                 "payment_method": "moov_money",
             },
         )
         self.assertEqual(order.status_code, 201)
         self.assertEqual(order.json()["order"]["payment_status"], "pending_payment")
+        self.assertEqual(order.json()["order"]["payer_name"], "Aline Moussavou")
+        self.assertEqual(order.json()["order"]["payer_phone"], "+24106000999")
         self.assertEqual(len(order.json()["access_token"]), 43)
 
     def test_checkin_requires_authenticated_organizer(self):
