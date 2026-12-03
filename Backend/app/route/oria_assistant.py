@@ -46,6 +46,7 @@ from app.services.oria_assistant_service import (
 )
 from app.services.oria_assistant_customer_service import (
     get_owner_conversation,
+    link_ticket_order_customer,
     list_owner_conversations,
     send_owner_message,
     set_owner_takeover,
@@ -627,6 +628,11 @@ def public_assistant_create_ticket_order(
         str(payload.request_id),
         payload.model_dump(),
     )
+    order = result.get("order") if isinstance(result, dict) else None
+    if isinstance(order, dict) and order.get("id"):
+        link_ticket_order_customer(
+            str(assistant["id"]), str(conversation_id), visitor_token or "", str(order["id"]),
+        )
     return {"success": True, **result}
 
 
