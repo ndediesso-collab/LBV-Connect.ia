@@ -90,6 +90,9 @@ def verify_recovery_challenge(
 ) -> dict[str, Any]:
     normalized_code = "".join(str(recovery_code or "").upper().split())
     code_hash = _code_hash(normalized_code)
+    # A new browser already has a conversation but may not yet have a CRM session.
+    # Create its provisional profile before attempting the cross-device handover.
+    ensure_visitor_customer(assistant, conversation_id, visitor_token)
     try:
         result = _run_rpc("oria_commerce_assistant_identity_recovery_verify_v1", {
             "p_assistant_id": str(assistant["id"]),
@@ -266,6 +269,7 @@ def verify_email_recovery(
     code: str,
 ) -> dict[str, Any]:
     code_hash = _email_recovery_code_hash(code)
+    ensure_visitor_customer(assistant, conversation_id, visitor_token)
     try:
         result = _run_rpc("oria_commerce_assistant_identity_email_recovery_verify_v1", {
             "p_assistant_id": str(assistant["id"]),
