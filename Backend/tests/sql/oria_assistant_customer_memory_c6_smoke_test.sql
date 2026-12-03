@@ -112,6 +112,12 @@ begin
         raise exception 'C6 owner conversation detail did not return the transcript';
     end if;
 
+    if v_detail#>>'{customer_profile,customer,display_name}' <> 'Awa'
+       or v_detail#>>'{customer_profile,memory,attributes,email_candidate}' <> 'awa@example.test'
+       or jsonb_array_length(v_detail#>'{customer_profile,activities}') < 2 then
+        raise exception 'C6 owner conversation detail did not expose the CRM customer profile: %', v_detail;
+    end if;
+
     select public.oria_assistant_visitor_push_subscribe_v1(
         v_assistant, v_conversation, v_token,
         'https://push.example.test/subscription/c6',
