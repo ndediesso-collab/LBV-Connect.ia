@@ -4,7 +4,7 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 
-from app.services.oria_collab_chat_hub_service import ChatHubService
+from app.services.oria_collab_chat_hub_service import ChatHubService, valid_file_name
 
 
 class FakeQuery:
@@ -75,3 +75,11 @@ def test_delete_messages_rejects_invalid_selection_without_rpc():
         service.delete_messages(actor_id, workspace_id, group_id, [repeated, repeated])
     assert duplicate.value.status_code == 422
     assert db.calls == []
+
+
+def test_group_media_whitelist_includes_short_video_files():
+    assert valid_file_name("event.mp4") == ("event.mp4", "video/mp4")
+    assert valid_file_name("recap.mov") == ("recap.mov", "video/quicktime")
+    with pytest.raises(HTTPException) as invalid:
+        valid_file_name("script.svg")
+    assert invalid.value.status_code == 415
