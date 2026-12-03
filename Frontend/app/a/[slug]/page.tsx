@@ -157,6 +157,15 @@ export default function PublicAssistantPage() {
   const [visitorPushEnabled, setVisitorPushEnabled] = useState(false);
   const [visitorPushBusy, setVisitorPushBusy] = useState(false);
   const [visitorPushNotice, setVisitorPushNotice] = useState("");
+  const [identityRecoveryOpen, setIdentityRecoveryOpen] = useState(false);
+  const [identityRecoveryMode, setIdentityRecoveryMode] = useState<"idle" | "created" | "verify">("idle");
+  const [identityRecoveryBundle, setIdentityRecoveryBundle] = useState("");
+  const [identityRecoveryInput, setIdentityRecoveryInput] = useState("");
+  const [identityRecoveryExpiresAt, setIdentityRecoveryExpiresAt] = useState("");
+  const [identityRecoveryBusy, setIdentityRecoveryBusy] = useState(false);
+  const [identityRecoveryNotice, setIdentityRecoveryNotice] = useState("");
+  const [identityRecoveryError, setIdentityRecoveryError] = useState("");
+  const [identityRecoveryCopied, setIdentityRecoveryCopied] = useState(false);
   const [confirmingRequest, setConfirmingRequest] = useState(false);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [visitor, setVisitor] = useState<VisitorSession | null>(null);
@@ -526,6 +535,76 @@ export default function PublicAssistantPage() {
       setVisitorPushNotice(err instanceof Error ? err.message : "Impossible d'activer les notifications.");
     } finally {
       setVisitorPushBusy(false);
+    }
+  };
+
+  const createIdentityRecoveryCode = async () => {
+    if (!visitor || !assistant?.ticketing_enabled || identityRecoveryBusy) return;
+    setIdentityRecoveryBusy(true);
+    setIdentityRecoveryError("");
+    setIdentityRecoveryNotice("");
+    setIdentityRecoveryBundle("");
+    setIdentityRecoveryCopied(false);
+    try {
+      const payload = await fetchPublic(
+        `/assistant/public/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(visitor.conversation_id)}/identity/recovery/start`,
+        {
+          method: "POST",
+          headers: { "x-oria-visitor-token": visitor.visitor_token },
+        },
+      );
+      const challengeId = String(payload.challenge_id || "");
+      const recoveryCode = String(payload.recovery_code || "");
+      if (!challengeId || !recoveryCode) throw new Error("Le code de récupération n'a pas pu être créé.");
+      setIdentityRecoveryBundle(`${challengeId}.${recoveryCode}`);
+      setIdentityRecoveryExpiresAt(String(payload.expires_at || ""));
+      setIdentityRecoveryMode("created");
+      setIdentityRecoveryNotice("Ce code permet de retrouver cette fiche depuis un autre appareil. Conservez-le maintenant : il ne sera plus affiché après fermeture de cette fenêtre.");
+    } catch (err) {
+      setIdentityRecoveryError(err instanceof PublicApiError ? err.message : err instanceof Error ? err.message : "Impossible de créer le code de récupération.");
+    } finally {
+      setIdentityRecoveryBusy(false);
+    }
+  };
+
+  const copyIdentityRecoveryCode = async () => {
+    if (!identityRecoveryBundle) return;
+    try {
+      await navigator.clipboard.writeText(identityRecoveryBundle);
+      setIdentityRecoveryCopied(true);
+      setIdentityRecoveryNotice("Code copié. Conservez-le dans un endroit privé.");
+    } catch {
+      setIdentityRecoveryError("La copie automatique est indisponible. Sélectionnez et copiez le code manuellement.");
+    }
+  };
+
+  const verifyIdentityRecoveryCode = async () => {
+    if (!visitor || identityRecoveryBusy) return;
+    const [challengeId = "", recoveryCode = ""] = identityRecoveryInput.trim().split(".");
+    if (!challengeId || !recoveryCode || identityRecoveryInput.trim().split(".").length !== 2) {
+      setIdentityRecoveryError("Collez le code complet au format affiché sur votre appareil déjà reconnu.");
+      return;
+    }
+    setIdentityRecoveryBusy(true);
+    setIdentityRecoveryError("");
+    setIdentityRecoveryNotice("");
+    try {
+      await fetchPublic(
+        `/assistant/public/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(visitor.conversation_id)}/identity/recovery/verify`,
+        {
+          method: "POST",
+          headers: { "x-oria-visitor-token": visitor.visitor_token },
+          body: JSON.stringify({ challenge_id: challengeId, recovery_code: recoveryCode }),
+        },
+      );
+      await loadMessages(visitor);
+      setIdentityRecoveryMode("idle");
+      setIdentityRecoveryInput("");
+      setIdentityRecoveryNotice("Votre fiche client a été retrouvée. ORIA pourra désormais utiliser votre contexte commercial précédent dans cette boutique.");
+    } catch (err) {
+      setIdentityRecoveryError(err instanceof PublicApiError ? err.message : err instanceof Error ? err.message : "Impossible de vérifier ce code.");
+    } finally {
+      setIdentityRecoveryBusy(false);
     }
   };
 
@@ -1165,6 +1244,90 @@ export default function PublicAssistantPage() {
             <>
               {error && <div className="oria-error" role="alert">{error}</div>}
               <div className="oria-composer-wrap">
+                {assistant.ticketing_enabled && visitor && (
+                  <section className="mx-auto mb-3 w-full max-w-[1100px] rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-3" aria-label="Récupération de la fiche client">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-semibold text-neutral-800">Retrouver ma fiche sur un autre appareil</p>
+                        <p className="mt-0.5 text-[10px] leading-4 text-neutral-500">Créez un code depuis un appareil déjà reconnu, puis saisissez-le ici sur le nouvel appareil.</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIdentityRecoveryOpen(value => !value);
+                          setIdentityRecoveryError("");
+                          setIdentityRecoveryNotice("");
+                        }}
+                        className="shrink-0 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-[10px] font-semibold text-neutral-700 hover:bg-neutral-100"
+                      >
+                        {identityRecoveryOpen ? "Fermer" : "Récupérer ma fiche"}
+                      </button>
+                    </div>
+                    {identityRecoveryOpen && (
+                      <div className="mt-3 border-t border-neutral-200 pt-3">
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void createIdentityRecoveryCode()}
+                            disabled={identityRecoveryBusy}
+                            className="rounded-lg bg-neutral-950 px-3 py-2 text-[10px] font-semibold text-white disabled:opacity-50"
+                          >
+                            {identityRecoveryBusy && identityRecoveryMode !== "verify" ? "Création…" : "Créer un code sur cet appareil"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIdentityRecoveryMode("verify");
+                              setIdentityRecoveryError("");
+                              setIdentityRecoveryNotice("");
+                            }}
+                            disabled={identityRecoveryBusy}
+                            className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-[10px] font-semibold text-neutral-700 disabled:opacity-50"
+                          >
+                            J&apos;ai déjà un code
+                          </button>
+                        </div>
+                        {identityRecoveryMode === "created" && identityRecoveryBundle && (
+                          <div className="mt-3 rounded-lg border border-neutral-200 bg-white p-3">
+                            <p className="text-[10px] leading-4 text-neutral-600">Votre code de récupération (valable 15 minutes) :</p>
+                            <p className="mt-2 break-all rounded-lg bg-neutral-100 p-3 font-mono text-[11px] font-semibold text-neutral-950">{identityRecoveryBundle}</p>
+                            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                              <p className="text-[10px] text-neutral-500">{identityRecoveryExpiresAt ? `Expire le ${new Date(identityRecoveryExpiresAt).toLocaleString("fr-GA")}` : "Code temporaire"}</p>
+                              <button type="button" onClick={() => void copyIdentityRecoveryCode()} className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-2 text-[10px] font-semibold text-neutral-700 hover:bg-neutral-50">
+                                {identityRecoveryCopied ? <Check size={12} /> : <Copy size={12} />}
+                                {identityRecoveryCopied ? "Copié" : "Copier le code"}
+                              </button>
+                            </div>
+                            <p className="mt-2 text-[10px] leading-4 text-amber-800">Ne partagez ce code avec personne. Toute personne qui le possède peut tenter de rattacher une session à cette fiche jusqu&apos;à son expiration.</p>
+                          </div>
+                        )}
+                        {identityRecoveryMode === "verify" && (
+                          <form
+                            onSubmit={event => { event.preventDefault(); void verifyIdentityRecoveryCode(); }}
+                            className="mt-3 flex flex-col gap-2 sm:flex-row"
+                          >
+                            <input
+                              value={identityRecoveryInput}
+                              onChange={event => setIdentityRecoveryInput(event.target.value)}
+                              maxLength={180}
+                              autoComplete="off"
+                              spellCheck={false}
+                              placeholder="Collez votre code complet ici"
+                              aria-label="Code complet de récupération"
+                              className="h-10 min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-3 text-[11px] outline-none focus:border-neutral-500"
+                            />
+                            <button type="submit" disabled={identityRecoveryBusy || !identityRecoveryInput.trim()} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-neutral-950 px-4 text-[10px] font-semibold text-white disabled:opacity-50">
+                              {identityRecoveryBusy ? <LoaderCircle size={12} className="animate-spin" /> : null}
+                              Vérifier et retrouver ma fiche
+                            </button>
+                          </form>
+                        )}
+                        {identityRecoveryNotice && <p className="mt-2 text-[10px] leading-4 text-neutral-600" role="status">{identityRecoveryNotice}</p>}
+                        {identityRecoveryError && <p className="mt-2 text-[10px] leading-4 text-red-700" role="alert">{identityRecoveryError}</p>}
+                      </div>
+                    )}
+                  </section>
+                )}
                 {assistant.visitor_push_public_key && visitor && (
                   <div className="mx-auto mb-2 flex max-w-[1100px] flex-wrap items-center justify-between gap-2">
                     <p className="text-[11px] leading-5 text-neutral-500">

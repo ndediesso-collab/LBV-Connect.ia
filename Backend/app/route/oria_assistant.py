@@ -53,6 +53,10 @@ from app.services.oria_assistant_customer_service import (
     send_owner_message,
     set_owner_takeover,
 )
+from app.services.oria_assistant_identity_service import (
+    create_recovery_challenge,
+    verify_recovery_challenge,
+)
 from app.services.oria_assistant_requests_service import (
     cancel_visitor_request_draft,
     confirm_visitor_request,
@@ -154,6 +158,12 @@ class VisitorPushSubscriptionPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
     endpoint: str = Field(min_length=20, max_length=2048, pattern=r"^https://")
     keys: VisitorPushSubscriptionKeys
+
+
+class VisitorIdentityRecoveryVerifyPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    challenge_id: UUID
+    recovery_code: str = Field(min_length=12, max_length=20)
 
 
 class AssistantTicketOrderPayload(BaseModel):
@@ -590,6 +600,37 @@ def public_list_conversations(
         "success": True,
         "conversations": list_visitor_conversations(str(assistant["id"]), visitor_token or ""),
     }
+
+
+@router.post("/public/{slug}/conversations/{conversation_id}/identity/recovery/start")
+def public_start_identity_recovery(
+    slug: str,
+    conversation_id: UUID,
+    visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
+):
+    assistant = get_public_assistant(slug)
+    return create_recovery_challenge(
+        assistant=assistant,
+        conversation_id=str(conversation_id),
+        visitor_token=visitor_token or "",
+    )
+
+
+@router.post("/public/{slug}/conversations/{conversation_id}/identity/recovery/verify")
+def public_verify_identity_recovery(
+    slug: str,
+    conversation_id: UUID,
+    payload: VisitorIdentityRecoveryVerifyPayload,
+    visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
+):
+    assistant = get_public_assistant(slug)
+    return verify_recovery_challenge(
+        assistant=assistant,
+        conversation_id=str(conversation_id),
+        visitor_token=visitor_token or "",
+        challenge_id=str(payload.challenge_id),
+        recovery_code=payload.recovery_code,
+    )
 
 
 @router.get("/public/{slug}/conversations/{conversation_id}/messages")
