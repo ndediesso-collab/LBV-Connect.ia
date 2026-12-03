@@ -23,6 +23,7 @@ MIME = {
     ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     ".webm": "audio/webm", ".ogg": "audio/ogg", ".m4a": "audio/mp4",
     ".mp3": "audio/mpeg", ".wav": "audio/wav",
+    ".mp4": "video/mp4", ".mov": "video/quicktime",
 }
 
 
@@ -311,6 +312,8 @@ class ChatHubService:
             or (expected_type == "audio/mpeg" and (data.startswith(b"ID3") or
                 (len(data)>=2 and data[0] == 0xff and (data[1]&0xe0)==0xe0)))
             or (expected_type == "audio/wav" and data[:4] == b"RIFF" and data[8:12] == b"WAVE")
+            or (expected_type in ("video/mp4", "video/quicktime") and
+                len(data) >= 12 and data[4:8] == b"ftyp")
         )
         if not signature_ok:
             raise HTTPException(415, "Le contenu du fichier ne correspond pas à son format.")
