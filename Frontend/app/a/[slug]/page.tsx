@@ -6,7 +6,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   ArrowUp, Building2, CarFront, Check, Copy, Hotel, LoaderCircle,
-  LockKeyhole, MessageCircle, RefreshCw, Store,
+  LockKeyhole, MessageCircle, Plus, RefreshCw, Store,
 } from "lucide-react";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
@@ -24,6 +24,12 @@ type Message = {
   created_at?: string;
 };
 type VisitorSession = { conversation_id: string; visitor_token: string };
+type ConversationSummary = { conversation_id: string; created_at: string };
+type VisitorIdentityStore = {
+  visitor_token: string;
+  active_conversation_id: string;
+  conversations: ConversationSummary[];
+};
 type PendingRequest = {
   draft_id: string;
   request_type: string;
@@ -84,6 +90,7 @@ export default function PublicAssistantPage() {
   const [confirmingRequest, setConfirmingRequest] = useState(false);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [visitor, setVisitor] = useState<VisitorSession | null>(null);
+  const [conversationList, setConversationList] = useState<ConversationSummary[]>([]);
   const [draft, setDraft] = useState("");
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
@@ -127,18 +134,41 @@ export default function PublicAssistantPage() {
     setPendingRequest(payload.pending_request && typeof payload.pending_request === "object" ? payload.pending_request as PendingRequest : null);
   }, [fetchPublic, slug]);
 
-  const createVisitorSession = useCallback(async (): Promise<VisitorSession> => {
-    const started = await fetchPublic(`/assistant/public/${encodeURIComponent(slug)}/conversations`, { method: "POST" });
+  const createVisitorSession = useCallback(async (existingVisitorToken?: string): Promise<VisitorSession> => {
+    const started = await fetchPublic(
+      `/assistant/public/${encodeURIComponent(slug)}/conversations`,
+      {
+        method: "POST",
+        body: JSON.stringify(existingVisitorToken ? { visitor_token: existingVisitorToken } : {}),
+      },
+    );
     const session = {
       conversation_id: String(started.conversation_id || ""),
-      visitor_token: String(started.visitor_token || ""),
+      visitor_token: String(started.visitor_token || existingVisitorToken || ""),
     };
     if (!session.conversation_id || !session.visitor_token) {
       throw new PublicApiError("Impossible de démarrer cette conversation.", 503);
     }
-    try { window.localStorage.setItem(storageKey, JSON.stringify(session)); } catch { /* session valable dans l'onglet */ }
     return session;
-  }, [fetchPublic, slug, storageKey]);
+  }, [fetchPublic, slug]);
+
+  const listVisitorConversations = useCallback(async (visitorToken: string): Promise<ConversationSummary[]> => {
+    const payload = await fetchPublic(
+      `/assistant/public/${encodeURIComponent(slug)}/conversations`,
+      { headers: { "x-oria-visitor-token": visitorToken } },
+    );
+    return Array.isArray(payload.conversations) ? payload.conversations as ConversationSummary[] : [];
+  }, [fetchPublic, slug]);
+
+  const persistVisitorIdentity = (visitorToken: string, activeConversationId: string, list: ConversationSummary[]) => {
+    setConversationList(list);
+    const value: VisitorIdentityStore = {
+      visitor_token: visitorToken,
+      active_conversation_id: activeConversationId,
+      conversations: list,
+    };
+    try { window.localStorage.setItem(storageKey, JSON.stringify(value)); } catch { /* session valable dans l'onglet */ }
+  };
 
   useEffect(() => {
     let active = true;
@@ -152,21 +182,63 @@ export default function PublicAssistantPage() {
         if (!publicAssistant?.name) throw new PublicApiError("Cet assistant n'est pas disponible publiquement.", 404);
         setAssistant(publicAssistant);
 
-        let session: VisitorSession | null = null;
+        let storedToken = "";
+        let activeConversationId = "";
         try {
           const stored = window.localStorage.getItem(storageKey);
-          if (stored) session = JSON.parse(stored) as VisitorSession;
-        } catch { session = null; }
+          if (stored) {
+            const parsed = JSON.parse(stored) as Partial<VisitorIdentityStore & VisitorSession>;
+            storedToken = String(parsed.visitor_token || "");
+            activeConversationId = String(parsed.active_conversation_id || parsed.conversation_id || "");
+          }
+        } catch {
+          storedToken = "";
+          activeConversationId = "";
+        }
 
-        if (session?.conversation_id && session?.visitor_token) {
+        let session: VisitorSession | null = null;
+        if (storedToken) {
           try {
-            await loadMessages(session);
+            let list = await listVisitorConversations(storedToken);
+            if (!active) return;
+            let activeId = list.some(item => item.conversation_id === activeConversationId)
+              ? activeConversationId
+              : list[0]?.conversation_id || "";
+
+            // Compatibility: older browser storage held one conversation only.
+            if (!activeId && activeConversationId) {
+              const legacySession = { conversation_id: activeConversationId, visitor_token: storedToken };
+              try {
+                await loadMessages(legacySession);
+                list = [{ conversation_id: activeConversationId, created_at: new Date().toISOString() }];
+                activeId = activeConversationId;
+                session = legacySession;
+              } catch {
+                session = null;
+              }
+            }
+
+            if (activeId && !session) {
+              session = { conversation_id: activeId, visitor_token: storedToken };
+              await loadMessages(session);
+            }
+            if (session) {
+              persistVisitorIdentity(storedToken, session.conversation_id, list);
+            } else {
+              session = await createVisitorSession(storedToken);
+              list = [{ conversation_id: session.conversation_id, created_at: new Date().toISOString() }, ...list];
+              persistVisitorIdentity(storedToken, session.conversation_id, list);
+              if (active) setMessages([]);
+            }
           } catch {
             session = null;
           }
         }
+
         if (!session) {
           session = await createVisitorSession();
+          const list = [{ conversation_id: session.conversation_id, created_at: new Date().toISOString() }];
+          persistVisitorIdentity(session.visitor_token, session.conversation_id, list);
           if (active) setMessages([]);
         }
         if (active) setVisitor(session);
@@ -178,7 +250,7 @@ export default function PublicAssistantPage() {
     }
     if (slug) void initialize();
     return () => { active = false; };
-  }, [createVisitorSession, fetchPublic, loadMessages, slug, storageKey]);
+  }, [createVisitorSession, fetchPublic, listVisitorConversations, loadMessages, slug, storageKey]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -304,7 +376,12 @@ export default function PublicAssistantPage() {
     setRestarting(true);
     setError("");
     try {
-      const session = await createVisitorSession();
+      const session = await createVisitorSession(visitor?.visitor_token);
+      const list = [
+        { conversation_id: session.conversation_id, created_at: new Date().toISOString() },
+        ...conversationList.filter(item => item.conversation_id !== session.conversation_id),
+      ];
+      persistVisitorIdentity(session.visitor_token, session.conversation_id, list);
       pendingRequestRef.current = null;
       setVisitor(session);
       setMessages([]);
@@ -315,6 +392,25 @@ export default function PublicAssistantPage() {
       setError(userFacingError(err));
     } finally {
       setRestarting(false);
+    }
+  };
+
+  const switchConversation = async (conversationId: string) => {
+    if (!visitor || !conversationId || visitor.conversation_id === conversationId || sending) return;
+    setLoading(true);
+    setError("");
+    const nextSession = { conversation_id: conversationId, visitor_token: visitor.visitor_token };
+    try {
+      await loadMessages(nextSession);
+      setVisitor(nextSession);
+      persistVisitorIdentity(visitor.visitor_token, conversationId, conversationList);
+      pendingRequestRef.current = null;
+      setDraft("");
+      if (inputRef.current) inputRef.current.style.height = "auto";
+    } catch (err) {
+      setError(userFacingError(err));
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -444,8 +540,22 @@ export default function PublicAssistantPage() {
                 <span className="oria-status-dot" />
                 <span className="oria-status-label">Assistant disponible</span>
               </div>
-              <button className="oria-icon-button" type="button" onClick={() => void restartConversation()} disabled={!visitor || restarting || sending} aria-label="Recommencer la conversation" title="Recommencer">
-                {restarting ? <LoaderCircle size={15} className="animate-spin" /> : <RefreshCw size={15} />}
+              <select
+                value={visitor?.conversation_id || ""}
+                onChange={event => void switchConversation(event.target.value)}
+                disabled={!visitor || restarting || sending}
+                aria-label="Choisir une conversation précédente"
+                title="Historique des conversations"
+                className="max-w-[138px] rounded-xl border border-neutral-200 bg-white px-2 py-2 text-[11px] text-neutral-700 outline-none sm:max-w-[190px] sm:px-3"
+              >
+                {conversationList.map((item, index) => (
+                  <option key={item.conversation_id} value={item.conversation_id}>
+                    Discussion {conversationList.length - index} · {item.created_at ? new Date(item.created_at).toLocaleDateString("fr-GA") : "Historique"}
+                  </option>
+                ))}
+              </select>
+              <button className="oria-icon-button" type="button" onClick={() => void restartConversation()} disabled={!visitor || restarting || sending} aria-label="Nouvelle conversation" title="Nouvelle conversation">
+                {restarting ? <LoaderCircle size={15} className="animate-spin" /> : <Plus size={15} />}
               </button>
             </div>
           </header>
@@ -566,7 +676,7 @@ export default function PublicAssistantPage() {
                 </form>
                 <div className="oria-composer-hint">
                   <span>{pendingRequest ? "Confirmez ou annulez la demande ci-dessus." : "Entrée pour revenir à la ligne · Ctrl + Entrée pour envoyer"}</span>
-                  <span className="oria-privacy"><LockKeyhole size={11} /> Session temporaire</span>
+                  <span className="oria-privacy"><LockKeyhole size={11} /> Historique privé de cette boutique</span>
                 </div>
               </div>
               <footer className="oria-footer">
