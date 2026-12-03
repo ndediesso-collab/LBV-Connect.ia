@@ -9,23 +9,6 @@ alter table public.oria_commerce_assistant_request_links
     add column if not exists merchant_validated_at timestamptz,
     add column if not exists merchant_validated_by_user_id uuid references auth.users(id) on delete restrict;
 
-alter table public.oria_assistant_messages
-    add column if not exists attachments jsonb not null default '[]'::jsonb;
-
-do $block$
-begin
-    if not exists (
-        select 1 from pg_catalog.pg_constraint
-         where conname = 'oria_assistant_messages_attachments_array_check'
-           and conrelid = 'public.oria_assistant_messages'::regclass
-    ) then
-        alter table public.oria_assistant_messages
-            add constraint oria_assistant_messages_attachments_array_check
-            check (jsonb_typeof(attachments) = 'array');
-    end if;
-end;
-$block$;
-
 create table if not exists public.oria_commerce_assistant_documents (
     id uuid primary key,
     business_id uuid not null,
@@ -154,8 +137,6 @@ declare
     v_link public.oria_commerce_assistant_request_links%rowtype;
     v_document public.oria_commerce_assistant_documents%rowtype;
     v_role text;
-    v_message text;
-    v_attachment jsonb;
 begin
     select m.role into v_role
       from public.oria_commerce_members m
@@ -192,27 +173,6 @@ begin
         v_link.conversation_id, p_request_id,
         p_document_type, btrim(p_title), btrim(p_file_name), p_storage_path, p_user_id
     ) returning * into v_document;
-
-    v_attachment := jsonb_build_object(
-        'id', v_document.id,
-        'document_type', v_document.document_type,
-        'title', v_document.title,
-        'file_name', v_document.file_name,
-        'content_type', v_document.content_type,
-        'published_at', v_document.published_at
-    );
-    v_message := case v_document.document_type
-        when 'ticket' then 'Votre ticket est prêt. Le marchand a validé votre demande et vient de publier votre document dans cette boutique. Vous pouvez le consulter ou le télécharger ci-dessous.'
-        when 'receipt' then 'Votre reçu est prêt. Le marchand a validé votre demande et vient de publier votre document dans cette boutique. Vous pouvez le consulter ou le télécharger ci-dessous.'
-        else 'Votre document est prêt. Le marchand a validé votre demande et vient de le publier dans cette boutique. Vous pouvez le consulter ou le télécharger ci-dessous.'
-    end;
-
-    insert into public.oria_assistant_messages (
-        conversation_id, owner_user_id, run_id, role, content, attachments
-    ) values (
-        v_link.conversation_id, v_link.owner_user_id, null, 'assistant',
-        v_message, jsonb_build_array(v_attachment)
-    );
 
     return jsonb_build_object(
         'id', v_document.id,
@@ -359,7 +319,4 @@ grant execute on function public.oria_commerce_assistant_requests_list_v1(uuid,u
 
 comment on table public.oria_commerce_assistant_documents is
     'Private PDF files published into a visitor conversation after manual Commerce validation.';
-comment on column public.oria_assistant_messages.attachments is
-    'Published document references rendered as attachment cards in the public Assistant transcript.';
-
 commit;
