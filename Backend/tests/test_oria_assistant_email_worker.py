@@ -97,3 +97,45 @@ def test_assistant_email_worker_respects_lower_configured_limit(monkeypatch):
     _clear(monkeypatch)
     monkeypatch.setenv("ORIA_ASSISTANT_EMAIL_DAILY_LIMIT", "120")
     assert worker._effective_daily_limit() == 120
+
+
+def test_transactional_email_uses_existing_assistant_brevo_transport(monkeypatch):
+    _clear(monkeypatch)
+    monkeypatch.setenv("ORIA_ASSISTANT_EMAIL_WORKER_ENABLED", "1")
+    monkeypatch.setenv("ORIA_ASSISTANT_BREVO_API_KEY", "xkeysib-existing")
+    monkeypatch.setenv("ORIA_ASSISTANT_EMAIL_FROM", "assistant@oria.example")
+    monkeypatch.setenv("ORIA_ASSISTANT_EMAIL_REPLY_TO", "support@oria.example")
+    response = Mock(status_code=202, content=b'{"messageId":"<test-message>"}')
+    response.json.return_value = {"messageId": "<test-message>"}
+    with patch.object(worker.requests, "post", return_value=response) as post:
+        message_id = worker.send_transactional_email({
+            "to_email": "client@example.test",
+            "subject": "Votre code ORIA",
+            "html_content": "<p>Code sécurisé</p>",
+            "text_content": "Code sécurisé",
+        })
+    assert message_id == "<test-message>"
+    assert post.call_args.args[0] == worker.BREVO_URL
+    assert post.call_args.kwargs["headers"]["api-key"] == "xkeysib-existing"
+    assert post.call_args.kwargs["json"]["sender"]["email"] == "assistant@oria.example"
+    assert post.call_args.kwargs["json"]["replyTo"] == {"email": "support@oria.example"}
+
+
+def test_transactional_email_rejects_provider_failure(monkeypatch):
+    _clear(monkeypatch)
+    monkeypatch.setenv("ORIA_ASSISTANT_EMAIL_WORKER_ENABLED", "1")
+    monkeypatch.setenv("ORIA_ASSISTANT_BREVO_API_KEY", "xkeysib-existing")
+    monkeypatch.setenv("ORIA_ASSISTANT_EMAIL_FROM", "assistant@oria.example")
+    response = Mock(status_code=503, content=b"")
+    with patch.object(worker.requests, "post", return_value=response):
+        try:
+            worker.send_transactional_email({
+                "to_email": "client@example.test",
+                "subject": "Votre code ORIA",
+                "html_content": "<p>Code</p>",
+                "text_content": "Code",
+            })
+        except RuntimeError as exc:
+            assert str(exc) == "oria_assistant_email_delivery_failed_503"
+        else:
+            raise AssertionError("Expected Brevo delivery failure")
