@@ -57,3 +57,14 @@ create table public.oria_assistant_messages (
     content text not null,
     created_at timestamptz not null default now()
 );
+
+-- Minimal run ledger fixture required by the C6 CRM turn idempotency contract.
+create table public.oria_assistant_runs (
+    id uuid primary key,
+    request_id uuid not null unique,
+    owner_user_id uuid not null references auth.users(id) on delete restrict,
+    assistant_id uuid not null references public.oria_assistants(id) on delete restrict,
+    conversation_id uuid not null references public.oria_assistant_conversations(id) on delete restrict,
+    status text not null,
+    created_at timestamptz not null default now()
+);
