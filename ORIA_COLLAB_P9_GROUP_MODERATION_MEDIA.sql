@@ -23,7 +23,7 @@ CREATE INDEX IF NOT EXISTS oria_collab_group_messages_active_idx
   WHERE deleted_at IS NULL;
 
 CREATE INDEX IF NOT EXISTS oria_collab_chat_files_active_group_idx
-  ON public.oria_collab_chat_files(workspace_id, group_message_id, created_at DESC)
+  ON public.oria_collab_chat_files(workspace_id, group_message_id)
   WHERE deleted_at IS NULL;
 
 ALTER TABLE public.oria_collab_groups ENABLE ROW LEVEL SECURITY;
