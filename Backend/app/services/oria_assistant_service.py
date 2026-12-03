@@ -138,6 +138,22 @@ def _pack_wallet(owner_user_id: str):
     return wallet
 
 
+def assistant_ticketing_pack_eligible(owner_user_id: str) -> bool:
+    """Ticketing inside a public Assistant shop is a Pro/Business entitlement.
+    Standalone Commerce ticketing does not use this check.
+    """
+    try:
+        wallet = credit_repository.get_wallet(str(owner_user_id))
+    except Exception:
+        logger.exception("Could not verify the Assistant ticketing pack entitlement")
+        return False
+    return bool(
+        wallet is not None
+        and wallet.is_pack_active
+        and wallet.pack_id in {"pro_pack", "business_pack"}
+    )
+
+
 def list_owner_assistants(owner_user_id: str) -> list[dict[str, Any]]:
     response = (
         supabase.table("oria_assistants").select(
@@ -373,8 +389,11 @@ def get_public_assistant_for_generation(slug: str) -> dict[str, Any]:
 
 def start_visitor_conversation(
     assistant: Mapping[str, Any], *, visitor_token: str | None = None,
+    source_channel: str = "web",
 ) -> dict[str, str]:
     _pack_wallet(str(assistant["owner_user_id"]))
+    if source_channel not in {"web", "whatsapp"}:
+        raise HTTPException(422, "Canal visiteur invalide.")
     conversation_id = str(uuid.uuid4())
     visitor_token = visitor_token or secrets.token_urlsafe(32)
     if len(visitor_token) < 32 or len(visitor_token) > 256:
@@ -385,6 +404,7 @@ def start_visitor_conversation(
         "assistant_id": assistant["id"],
         "owner_user_id": assistant["owner_user_id"],
         "visitor_token_hash": token_hash,
+        "visitor_channel": source_channel,
     }).select("id").execute()
     if _first(response.data) is None:
         raise HTTPException(500, "Impossible de démarrer cette conversation.")
@@ -920,6 +940,8 @@ def send_visitor_message(
             visitor_message=clean_message,
             assistant_message=str(result.get("message") or ""),
             request_draft=request_draft,
+            trusted_phone=trusted_visitor_phone,
+            source_channel="whatsapp" if trusted_visitor_phone else "web",
         )
     except Exception:
         # CRM capture runs after the paid answer is safely stored and must never duplicate or block it.
