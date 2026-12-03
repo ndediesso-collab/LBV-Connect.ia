@@ -39,8 +39,8 @@ create table if not exists public.oria_commerce_assistant_identity_recovery_chal
         foreign key (customer_id, business_id)
         references public.oria_commerce_customers(id, business_id) on delete restrict,
     constraint oria_commerce_assistant_identity_recovery_source_fk
-        foreign key (source_conversation_id, assistant_id)
-        references public.oria_assistant_conversations(id, assistant_id) on delete restrict
+        foreign key (source_conversation_id)
+        references public.oria_assistant_conversations(id) on delete restrict
 );
 
 create index if not exists oria_commerce_assistant_identity_recovery_lookup_idx
