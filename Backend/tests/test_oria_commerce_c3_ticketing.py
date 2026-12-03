@@ -83,9 +83,10 @@ class TicketingServiceTests(unittest.TestCase):
         self.assertTrue(params["p_slug"].startswith("after-school-party-"))
         self.assertEqual(result["id"], EVENT_ID)
 
-    def test_public_order_uses_random_access_token_and_only_sends_hash_to_database(self):
-        self.client.responses["oria_commerce_public_order_create_v1"] = {
+    def test_public_order_captures_payer_identity_at_reservation_and_only_sends_token_hash(self):
+        self.client.responses["oria_commerce_public_order_create_v2"] = {
             "id": ORDER_ID, "reference": "EVT-ABC1234567", "payment_status": "pending_payment",
+            "payer_name": "Aline Moussavou", "payer_phone": "+24106000999",
         }
         result = self.service.create_public_order("after-school-party-a1b2c3d4", {
             "ticket_type_id": TYPE_ID,
@@ -93,13 +94,31 @@ class TicketingServiceTests(unittest.TestCase):
             "buyer_name": "Jean-Marc Moussavou",
             "buyer_phone": "+24106000000",
             "buyer_email": "",
+            "payer_name": " Aline Moussavou ",
+            "payer_phone": " +24106000999 ",
             "payment_method": "airtel_money",
         })
-        params = self.client.calls[0][1]
+        name, params = self.client.calls[0]
+        self.assertEqual(name, "oria_commerce_public_order_create_v2")
         self.assertEqual(params["p_access_token_sha256"], hashlib.sha256(result["access_token"].encode()).hexdigest())
+        self.assertEqual(params["p_payer_name"], "Aline Moussavou")
+        self.assertEqual(params["p_payer_phone"], "+24106000999")
         self.assertNotIn("access_token", params)
         self.assertNotIn("access_token_sha256", result["order"])
         self.assertEqual(result["order"]["id"], ORDER_ID)
+
+    def test_public_payment_confirmation_uses_payer_details_saved_at_reservation(self):
+        self.client.responses["oria_commerce_public_order_mark_payment_submitted_v3"] = {
+            "id": ORDER_ID, "payment_status": "payment_submitted",
+        }
+        result = self.service.submit_public_payment("opaque-order-access-token")
+        name, params = self.client.calls[-1]
+        self.assertEqual(name, "oria_commerce_public_order_mark_payment_submitted_v3")
+        self.assertEqual(
+            params["p_access_token_sha256"],
+            hashlib.sha256("opaque-order-access-token".encode()).hexdigest(),
+        )
+        self.assertEqual(result["payment_status"], "payment_submitted")
 
     def test_assistant_checkout_reuses_c3_order_engine_with_conversation_idempotency(self):
         visitor_token = "visitor-secret-that-is-long-enough-for-assistant-ticketing"
