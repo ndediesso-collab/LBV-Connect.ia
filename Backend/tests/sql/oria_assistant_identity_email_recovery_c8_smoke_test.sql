@@ -220,10 +220,9 @@ begin
     if exists (
         select 1 from public.oria_commerce_assistant_identity_email_challenges ch
          where ch.id = v_email_challenge_id
-           and ch.code_hmac_sha256 = v_email_hash
-           and ch.code_hmac_sha256 = '12345678'
+           and char_length(ch.code_hmac_sha256) <> 64
     ) then
-        raise exception 'C8 challenge unexpectedly stores a plaintext OTP';
+        raise exception 'C8 challenge does not store a fixed-length HMAC digest';
     end if;
 end;
 $c8$;
