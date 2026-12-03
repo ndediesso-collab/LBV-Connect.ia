@@ -13,6 +13,7 @@ on:
       - "Backend/tests/test_oria_collab_business_insights.py"
       - "Backend/tests/test_oria_collab_entitlements.py"
       - "Backend/tests/test_oria_collab_moderation.py"
+      - "Backend/tests/test_oria_collab_group_ai_availability.py"
       - "ORIA_COLLAB_P9_GROUP_MODERATION_MEDIA.sql"
       - "Frontend/app/collaboratif/espaces/**/chat/page.tsx"
       - "Frontend/package.json"
@@ -76,6 +77,7 @@ jobs:
           tests/test_oria_collab_business_insights.py
           tests/test_oria_collab_entitlements.py
           tests/test_oria_collab_moderation.py
+          tests/test_oria_collab_group_ai_availability.py
           -q
 
       - name: Set up Node for collaborative UI type-check
