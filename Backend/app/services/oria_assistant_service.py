@@ -24,6 +24,7 @@ from app.services.oria_assistant_customer_service import (
     get_visitor_customer_context,
     previous_customer_history,
     record_visitor_turn,
+    record_visitor_message_during_takeover,
 )
 
 from app.services.oria_assistant_provider_adapter import (
@@ -580,9 +581,11 @@ def send_visitor_message(
     trusted_visitor_phone: str | None = None,
 ) -> dict[str, Any]:
     conversation = _visitor_conversation(str(assistant["id"]), conversation_id, visitor_token)
-    if conversation.get("human_takeover_active") is True:
-        raise HTTPException(409, "Le propriétaire a pris la main sur cette conversation. Tu recevras sa réponse ici.")
     clean_message = message.strip()
+    if conversation.get("human_takeover_active") is True:
+        return record_visitor_message_during_takeover(
+            assistant, conversation_id, visitor_token, clean_message,
+        )
     if not clean_message or len(clean_message) > ASSISTANT_MAX_MESSAGE_CHARS:
         raise HTTPException(422, f"Le message doit contenir entre 1 et {ASSISTANT_MAX_MESSAGE_CHARS} caractères.")
     try:
