@@ -775,4 +775,195 @@ revoke all on function public.oria_commerce_assistant_visitor_message_send_v1(uu
 grant execute on function public.oria_commerce_assistant_visitor_message_send_v1(uuid,uuid,text,text)
     to service_role;
 
+
+create or replace function public.oria_commerce_assistant_request_upsert_v2(
+    p_user_id uuid,
+    p_assistant_id uuid,
+    p_business_id uuid,
+    p_request_id uuid
+) returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+    v_assistant public.oria_assistants%rowtype;
+    v_business public.oria_commerce_businesses%rowtype;
+    v_request public.oria_assistant_requests%rowtype;
+    v_conversation public.oria_assistant_conversations%rowtype;
+    v_link public.oria_commerce_assistant_request_links%rowtype;
+    v_customer public.oria_commerce_customers%rowtype;
+    v_customer_id uuid;
+    v_result jsonb;
+begin
+    if p_user_id is null or p_assistant_id is null or p_business_id is null or p_request_id is null then
+        raise exception 'Missing assistant Commerce link parameters' using errcode = '22023';
+    end if;
+
+    perform pg_advisory_xact_lock(hashtext(p_request_id::text), hashtext('oria-assistant-commerce-request'));
+
+    select * into v_assistant from public.oria_assistants a
+     where a.id = p_assistant_id and a.owner_user_id = p_user_id
+       and a.commerce_business_id = p_business_id and a.archived_at is null;
+    if not found then raise exception 'Assistant Commerce business link mismatch' using errcode = '42501'; end if;
+
+    select * into v_business from public.oria_commerce_businesses b
+     where b.id = p_business_id and b.owner_user_id = p_user_id;
+    if not found or v_business.archived_at is not null then
+        raise exception 'Commerce business unavailable' using errcode = '42501';
+    end if;
+
+    select * into v_request from public.oria_assistant_requests r
+     where r.id = p_request_id and r.owner_user_id = p_user_id and r.assistant_id = p_assistant_id
+     for update;
+    if not found then raise exception 'Assistant request not found' using errcode = 'P0002'; end if;
+
+    select * into v_link from public.oria_commerce_assistant_request_links l
+     where l.request_id = p_request_id;
+    if found then
+        if v_link.business_id <> p_business_id or v_link.assistant_id <> p_assistant_id
+           or v_link.owner_user_id <> p_user_id then
+            raise exception 'Assistant request linked to another business' using errcode = '42501';
+        end if;
+        select * into v_customer from public.oria_commerce_customers cu
+         where cu.id = v_link.customer_id and cu.business_id = p_business_id;
+        return jsonb_build_object('linked', true, 'already_linked', true,
+                                  'request_id', p_request_id, 'business_id', p_business_id,
+                                  'customer', to_jsonb(v_customer));
+    end if;
+
+    select * into v_conversation from public.oria_assistant_conversations c
+     where c.id = v_request.conversation_id and c.assistant_id = p_assistant_id
+       and c.owner_user_id = p_user_id
+     for update;
+    if not found then raise exception 'Assistant conversation not found' using errcode = 'P0002'; end if;
+
+    v_customer_id := v_conversation.commerce_customer_id;
+    if v_customer_id is null or v_conversation.commerce_business_id <> p_business_id then
+        -- Legacy conversations without a C6 session profile keep the established C1 behavior.
+        select public.oria_commerce_assistant_request_upsert_v1(
+            p_user_id, p_assistant_id, p_business_id, p_request_id
+        ) into v_result;
+        return v_result;
+    end if;
+
+    select * into v_customer from public.oria_commerce_customers cu
+     where cu.id = v_customer_id and cu.business_id = p_business_id
+     for update;
+    if not found then raise exception 'Provisional CRM customer not found' using errcode = 'P0002'; end if;
+
+    if v_customer.display_name = 'Visiteur ORIA' then
+        update public.oria_commerce_customers
+           set display_name = left(btrim(v_request.customer_name), 160),
+               updated_at = now()
+         where id = v_customer_id and business_id = p_business_id;
+    end if;
+
+    insert into public.oria_commerce_assistant_request_links
+        (request_id, owner_user_id, assistant_id, conversation_id, business_id, customer_id)
+    values
+        (p_request_id, p_user_id, p_assistant_id, v_request.conversation_id, p_business_id, v_customer_id)
+    returning * into v_link;
+
+    insert into public.oria_commerce_customer_activities
+        (business_id, customer_id, activity_type, channel, direction, subject, content, created_by_user_id)
+    values
+        (p_business_id, v_customer_id, 'request', 'web', 'inbound',
+         left(coalesce(v_request.request_type, 'Demande reçue via assistant'), 180),
+         left(coalesce(v_request.summary, '') ||
+             case when v_request.customer_details is not null and v_request.customer_details <> '{}'::jsonb
+                  then E'\n\nInformations complémentaires : ' || left(v_request.customer_details::text, 1800)
+                  else '' end, 6000),
+         p_user_id);
+
+    update public.oria_commerce_assistant_customer_memory
+       set attributes = attributes || jsonb_strip_nulls(jsonb_build_object(
+               'customer_name', nullif(btrim(v_request.customer_name), ''),
+               'email_candidate', nullif(lower(btrim(coalesce(v_request.customer_email, ''))), ''),
+               'phone_candidate', nullif(btrim(v_request.customer_phone), '')
+           )),
+           last_conversation_id = v_request.conversation_id,
+           last_seen_at = now(),
+           updated_at = now()
+     where business_id = p_business_id and assistant_id = p_assistant_id
+       and customer_id = v_customer_id;
+
+    select * into v_customer from public.oria_commerce_customers cu
+     where cu.id = v_customer_id and cu.business_id = p_business_id;
+    return jsonb_build_object('linked', true, 'already_linked', false,
+                              'request_id', p_request_id, 'business_id', p_business_id,
+                              'customer', to_jsonb(v_customer));
+end;
+$function$;
+
+revoke all on function public.oria_commerce_assistant_request_upsert_v2(uuid,uuid,uuid,uuid)
+    from public, anon, authenticated;
+grant execute on function public.oria_commerce_assistant_request_upsert_v2(uuid,uuid,uuid,uuid)
+    to service_role;
+
+alter table public.oria_commerce_assistant_ticket_orders
+    add column if not exists assistant_customer_id uuid;
+
+do $ticket_customer_fk$
+begin
+    if not exists (
+        select 1 from pg_catalog.pg_constraint
+         where conname = 'oria_commerce_assistant_ticket_orders_customer_fk'
+           and conrelid = 'public.oria_commerce_assistant_ticket_orders'::regclass
+    ) then
+        alter table public.oria_commerce_assistant_ticket_orders
+            add constraint oria_commerce_assistant_ticket_orders_customer_fk
+            foreign key (assistant_customer_id, business_id)
+            references public.oria_commerce_customers(id, business_id) on delete restrict;
+    end if;
+end;
+$ticket_customer_fk$;
+
+create or replace function public.oria_commerce_assistant_ticket_customer_link_v1(
+    p_assistant_id uuid,
+    p_conversation_id uuid,
+    p_visitor_token_sha256 text,
+    p_order_id uuid
+) returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+    v_conversation public.oria_assistant_conversations%rowtype;
+    v_mapping public.oria_commerce_assistant_ticket_orders%rowtype;
+begin
+    select * into v_conversation
+      from public.oria_assistant_conversations c
+     where c.id = p_conversation_id and c.assistant_id = p_assistant_id
+       and c.visitor_token_hash = p_visitor_token_sha256
+       and c.commerce_customer_id is not null and c.commerce_business_id is not null;
+    if not found then return jsonb_build_object('linked', false, 'reason', 'customer_profile_unavailable'); end if;
+
+    select * into v_mapping
+      from public.oria_commerce_assistant_ticket_orders m
+     where m.assistant_id = p_assistant_id and m.conversation_id = p_conversation_id
+       and m.order_id = p_order_id and m.business_id = v_conversation.commerce_business_id
+     for update;
+    if not found then raise exception 'Assistant ticket order not found' using errcode = 'P0002'; end if;
+
+    if v_mapping.assistant_customer_id is not null
+       and v_mapping.assistant_customer_id <> v_conversation.commerce_customer_id then
+        raise exception 'Assistant ticket order already linked to another customer' using errcode = '42501';
+    end if;
+
+    update public.oria_commerce_assistant_ticket_orders
+       set assistant_customer_id = v_conversation.commerce_customer_id
+     where order_id = p_order_id;
+
+    return jsonb_build_object('linked', true, 'customer_id', v_conversation.commerce_customer_id,
+                              'order_id', p_order_id);
+end;
+$function$;
+
+revoke all on function public.oria_commerce_assistant_ticket_customer_link_v1(uuid,uuid,text,uuid)
+    from public, anon, authenticated;
+grant execute on function public.oria_commerce_assistant_ticket_customer_link_v1(uuid,uuid,text,uuid)
+    to service_role;
+
 commit;
