@@ -429,6 +429,14 @@ def _visitor_conversation(assistant_id: str, conversation_id: str, visitor_token
     return item
 
 
+def visitor_conversation_status(assistant_id: str, conversation_id: str, visitor_token: str) -> dict[str, Any]:
+    conversation = _visitor_conversation(assistant_id, conversation_id, visitor_token)
+    return {
+        "human_takeover_active": bool(conversation.get("human_takeover_active")),
+        "commerce_customer_id": conversation.get("commerce_customer_id"),
+    }
+
+
 def visitor_pending_request(assistant_id: str, conversation_id: str, visitor_token: str) -> dict[str, Any] | None:
     conversation = _visitor_conversation(assistant_id, conversation_id, visitor_token)
     draft = conversation.get("pending_request_draft")
