@@ -1,105 +1,170 @@
 -- ORIA Assistant C7 identity recovery smoke test.
--- Runs after C1-C6 fixtures/migrations and validates binding, one-time use and attempt limits.
+-- Runs after C1-C6 fixtures/migrations in disposable CI PostgreSQL only.
 
 begin;
 
-do $$
+do $c7$
 declare
-    v_owner uuid := '00000000-0000-0000-0000-000000000001';
-    v_business uuid;
-    v_assistant uuid;
-    v_customer uuid;
-    v_source_conversation uuid;
-    v_new_conversation uuid;
-    v_source_hash text := repeat('a', 64);
-    v_new_hash text := repeat('b', 64);
-    v_code_hash text := repeat('c', 64);
+    v_owner constant uuid := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa c7'::uuid;
+    v_assistant constant uuid := 'cccccccc-cccc-4ccc-8ccc-ccccccccccc7';
+    v_source_conversation constant uuid := 'dddddddd-dddd-4ddd-8ddd-dddddddd c701'::uuid;
+    v_new_conversation constant uuid := 'dddddddd-dddd-4ddd-8ddd-dddddddd c702'::uuid;
+    v_source_hash constant text := repeat('a', 64);
+    v_new_hash constant text := repeat('b', 64);
+    v_correct_hash constant text := repeat('c', 64);
+    v_wrong_hash constant text := repeat('d', 64);
+    v_locked_hash constant text := repeat('e', 64);
+    v_business_id uuid;
+    v_customer_id uuid;
+    v_new_customer_id uuid;
+    v_profile jsonb;
+    v_new_profile jsonb;
     v_challenge jsonb;
     v_verified jsonb;
+    v_locked_challenge jsonb;
     v_challenge_id uuid;
+    v_locked_challenge_id uuid;
+    v_attempt integer;
 begin
-    select id into v_business from public.oria_commerce_businesses where owner_user_id = v_owner limit 1;
-    if v_business is null then
-        raise exception 'C7 smoke fixture business missing';
-    end if;
+    insert into auth.users (id, email, email_confirmed_at)
+    values (v_owner, 'c7-owner@example.test', now());
 
-    select id into v_assistant
-      from public.oria_assistants
-     where owner_user_id = v_owner
-       and commerce_business_id = v_business
-       and is_public = true
-     limit 1;
-    if v_assistant is null then
-        raise exception 'C7 smoke fixture assistant missing';
-    end if;
+    select (public.oria_commerce_create_business_v1(
+        v_owner, 'ORIA C7 SQL smoke', null, null, 'retail', 'GA', 'XAF', 'Africa/Libreville'
+    )->>'id')::uuid into v_business_id;
 
-    insert into public.oria_commerce_customers
-        (business_id, display_name, source_channel, created_by_user_id)
-    values
-        (v_business, 'C7 Recovery Customer', 'web', v_owner)
-    returning id into v_customer;
-
-    insert into public.oria_assistant_conversations
-        (assistant_id, owner_user_id, visitor_token_hash, commerce_business_id, commerce_customer_id)
-    values
-        (v_assistant, v_owner, v_source_hash, v_business, v_customer)
-    returning id into v_source_conversation;
-
-    insert into public.oria_commerce_assistant_customer_sessions
-        (business_id, assistant_id, visitor_token_sha256, customer_id)
-    values
-        (v_business, v_assistant, v_source_hash, v_customer);
-
-    v_challenge := public.oria_commerce_assistant_identity_recovery_create_v1(
-        v_assistant, v_source_conversation, v_source_hash, v_code_hash
+    insert into public.oria_assistants (
+        id, owner_user_id, name, slug, is_public, commerce_business_id
+    ) values (
+        v_assistant, v_owner, 'Assistant C7', 'assistant-c7', true, v_business_id
     );
+
+    insert into public.oria_assistant_conversations (
+        id, assistant_id, owner_user_id, visitor_token_hash
+    ) values (
+        v_source_conversation, v_assistant, v_owner, v_source_hash
+    );
+
+    select public.oria_commerce_assistant_visitor_customer_upsert_v1(
+        v_owner, v_assistant, v_business_id, v_source_conversation, v_source_hash
+    ) into v_profile;
+    v_customer_id := (v_profile->>'customer_id')::uuid;
+    update public.oria_commerce_customers
+       set display_name = 'C7 Recovery Customer'
+     where id = v_customer_id and business_id = v_business_id;
+
+    select public.oria_commerce_assistant_identity_recovery_create_v1(
+        v_assistant, v_source_conversation, v_source_hash, v_correct_hash
+    ) into v_challenge;
     v_challenge_id := (v_challenge->>'challenge_id')::uuid;
 
-    if v_challenge->>'customer_id' <> v_customer::text then
+    if v_challenge->>'customer_id' <> v_customer_id::text then
         raise exception 'C7 create did not bind to expected customer';
     end if;
 
-    insert into public.oria_assistant_conversations
-        (assistant_id, owner_user_id, visitor_token_hash, commerce_business_id, commerce_customer_id)
-    values
-        (v_assistant, v_owner, v_new_hash, v_business, v_customer)
-    returning id into v_new_conversation;
-
-    v_verified := public.oria_commerce_assistant_identity_recovery_verify_v1(
-        v_assistant, v_new_conversation, v_new_hash, v_challenge_id, v_code_hash
+    -- A new device begins with its own provisional profile, not the old customer's ID.
+    insert into public.oria_assistant_conversations (
+        id, assistant_id, owner_user_id, visitor_token_hash
+    ) values (
+        v_new_conversation, v_assistant, v_owner, v_new_hash
     );
 
-    if v_verified->>'customer_id' <> v_customer::text then
-        raise exception 'C7 verify did not recover expected customer';
+    select public.oria_commerce_assistant_visitor_customer_upsert_v1(
+        v_owner, v_assistant, v_business_id, v_new_conversation, v_new_hash
+    ) into v_new_profile;
+    v_new_customer_id := (v_new_profile->>'customer_id')::uuid;
+
+    if v_new_customer_id = v_customer_id then
+        raise exception 'C7 new device unexpectedly started with the existing customer identity';
+    end if;
+
+    -- A failed attempt must commit. An exception here would roll the counter update back.
+    select public.oria_commerce_assistant_identity_recovery_verify_v1(
+        v_assistant, v_new_conversation, v_new_hash, v_challenge_id, v_wrong_hash
+    ) into v_verified;
+    if v_verified->>'success' <> 'false' then
+        raise exception 'C7 wrong code was not rejected';
+    end if;
+
+    select attempts into v_attempt
+      from public.oria_commerce_assistant_identity_recovery_challenges
+     where id = v_challenge_id;
+    if v_attempt <> 1 then
+        raise exception 'C7 failed attempt counter did not persist: %', v_attempt;
+    end if;
+
+    select public.oria_commerce_assistant_identity_recovery_verify_v1(
+        v_assistant, v_new_conversation, v_new_hash, v_challenge_id, v_correct_hash
+    ) into v_verified;
+
+    if v_verified->>'success' <> 'true'
+       or v_verified->>'customer_id' <> v_customer_id::text then
+        raise exception 'C7 verify did not recover expected customer: %', v_verified;
     end if;
 
     if not exists (
         select 1 from public.oria_commerce_assistant_customer_sessions
          where assistant_id = v_assistant
            and visitor_token_sha256 = v_new_hash
-           and customer_id = v_customer
+           and customer_id = v_customer_id
            and identity_recovery_method = 'known_device_code'
            and identity_recovered_at is not null
     ) then
         raise exception 'C7 new session was not marked as recovered';
     end if;
 
+    if not exists (
+        select 1 from public.oria_assistant_conversations
+         where id = v_new_conversation
+           and commerce_customer_id = v_customer_id
+           and commerce_business_id = v_business_id
+    ) then
+        raise exception 'C7 new conversation was not attached to the recovered profile';
+    end if;
+
+    -- A consumed challenge cannot be replayed.
     begin
         perform public.oria_commerce_assistant_identity_recovery_verify_v1(
-            v_assistant, v_new_conversation, v_new_hash, v_challenge_id, v_code_hash
+            v_assistant, v_new_conversation, v_new_hash, v_challenge_id, v_correct_hash
         );
         raise exception 'C7 challenge was reusable';
     exception when others then
         if sqlerrm <> 'Recovery verification failed' then raise; end if;
     end;
 
-    delete from public.oria_commerce_assistant_identity_recovery_challenges
-     where id = v_challenge_id;
-    delete from public.oria_commerce_assistant_customer_sessions
-     where assistant_id = v_assistant and visitor_token_sha256 in (v_source_hash, v_new_hash);
-    delete from public.oria_assistant_conversations where id in (v_source_conversation, v_new_conversation);
-    delete from public.oria_commerce_customers where id = v_customer;
+    -- A separate challenge reaches five committed failures and is then consumed.
+    select public.oria_commerce_assistant_identity_recovery_create_v1(
+        v_assistant, v_source_conversation, v_source_hash, v_locked_hash
+    ) into v_locked_challenge;
+    v_locked_challenge_id := (v_locked_challenge->>'challenge_id')::uuid;
+
+    for i in 1..5 loop
+        select public.oria_commerce_assistant_identity_recovery_verify_v1(
+            v_assistant, v_new_conversation, v_new_hash, v_locked_challenge_id, v_wrong_hash
+        ) into v_verified;
+        if v_verified->>'success' <> 'false' then
+            raise exception 'C7 invalid code attempt % was unexpectedly accepted', i;
+        end if;
+    end loop;
+
+    if not exists (
+        select 1 from public.oria_commerce_assistant_identity_recovery_challenges
+         where id = v_locked_challenge_id
+           and attempts = 5
+           and consumed_at is not null
+    ) then
+        raise exception 'C7 challenge was not consumed after five failed attempts';
+    end if;
+
+    begin
+        perform public.oria_commerce_assistant_identity_recovery_verify_v1(
+            v_assistant, v_new_conversation, v_new_hash, v_locked_challenge_id, v_locked_hash
+        );
+        raise exception 'C7 exhausted challenge was reusable';
+    exception when others then
+        if sqlerrm <> 'Recovery verification failed' then raise; end if;
+    end;
 end;
-$$;
+$c7$;
 
 rollback;
