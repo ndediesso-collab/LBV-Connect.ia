@@ -24,12 +24,29 @@ class TestOriaAssistantEmailIdentityRecovery(unittest.TestCase):
 
     def tearDown(self):
         os.environ.pop("ORIA_ASSISTANT_RECOVERY_HMAC_KEY", None)
+        os.environ.pop("SUPABASE_SERVICE_ROLE_KEY", None)
 
-    def test_email_otp_hmac_requires_pepper_and_valid_eight_digit_code(self):
+    def test_email_otp_hmac_reuses_supabase_secret_and_supports_dedicated_override(self):
         os.environ.pop("ORIA_ASSISTANT_RECOVERY_HMAC_KEY", None)
+        os.environ.pop("SUPABASE_SERVICE_ROLE_KEY", None)
         with self.assertRaises(HTTPException) as context:
             service._email_recovery_code_hash("12345678")
         self.assertEqual(context.exception.status_code, 503)
+
+        service_key = "s" * 48
+        os.environ["SUPABASE_SERVICE_ROLE_KEY"] = service_key
+        derived_pepper = hmac.new(
+            service_key.encode("utf-8"),
+            b"oria-assistant-email-recovery:pepper:v1",
+            hashlib.sha256,
+        ).digest()
+        derived_digest = service._email_recovery_code_hash("12345678")
+        expected_derived = hmac.new(
+            derived_pepper,
+            b"oria-assistant-email-recovery:v1:12345678",
+            hashlib.sha256,
+        ).hexdigest()
+        self.assertEqual(derived_digest, expected_derived)
 
         os.environ["ORIA_ASSISTANT_RECOVERY_HMAC_KEY"] = "k" * 48
         digest = service._email_recovery_code_hash("12345678")
