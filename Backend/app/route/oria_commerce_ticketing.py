@@ -173,10 +173,10 @@ class PublicOrderBody(BaseModel):
     ticket_type_id: UUID
     quantity: int = Field(ge=1, le=8)
     buyer_name: str = Field(min_length=1, max_length=160)
-    buyer_phone: str = Field(min_length=9, max_length=16, pattern=r"^\\+[1-9][0-9]{7,14}$")
+    buyer_phone: str = Field(min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
     buyer_email: str | None = Field(default=None, max_length=320)
     payer_name: str = Field(min_length=2, max_length=160)
-    payer_phone: str = Field(min_length=9, max_length=16, pattern=r"^\\+[1-9][0-9]{7,14}$")
+    payer_phone: str = Field(min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
     payment_method: Literal["airtel_money", "moov_money"]
 
 
@@ -185,7 +185,7 @@ class PublicPaymentSubmissionBody(BaseModel):
     access_token: str = Field(min_length=32, max_length=256)
     # Optional compatibility for reservations created by pre-C11 clients.
     payer_name: str | None = Field(default=None, min_length=2, max_length=160)
-    payer_phone: str | None = Field(default=None, min_length=9, max_length=16, pattern=r"^\\+[1-9][0-9]{7,14}$")
+    payer_phone: str | None = Field(default=None, min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
 
 class EventAssistantLinkBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
