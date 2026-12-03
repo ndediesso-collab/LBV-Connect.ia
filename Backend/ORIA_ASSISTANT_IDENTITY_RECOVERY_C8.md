@@ -17,7 +17,7 @@ Le parcours C7 par code généré sur un appareil déjà reconnu reste disponibl
 
 - L'adresse saisie doit déjà exister comme adresse candidate dans la mémoire CRM C6 ou comme identité e-mail précédemment vérifiée.
 - Aucune fusion n'est effectuée sur le seul nom, le téléphone candidat ou une adresse qui ne correspond pas à une fiche unique.
-- Le code OTP en clair est généré et envoyé en mémoire uniquement. Seul un HMAC-SHA256 calculé avec le secret serveur est stocké en base.
+- Le code OTP en clair est généré et transmis au worker e-mail en mémoire uniquement. Seul un HMAC-SHA256 est stocké en base ; sa clé est dérivée avec séparation de domaine du `SUPABASE_SERVICE_ROLE_KEY` déjà présent sur le backend, sauf si un secret dédié `ORIA_ASSISTANT_RECOVERY_HMAC_KEY` est fourni.
 - Les réponses publiques ne confirment pas l'existence d'une adresse dans le CRM.
 - Limites d'envoi : 3 demandes par fiche et par adresse sur 15 minutes, 25 récupérations e-mail par jour pour la plateforme, 5 tentatives par challenge.
 - L'envoi OTP réutilise le worker e-mail ORIA Assistant existant : même configuration Brevo, même expéditeur, même Reply-To et même transport provider. Aucun second client Brevo ni aucune nouvelle clé API n'est créé pour C8.
@@ -28,13 +28,7 @@ Le parcours C7 par code généré sur un appareil déjà reconnu reste disponibl
 
 Conserver la configuration Brevo déjà utilisée par le worker e-mail ORIA Assistant. Ne pas créer de deuxième compte, ne pas remplacer la clé existante et ne pas dupliquer les variables d'expéditeur.
 
-La seule variable nouvelle propre à la vérification OTP est :
-
-| Variable | Valeur |
-| --- | --- |
-| `ORIA_ASSISTANT_RECOVERY_HMAC_KEY` | Secret aléatoire dédié, au moins 32 caractères |
-
-Le worker existant doit déjà disposer de `ORIA_ASSISTANT_EMAIL_WORKER_ENABLED=1`, de `ORIA_ASSISTANT_BREVO_API_KEY` et de `ORIA_ASSISTANT_EMAIL_FROM`. Vérifier leur présence sans les remplacer. Ne jamais placer `ORIA_ASSISTANT_RECOVERY_HMAC_KEY` dans le frontend ou dans Git. Générer ce secret dans le gestionnaire de secrets Render. Le changement de ce secret invalide les codes OTP déjà émis.
+Aucune nouvelle variable Render n'est obligatoire pour la clé HMAC : le backend dérive une clé dédiée à partir de son `SUPABASE_SERVICE_ROLE_KEY` existant, avec séparation de domaine cryptographique. Une surcharge facultative `ORIA_ASSISTANT_RECOVERY_HMAC_KEY` (au moins 32 caractères) peut être définie dans Render ; elle doit rester secrète et ne jamais être placée dans le frontend ou dans Git. Le worker existant doit déjà disposer de `ORIA_ASSISTANT_EMAIL_WORKER_ENABLED=1`, de `ORIA_ASSISTANT_BREVO_API_KEY` et de `ORIA_ASSISTANT_EMAIL_FROM`. Vérifier leur présence sans les remplacer. Une rotation du secret HMAC dédié ou de la clé Supabase invalide les OTP en attente ; leur durée de validité étant de 10 minutes, cela n'affecte pas les comptes clients.
 
 ## Migration et vérification
 
