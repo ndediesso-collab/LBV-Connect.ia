@@ -537,6 +537,29 @@ def test_linked_ticketing_summary_counts_revenue_only_when_payment_was_confirmed
         "slug": "after-school-party",
         "currency": "XAF",
     }]
+    db.tables["oria_commerce_tickets"] = [
+        {
+            # This ticket belongs to an older sale but was scanned during the period.
+            "id": "ticket-old-sale-scanned", "business_id": "business-1", "event_id": "event-1",
+            "status": "checked_in", "checked_in_at": "2026-11-20T20:00:00+00:00",
+        },
+        {
+            "id": "ticket-current-sale-scanned", "business_id": "business-1", "event_id": "event-1",
+            "status": "checked_in", "checked_in_at": "2026-11-02T19:00:00+00:00",
+        },
+        {
+            "id": "ticket-scanned-outside-period", "business_id": "business-1", "event_id": "event-1",
+            "status": "checked_in", "checked_in_at": "2026-10-31T23:00:00+00:00",
+        },
+        {
+            "id": "ticket-foreign-business", "business_id": "business-2", "event_id": "event-1",
+            "status": "checked_in", "checked_in_at": "2026-11-20T20:00:00+00:00",
+        },
+        {
+            "id": "ticket-not-yet-scanned", "business_id": "business-1", "event_id": "event-1",
+            "status": "valid", "checked_in_at": None,
+        },
+    ]
     db.tables["oria_commerce_ticket_orders"] = [
         {
             "id": "order-pending", "business_id": "business-1", "event_id": "event-1",
@@ -573,6 +596,9 @@ def test_linked_ticketing_summary_counts_revenue_only_when_payment_was_confirmed
     assert ticketing["awaiting_payment_orders"] == 2
     assert ticketing["paid_orders"] == 1
     assert ticketing["tickets_paid"] == 1
+    assert ticketing["tickets_checked_in"] == 2
+    assert ticketing["by_currency"]["XAF"]["tickets_checked_in"] == 2
+    assert ticketing["by_event"][0]["tickets_checked_in"] == 2
     assert ticketing["payer_identity_complete_orders"] == 1
     assert ticketing["payer_identity_missing_orders"] == 1
     assert ticketing["by_currency"]["XAF"]["collected_total"] == "3500.00"
