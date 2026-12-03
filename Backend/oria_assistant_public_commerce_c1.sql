@@ -176,7 +176,56 @@ begin
             v_phone := '+' || v_calling_code || v_phone_digits;
         end if;
     end if;
-    if v_phone !~ '^[+][1-9][0-9]{7,14}    -- it is not already assigned to another Commerce customer in this business.
+    if v_phone !~ '^[+][1-9][0-9]{7,14}$' then
+        raise exception 'Assistant request phone is invalid after country normalization' using errcode = '22023';
+    end if;
+
+    perform pg_advisory_xact_lock(hashtext(p_business_id::text), hashtext(v_phone));
+
+    -- Reuse a customer identity regardless of its original channel so a returning
+    -- person is not duplicated when they contact this business through another channel.
+    select i.customer_id into v_customer_id
+      from public.oria_commerce_customer_identities i
+     where i.business_id = p_business_id
+       and i.identity_type = 'phone'
+       and i.value_normalized = v_phone
+     order by i.created_at asc
+     limit 1
+     for update;
+
+    if v_customer_id is null then
+        insert into public.oria_commerce_customers
+            (business_id, display_name, source_channel, created_by_user_id)
+        values
+            (p_business_id, btrim(v_request.customer_name), 'web', p_user_id)
+        returning id into v_customer_id;
+    end if;
+
+    -- Keep a web-channel identity as the trace of this public-shop contact.
+    -- If a primary phone identity already exists from another channel, the web
+    -- identity remains secondary.
+    if not exists (
+        select 1 from public.oria_commerce_customer_identities i
+         where i.business_id = p_business_id
+           and i.customer_id = v_customer_id
+           and i.channel = 'web'
+           and i.identity_type = 'phone'
+           and i.value_normalized = v_phone
+    ) then
+        insert into public.oria_commerce_customer_identities
+            (business_id, customer_id, channel, identity_type, value_display,
+             value_normalized, is_primary, created_by_user_id)
+        values
+            (p_business_id, v_customer_id, 'web', 'phone', v_phone, v_phone,
+             not exists (
+                 select 1 from public.oria_commerce_customer_identities i
+                  where i.business_id = p_business_id
+                    and i.customer_id = v_customer_id
+                    and i.identity_type = 'phone'
+                    and i.is_primary = true
+             ), p_user_id);
+    end if;
+
     v_email := lower(btrim(coalesce(v_request.customer_email, '')));
     if v_email <> '' and v_email ~ '^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$'
        and not exists (
