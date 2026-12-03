@@ -77,8 +77,8 @@ export default function PublicEventPurchasePage() {
   const loadOrder = useCallback(async (token: string) => {
     const payload = await api<PublicOrder>(`/public/commerce/orders/${encodeURIComponent(token)}`);
     setOrder(payload);
-    setPayerName(current => current.trim() ? current : payload.order.buyer_name || "");
-    setPayerPhone(current => current.trim() ? current : payload.order.buyer_phone || "");
+    setPayerName(current => current.trim() ? current : payload.order.payer_name || payload.order.buyer_name || "");
+    setPayerPhone(current => current.trim() ? current : payload.order.payer_phone || payload.order.buyer_phone || "");
     return payload;
   }, [api]);
 
@@ -130,6 +130,8 @@ export default function PublicEventPurchasePage() {
             buyer_name: buyer.name.trim(),
             buyer_phone: buyer.phone.trim(),
             buyer_email: buyer.email.trim() || null,
+            payer_name: payerName.trim(),
+            payer_phone: payerPhone.trim(),
             payment_method: paymentMethod,
           }),
         },
@@ -137,16 +139,16 @@ export default function PublicEventPurchasePage() {
       setAccessToken(payload.access_token);
       window.sessionStorage.setItem(`oria-ticket-order:${slug}`, payload.access_token);
       await loadOrder(payload.access_token);
-      setPayerName(buyer.name.trim());
-      setPayerPhone(buyer.phone.trim());
-      setNotice("Commande créée. Effectue le transfert sur le numéro indiqué, puis renseigne le nom et le numéro du compte Mobile Money qui a réellement envoyé l'argent.");
+      setPayerName(payerName.trim());
+      setPayerPhone(payerPhone.trim());
+      setNotice("Commande créée. Les coordonnées du compte payeur sont déjà enregistrées. Effectue le transfert sur le numéro indiqué, puis confirme simplement le paiement.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossible de créer la commande.");
     } finally { setSaving(false); }
   }
 
-  async function submitPayment(formEvent: FormEvent<HTMLFormElement>) {
-    formEvent.preventDefault();
+  async function submitPayment(formEvent?: FormEvent<HTMLFormElement>) {
+    formEvent?.preventDefault();
     if (!accessToken) return;
     setSaving(true); setError(""); setNotice("");
     try {
@@ -154,11 +156,9 @@ export default function PublicEventPurchasePage() {
         method: "POST",
         body: JSON.stringify({
           access_token: accessToken,
-          payer_name: payerName.trim(),
-          payer_phone: payerPhone.trim(),
         }),
       });
-      setNotice("Nom et numéro du compte payeur transmis. L'organisateur vérifiera le transfert sur son compte Airtel Money ou Moov Money avant l'émission des billets.");
+      setNotice("Confirmation transmise. L'organisateur vérifiera le transfert Airtel Money ou Moov Money avant l'émission des billets.");
       await loadOrder(accessToken);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossible de transmettre les coordonnées du compte payeur.");
@@ -237,8 +237,22 @@ export default function PublicEventPurchasePage() {
                   <input required minLength={2} maxLength={160} value={buyer.name} onChange={e => setBuyer(v => ({ ...v, name: e.target.value }))} placeholder="Nom et prénom" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
                 </label>
                 <label className="grid gap-1.5 text-xs font-semibold">Numéro WhatsApp
-                  <input required type="tel" minLength={9} maxLength={16} value={buyer.phone} onChange={e => setBuyer(v => ({ ...v, phone: e.target.value }))} placeholder="+24106000000" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                  <input required type="tel" minLength={9} maxLength={16} value={buyer.phone} onChange={e => {
+                    const value = e.target.value;
+                    setBuyer(v => ({ ...v, phone: value }));
+                    setPayerPhone(current => current.trim() ? current : value);
+                  }} placeholder="+24106000000" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
                 </label>
+                <div className="grid gap-3 rounded-xl border border-border bg-surface-secondary p-3 sm:col-span-2">
+                  <p className="text-xs font-semibold">Compte Mobile Money utilisé pour le paiement</p>
+                  <label className="grid gap-1.5 text-xs font-semibold">Nom exact du titulaire du compte
+                    <input required minLength={2} maxLength={160} value={payerName} onChange={e => setPayerName(e.target.value)} autoComplete="name" placeholder="Nom affiché sur le compte Airtel Money / Moov Money" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                  </label>
+                  <label className="grid gap-1.5 text-xs font-semibold">Numéro du compte qui effectuera le paiement
+                    <input required type="tel" minLength={9} maxLength={16} pattern="\\+[1-9][0-9]{7,14}" value={payerPhone} onChange={e => setPayerPhone(e.target.value)} placeholder="+24106000000" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                  </label>
+                  <p className="text-[10px] leading-4 text-muted">Ces coordonnées seront enregistrées avec la réservation. Tu n'auras pas à les ressaisir après le transfert.</p>
+                </div>
                 <label className="grid gap-1.5 text-xs font-semibold">E-mail (facultatif)
                   <input type="email" maxLength={320} value={buyer.email} onChange={e => setBuyer(v => ({ ...v, email: e.target.value }))} placeholder="nom@exemple.com" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
                 </label>
@@ -257,7 +271,7 @@ export default function PublicEventPurchasePage() {
                   )}
                 </div>
               </div>
-              <button disabled={saving || !chosenType || chosenType.available < 1} className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-foreground px-4 py-3.5 text-sm font-semibold text-background disabled:opacity-40">
+              <button disabled={saving || !chosenType || chosenType.available < 1 || payerName.trim().length < 2 || !/^\\+[1-9][0-9]{7,14}$/.test(payerPhone.trim())} className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-foreground px-4 py-3.5 text-sm font-semibold text-background disabled:opacity-40">
                 {saving ? <LoaderCircle size={16} className="animate-spin" /> : <Ticket size={16} />} Continuer vers le paiement
               </button>
               <p className="mt-3 text-center text-[10px] leading-5 text-muted">Le billet n'est pas émis tant que le paiement n'a pas été vérifié.</p>
@@ -285,16 +299,35 @@ export default function PublicEventPurchasePage() {
                     {event.payment_instructions && <p className="mt-3 whitespace-pre-wrap text-xs leading-5 text-muted">{event.payment_instructions}</p>}
                   </div>
                   {order.order.payment_status !== "payment_submitted" && (
-                    <form onSubmit={submitPayment} className="mt-5 grid gap-3">
-                      <p className="text-xs leading-5 text-muted">Après ton transfert, indique les coordonnées du compte qui a réellement envoyé l'argent. Le nom doit correspondre au titulaire du compte Airtel Money ou Moov Money.</p>
-                      <label className="grid gap-1.5 text-xs font-semibold">Nom du titulaire du compte Mobile Money
-                        <input required minLength={2} maxLength={160} value={payerName} onChange={e => setPayerName(e.target.value)} autoComplete="name" placeholder="Nom exactement associé au compte" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
-                      </label>
-                      <label className="grid gap-1.5 text-xs font-semibold">Numéro du compte ayant effectué le paiement
-                        <input required type="tel" minLength={9} maxLength={16} pattern="\+[1-9][0-9]{7,14}" value={payerPhone} onChange={e => setPayerPhone(e.target.value)} placeholder="+24106000000" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
-                      </label>
-                      <button disabled={saving || payerName.trim().length < 2 || !/^\+[1-9][0-9]{7,14}$/.test(payerPhone.trim())} className="rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background disabled:opacity-40">{saving ? "Envoi…" : "Confirmer mes coordonnées de paiement"}</button>
-                    </form>
+                    <div className="mt-5 grid gap-3">
+                      {order.order.payer_name && order.order.payer_phone ? (
+                        <div className="rounded-xl border border-border p-3">
+                          <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">Compte payeur enregistré à la réservation</p>
+                          <p className="mt-2 text-sm font-semibold">{order.order.payer_name}</p>
+                          <p className="mt-0.5 text-xs text-muted">{order.order.payer_phone}</p>
+                        </div>
+                      ) : (
+                        <form onSubmit={submitPayment} className="grid gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3">
+                          <p className="text-xs leading-5 text-amber-900">Cette ancienne réservation ne contient pas encore les coordonnées du payeur. Complète-les pour continuer.</p>
+                          <label className="grid gap-1.5 text-xs font-semibold">Nom exact du titulaire
+                            <input required minLength={2} maxLength={160} value={payerName} onChange={e => setPayerName(e.target.value)} autoComplete="name" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                          </label>
+                          <label className="grid gap-1.5 text-xs font-semibold">Numéro du compte payeur
+                            <input required type="tel" minLength={9} maxLength={16} pattern="\\+[1-9][0-9]{7,14}" value={payerPhone} onChange={e => setPayerPhone(e.target.value)} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                          </label>
+                          <button disabled={saving || payerName.trim().length < 2 || !/^\\+[1-9][0-9]{7,14}$/.test(payerPhone.trim())} className="rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background disabled:opacity-40">Enregistrer les coordonnées</button>
+                        </form>
+                      )}
+                      <button
+                        type="button"
+                        disabled={saving || !order.order.payer_name || !order.order.payer_phone}
+                        onClick={() => void submitPayment()}
+                        className="rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background disabled:opacity-40"
+                      >
+                        {saving ? "Envoi…" : "J'ai effectué le transfert"}
+                      </button>
+                      <p className="text-[10px] leading-4 text-muted">En confirmant, tu indiques que le transfert a été effectué. Le billet reste en attente de la vérification par l'organisateur.</p>
+                    </div>
                   )}
                   <button disabled={saving} onClick={() => void refreshStatus()} className="mt-3 w-full rounded-xl border border-border px-4 py-3 text-xs font-semibold disabled:opacity-40">Actualiser le statut</button>
                 </>
