@@ -255,3 +255,13 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_supabase_post_c8_policy_index_followup.sql
+
+      - name: Apply Assistant Commerce experience C9 migration
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_assistant_commerce_experience_c9.sql
+
+      - name: Run Assistant Commerce experience C9 smoke test
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_assistant_commerce_experience_c9_smoke_test.sql
