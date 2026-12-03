@@ -291,9 +291,9 @@ export default function PublicEventPurchasePage() {
                         <input required minLength={2} maxLength={160} value={payerName} onChange={e => setPayerName(e.target.value)} autoComplete="name" placeholder="Nom exactement associé au compte" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
                       </label>
                       <label className="grid gap-1.5 text-xs font-semibold">Numéro du compte ayant effectué le paiement
-                        <input required type="tel" minLength={9} maxLength={16} pattern="\\+[1-9][0-9]{7,14}" value={payerPhone} onChange={e => setPayerPhone(e.target.value)} placeholder="+24106000000" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                        <input required type="tel" minLength={9} maxLength={16} pattern="\+[1-9][0-9]{7,14}" value={payerPhone} onChange={e => setPayerPhone(e.target.value)} placeholder="+24106000000" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
                       </label>
-                      <button disabled={saving || payerName.trim().length < 2 || !/^\\+[1-9][0-9]{7,14}$/.test(payerPhone.trim())} className="rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background disabled:opacity-40">{saving ? "Envoi…" : "Confirmer mes coordonnées de paiement"}</button>
+                      <button disabled={saving || payerName.trim().length < 2 || !/^\+[1-9][0-9]{7,14}$/.test(payerPhone.trim())} className="rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background disabled:opacity-40">{saving ? "Envoi…" : "Confirmer mes coordonnées de paiement"}</button>
                     </form>
                   )}
                   <button disabled={saving} onClick={() => void refreshStatus()} className="mt-3 w-full rounded-xl border border-border px-4 py-3 text-xs font-semibold disabled:opacity-40">Actualiser le statut</button>
