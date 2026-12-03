@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowDown, ArrowLeft, Bell, Check, ChevronLeft, FileText, Menu, MessageCircle, MessagesSquare,
-  Download, Eye, Paperclip, Plus, RefreshCcw, Send, Settings, ShieldCheck, Sparkles, Users, Wallet, X, Copy, Pencil, Mic, Square, Play } from "lucide-react";
+  Download, Eye, Paperclip, Plus, RefreshCcw, Send, Settings, ShieldCheck, Sparkles, Users, Wallet, X, Copy, Pencil, Mic, Square, Play,
+  Trash2, FolderOpen, Image as ImageIcon, Music, Video } from "lucide-react";
 import { collabRequest, collabSupabase, COLLAB_API_URL } from "@/lib/collaboratif-api";
 import AllocationPrompt from "@/components/collaboratif/AllocationPrompt";
 import NotificationSettings from "@/components/collaboratif/NotificationSettings";
@@ -18,8 +19,15 @@ type Context = { workspace_id: string; member_user_id: string; name: string; is_
 type Boot = { success: boolean; workspace_id: string; context: Context; general_group_id?: string | null; groups: Group[]; profiles: Person[]; privates: PrivateAi[]; directs: Direct[]; unread: number };
 type RoomKind = "group" | "direct" | "private";
 type Selection = { kind: RoomKind; id: string };
-type Message = { id: string; sender_user_id?: string | null; sender_kind?: string; role?: string; content: string; created_at: string; edited_at?: string | null; ai_request_id?: string | null };
+type Message = { id: string; sender_user_id?: string | null; sender_kind?: string; role?: string; content: string; created_at: string; edited_at?: string | null; deleted_at?: string | null; ai_request_id?: string | null };
 type FileLink = { id: string; message_id: string; original_name: string; mime_type: string; size_bytes: number; private_ai?: boolean };
+type MediaTab = "all" | "images" | "audio" | "video" | "documents";
+function mediaCategory(file: FileLink): Exclude<MediaTab, "all"> {
+  if (file.mime_type.startsWith("image/")) return "images";
+  if (file.mime_type.startsWith("audio/")) return "audio";
+  if (file.mime_type.startsWith("video/")) return "video";
+  return "documents";
+}
 type OwnWallet = { success: boolean; workspace_id: string; member_user_id: string;
   personal_balance: number; pack_quota: { available?: number; reserved?: number; spent?: number } };
 type DeliveryState = {success: boolean;workspace_id:string;target_id:string;
@@ -91,6 +99,11 @@ export default function OriaCollaboratifChat() {
   const [editText,setEditText] = useState("");
   const [voiceUrls,setVoiceUrls] = useState<Record<string,string>>({});
   const [recording,setRecording] = useState(false);
+  const [microphonePermission,setMicrophonePermission] = useState<"unknown"|"granted"|"denied"|"prompt">("unknown");
+  const [showMedia,setShowMedia] = useState(false);
+  const [mediaTab,setMediaTab] = useState<MediaTab>("all");
+  const [selectingMessages,setSelectingMessages] = useState(false);
+  const [selectedMessageIds,setSelectedMessageIds] = useState<string[]>([]);
   const recordingRef = useRef<MediaRecorder|null>(null);
   const recordingStreamRef = useRef<MediaStream|null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
@@ -130,6 +143,21 @@ export default function OriaCollaboratifChat() {
   const selectedRef = useRef<Selection | null>(null);
   const latestLoad = useRef(0);
   const followBottomRef = useRef(true);
+
+  // Le navigateur mémorise l'autorisation microphone pour cette origine.
+  // Le flux reste fermé hors enregistrement : seule l'autorisation est persistante.
+  useEffect(() => {
+    let disposed = false;
+    let permission: PermissionStatus | null = null;
+    if (!navigator.permissions?.query) return;
+    navigator.permissions.query({ name: "microphone" as PermissionName }).then(value => {
+      if (disposed) return;
+      permission = value;
+      setMicrophonePermission(value.state);
+      value.onchange = () => setMicrophonePermission(value.state);
+    }).catch(() => { /* Certains navigateurs ne publient pas cet état. */ });
+    return () => { disposed = true; if (permission) permission.onchange = null; };
+  }, []);
 
   // ORIA_COLLAB_P12_MOBILE_KEYBOARD_VIEWPORT
   // La page doit rester immobile : seul le fil des messages défile.
@@ -211,6 +239,7 @@ export default function OriaCollaboratifChat() {
   const currentGroup = selection?.kind === "group" ? groups.find(g=>g.id===selection.id) : undefined;
   const currentDirect = selection?.kind === "direct" ? directs.find(d=>d.id===selection.id) : undefined;
   const currentPrivate = selection?.kind === "private" ? privates.find(p=>p.id===selection.id) : undefined;
+  const visibleMediaFiles = mediaTab === "all" ? files : files.filter(file => mediaCategory(file) === mediaTab);
   const title = currentGroup?.title || (currentDirect ? (currentDirect.display_name || name(currentDirect)) : "") || currentPrivate?.title || "Sélectionnez une conversation";
   const canWrite = boot?.context.pack_active === true && !currentGroup?.archived && !currentDirect?.read_only;
 
@@ -594,6 +623,7 @@ export default function OriaCollaboratifChat() {
     selectedRef.current={kind,id};setSelection({kind,id});setSidebarOpen(false);
     setEditingId(null);setEditText("");
     setDraft("");setMentionOpen(false);setNotice("");setShowGroupMember(false);
+    setShowMedia(false);setSelectingMessages(false);setSelectedMessageIds([]);
   }
 
   function persistSelection(nextModel:string,nextMode:string) {
@@ -730,6 +760,24 @@ export default function OriaCollaboratifChat() {
     if(file&&picked)await sendGroupAttachment(file,picked);
   }
 
+  async function enableMicrophone(){
+    if(!navigator.mediaDevices?.getUserMedia){
+      setError("Ce navigateur ne permet pas l'accès au microphone.");
+      setMicrophonePermission("denied");
+      return;
+    }
+    try{
+      const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+      stream.getTracks().forEach(track=>track.stop());
+      setMicrophonePermission("granted");
+      setNotice("Microphone autorisé pour ce site. Il ne sera actif que pendant un enregistrement.");
+      setError("");
+    }catch(e){
+      setMicrophonePermission("denied");
+      setError(e instanceof Error?e.message:"Autorisation du microphone refusée.");
+    }
+  }
+
   async function toggleVoiceRecording(){
     const recorder=recordingRef.current;
     if(recorder&&recorder.state==="recording"){
@@ -744,6 +792,7 @@ export default function OriaCollaboratifChat() {
       if(!navigator.mediaDevices?.getUserMedia||typeof MediaRecorder==="undefined")
         throw new Error("Ce navigateur ne permet pas les notes vocales.");
       const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+      setMicrophonePermission("granted");
       const mime=["audio/webm;codecs=opus","audio/mp4","audio/webm","audio/ogg;codecs=opus"]
         .find(m=>MediaRecorder.isTypeSupported(m));
       const next=mime?new MediaRecorder(stream,{mimeType:mime}):new MediaRecorder(stream);
@@ -771,7 +820,10 @@ export default function OriaCollaboratifChat() {
         if(target)void sendGroupAttachment(new File([data],`oria-vocal-${Date.now()}.${ext}`,{type:actual}),target);
       };
       next.start(1000);setRecording(true);setError("");
-    }catch(e){setError(e instanceof Error?e.message:"Microphone inaccessible.");}
+    }catch(e){
+      setMicrophonePermission("denied");
+      setError(e instanceof Error?e.message:"Microphone inaccessible.");
+    }
   }
 
   async function listenVoice(file:FileLink){
@@ -783,6 +835,39 @@ export default function OriaCollaboratifChat() {
   async function copyMessage(content:string){
     try{await navigator.clipboard.writeText(content);setNotice("Message copié.");}
     catch{setError("Impossible de copier ce message. Autorisez le presse-papiers.");}
+  }
+
+  async function deleteGroupMessages(ids:string[]){
+    const current=selectedRef.current;
+    const unique=[...new Set(ids)];
+    if(!current||current.kind!=="group"||!unique.length||unique.length>50||busy)return;
+    if(!window.confirm("Supprimer "+(unique.length>1?"ces messages":"ce message")+" pour tous les membres du groupe ?"))return;
+    setBusy(true);setError("");
+    try{
+      const result=await collabRequest<{success:boolean;workspace_id:string;group_id:string;deleted_count:number}>(
+        `${hub}/groups/${current.id}/messages/delete`,"POST",{message_ids:unique});
+      if(!result.success||result.workspace_id!==space||result.group_id!==current.id)throw new Error("Suppression non confirmée.");
+      setSelectedMessageIds([]);setSelectingMessages(false);
+      await load(current);await refreshBoot();
+      setNotice(result.deleted_count+" message(s) supprimé(s).");
+    }catch(e){setError(e instanceof Error?e.message:"Suppression des messages refusée.");}
+    finally{setBusy(false);}
+  }
+
+  async function deleteCurrentGroup(){
+    const current=selectedRef.current;
+    if(!current||current.kind!=="group"||!boot?.context.is_owner||busy)return;
+    if(!window.confirm("Supprimer définitivement ce groupe pour tous ses membres ? Les messages et fichiers seront masqués, sans effacer les traces techniques de sécurité."))return;
+    setBusy(true);setError("");
+    try{
+      const result=await collabRequest<{success:boolean;workspace_id:string;group_id:string}>(
+        `${hub}/groups/${current.id}`,"DELETE");
+      if(!result.success||result.workspace_id!==space||result.group_id!==current.id)throw new Error("Suppression du groupe non confirmée.");
+      setShowMedia(false);setSelectingMessages(false);setSelectedMessageIds([]);
+      await refreshBoot(false);
+      setNotice("Groupe supprimé.");
+    }catch(e){setError(e instanceof Error?e.message:"Suppression du groupe refusée.");}
+    finally{setBusy(false);}
   }
 
   async function saveEditMessage(m:Message){
