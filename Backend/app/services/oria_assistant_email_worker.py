@@ -60,6 +60,37 @@ def _build_brevo_payload(item: dict[str, Any], sender: str, sender_name: str) ->
     return payload
 
 
+def send_transactional_email(item: dict[str, Any]) -> str | None:
+    """Envoie un e-mail immédiat via le transport et la configuration Brevo existants."""
+    if not worker_ready():
+        raise RuntimeError("oria_assistant_email_worker_disabled")
+    key, sender, sender_name = _configuration()
+    to_email = str(item.get("to_email") or "").strip()
+    if not to_email or len(to_email) > 254 or "@" not in to_email or any(ch.isspace() for ch in to_email):
+        raise ValueError("oria_assistant_email_recipient_invalid")
+
+    try:
+        response = requests.post(
+            BREVO_URL,
+            json=_build_brevo_payload(item, sender, sender_name),
+            headers={
+                "api-key": key,
+                "accept": "application/json",
+                "content-type": "application/json",
+            },
+            timeout=12,
+            allow_redirects=False,
+        )
+    except requests.RequestException as exc:
+        raise RuntimeError("oria_assistant_email_delivery_unavailable") from exc
+
+    if response.status_code not in (200, 201, 202):
+        raise RuntimeError(f"oria_assistant_email_delivery_failed_{response.status_code}")
+    body = response.json() if response.content else {}
+    message_id = str(body.get("messageId") or "").strip()
+    return message_id[:200] or None
+
+
 def _rpc(db: Any, name: str, args: dict[str, Any]) -> Any:
     response = db.rpc(name, args).execute()
     return getattr(response, "data", None)
