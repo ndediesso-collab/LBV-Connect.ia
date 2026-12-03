@@ -7,10 +7,8 @@ import os
 import re
 import secrets
 import uuid
-from html import escape as html_escape
 from typing import Any, Mapping
 
-import requests
 
 from fastapi import HTTPException
 
@@ -135,59 +133,33 @@ def _email_recovery_code_hash(code: str) -> str:
 
 def _send_email_recovery_code(email: str, code: str) -> None:
     from app.services.oria_assistant_email_worker import (
-        BREVO_URL,
-        _configuration,
+        send_transactional_email,
         worker_ready,
     )
 
     if not worker_ready():
         raise HTTPException(503, "La récupération par e-mail n'est pas encore activée.")
-    api_key, sender, sender_name = _configuration()
-    safe_code = html_escape(code)
     html_content = (
         "<div style='font-family:Arial,sans-serif;max-width:520px;margin:auto;color:#171717'>"
         "<h2>Récupération de votre fiche client ORIA</h2>"
         "<p>Utilisez le code ci-dessous pour retrouver votre fiche et vos anciennes conversations.</p>"
-        f"<p style='font-size:28px;font-weight:700;letter-spacing:6px;padding:18px;background:#f4f4f2;text-align:center'>{safe_code}</p>"
+        f"<p style='font-size:28px;font-weight:700;letter-spacing:6px;padding:18px;background:#f4f4f2;text-align:center'>{code}</p>"
         "<p>Ce code expire dans 10 minutes et ne peut être utilisé qu'une seule fois.</p>"
         "<p>Ne le communiquez à personne. Si vous n'avez pas demandé cette récupération, ignorez ce message.</p>"
         "<p>ORIA Assistant</p></div>"
     )
-    payload = {
-        "sender": {"email": sender, "name": sender_name},
-        "to": [{"email": email}],
+    text_content = (
+        "Récupération de votre fiche client ORIA\\n\\n"
+        f"Votre code : {code}\\n\\n"
+        "Il expire dans 10 minutes et ne peut être utilisé qu'une seule fois. "
+        "Ne le communiquez à personne. Si vous n'avez pas demandé cette récupération, ignorez ce message."
+    )
+    send_transactional_email({
+        "to_email": email,
         "subject": "Votre code de récupération ORIA",
-        "htmlContent": html_content,
-        "textContent": (
-            "Récupération de votre fiche client ORIA\n\n"
-            f"Votre code : {code}\n\n"
-            "Il expire dans 10 minutes et ne peut être utilisé qu'une seule fois. "
-            "Ne le communiquez à personne. Si vous n'avez pas demandé cette récupération, ignorez ce message."
-        ),
-    }
-    reply_to = os.getenv("ORIA_ASSISTANT_EMAIL_REPLY_TO", "").strip()
-    if reply_to:
-        payload["replyTo"] = {"email": reply_to}
-
-    try:
-        response = requests.post(
-            BREVO_URL,
-            json=payload,
-            headers={
-                "api-key": api_key,
-                "accept": "application/json",
-                "content-type": "application/json",
-            },
-            timeout=12,
-            allow_redirects=False,
-        )
-    except requests.RequestException as exc:
-        raise RuntimeError("ORIA Assistant recovery email could not be delivered") from exc
-
-    if response.status_code not in (200, 201, 202):
-        # Do not put the provider response, recipient address or OTP in logs/exceptions.
-        raise RuntimeError(f"ORIA Assistant recovery email delivery failed ({response.status_code})")
-
+        "html_content": html_content,
+        "text_content": text_content,
+    })
 
 def start_email_recovery(
     assistant: Mapping[str, Any],
