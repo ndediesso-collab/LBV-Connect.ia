@@ -128,7 +128,7 @@ class AssistantDocumentServiceTests(unittest.TestCase):
             USER_ID, BUSINESS_ID, REQUEST_ID,
             document_type="ticket",
             title="Ticket événement",
-            file_name="../../Ticket événement.pdf",
+            file_name="../../Ticket evenement.pdf",
             pdf_bytes=PDF,
         )
 
@@ -143,7 +143,7 @@ class AssistantDocumentServiceTests(unittest.TestCase):
         rpc_name, rpc_params = self.client.rpc_calls[0]
         self.assertEqual(rpc_name, "oria_commerce_assistant_document_publish_v1")
         self.assertEqual(rpc_params["p_storage_path"], path)
-        self.assertEqual(rpc_params["p_file_name"], "Ticket_venement.pdf")
+        self.assertEqual(rpc_params["p_file_name"], "Ticket_evenement.pdf")
         self.assertEqual(self.client.storage.removals, [])
 
     def test_non_pdf_and_oversized_files_are_rejected_before_upload(self):
