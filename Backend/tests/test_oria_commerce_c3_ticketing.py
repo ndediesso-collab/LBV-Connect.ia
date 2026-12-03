@@ -296,7 +296,13 @@ class FakeTicketingService:
 
     def create_public_order(self, slug, fields):
         self.calls.append(("create_public_order", slug, fields))
-        return {"order": {"id": ORDER_ID, "payment_status": "pending_payment"}, "access_token": "x" * 43}
+        return {
+            "order": {
+                "id": ORDER_ID, "payment_status": "pending_payment",
+                "payer_name": fields["payer_name"], "payer_phone": fields["payer_phone"],
+            },
+            "access_token": "x" * 43,
+        }
 
     def checkin(self, user_id, event_id, qr_token):
         self.calls.append(("checkin", user_id, event_id, qr_token))
