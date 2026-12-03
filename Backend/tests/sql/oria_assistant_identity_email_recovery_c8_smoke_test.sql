@@ -19,6 +19,9 @@ declare
     v_bad_email_hash constant text := repeat('f', 64);
     v_known_code_hash constant text := repeat('1', 64);
     v_business_id uuid;
+    v_ticket_event_id uuid := 'e8e8e8e8-e8e8-48e8-88e8-e8e8e8e8e801';
+    v_ticket_type_id uuid := 'e8e8e8e8-e8e8-48e8-88e8-e8e8e8e8e802';
+    v_ticket_order_id uuid := 'e8e8e8e8-e8e8-48e8-88e8-e8e8e8e8e803';
     v_email_customer_id uuid;
     v_email_new_customer_id uuid;
     v_code_customer_id uuid;
@@ -64,6 +67,58 @@ begin
      where business_id = v_business_id
        and assistant_id = v_assistant
        and customer_id = v_email_customer_id;
+
+    -- Seed a published ticket order owned by the old conversation token. It
+    -- must remain readable from the recovered browser after the handover.
+    insert into public.oria_commerce_events (
+        id, business_id, slug, title, venue, starts_at, timezone, currency,
+        status, published_at, created_by_user_id
+    ) values (
+        v_ticket_event_id, v_business_id, 'c8-recovery-smoke-event',
+        'C8 Recovery Event', 'Libreville', '2030-01-01T18:00:00Z',
+        'Africa/Libreville', 'XAF', 'published', now(), v_owner
+    );
+
+    insert into public.oria_commerce_ticket_types (
+        id, event_id, business_id, name, unit_price, quantity_total
+    ) values (
+        v_ticket_type_id, v_ticket_event_id, v_business_id,
+        'Entrée C8', 1000, 20
+    );
+
+    insert into public.oria_commerce_ticket_orders (
+        id, business_id, event_id, ticket_type_id, customer_id, reference,
+        buyer_name, buyer_phone, quantity, unit_price, total_amount, currency,
+        payment_method, payment_status, source, created_by_user_id
+    ) values (
+        v_ticket_order_id, v_business_id, v_ticket_event_id, v_ticket_type_id,
+        v_email_customer_id, 'C8-RECOVERY-01', 'C8 Email Customer', '+24106000001',
+        1, 1000, 1000, 'XAF', 'airtel_money', 'paid', 'assistant', v_owner
+    );
+
+    insert into public.oria_commerce_assistant_ticket_orders (
+        assistant_id, conversation_id, business_id, event_id, order_id,
+        request_id, visitor_token_sha256, payload_sha256
+    ) values (
+        v_assistant, v_email_old_conversation, v_business_id, v_ticket_event_id,
+        v_ticket_order_id, 'c8c8c8c8-c8c8-48c8-88c8-c8c8c8c8c8c1',
+        v_email_old_hash, repeat('9', 64)
+    );
+
+    perform public.oria_assistant_visitor_push_subscribe_v1(
+        v_assistant, v_email_old_conversation, v_email_old_hash,
+        'https://push.example.test/c8-email-recovery',
+        repeat('p', 48), repeat('a', 16)
+    );
+
+    insert into public.oria_assistant_customer_notification_outbox (
+        recipient_type, owner_user_id, assistant_id, conversation_id,
+        visitor_token_sha256, event_type, title, body, url, tag, dedupe_key
+    ) values (
+        'visitor', null, v_assistant, v_email_old_conversation, v_email_old_hash,
+        'document_ready', 'Document prêt', 'Votre document est prêt',
+        '/assistant/conversation', 'c8-document-ready', 'c8-email-recovery-document-ready'
+    );
 
     -- New browser has a different provisional customer until OTP recovery succeeds.
     insert into public.oria_assistant_conversations (
@@ -168,6 +223,33 @@ begin
            and s.identity_recovered_at is not null
     ) then
         raise exception 'C8 recovered session metadata was not persisted';
+    end if;
+
+    if not exists (
+        select 1 from public.oria_commerce_assistant_ticket_orders t
+         where t.order_id = v_ticket_order_id
+           and t.conversation_id = v_email_old_conversation
+           and t.visitor_token_sha256 = v_email_new_hash
+    ) then
+        raise exception 'C8 historical ticket order was not transferred to the recovered visitor token';
+    end if;
+
+    if not exists (
+        select 1 from public.oria_assistant_visitor_push_subscriptions s
+         where s.assistant_id = v_assistant
+           and s.conversation_id = v_email_old_conversation
+           and s.visitor_token_sha256 = v_email_new_hash
+    ) then
+        raise exception 'C8 visitor push subscription was not transferred to the recovered visitor token';
+    end if;
+
+    if not exists (
+        select 1 from public.oria_assistant_customer_notification_outbox n
+         where n.dedupe_key = 'c8-email-recovery-document-ready'
+           and n.status = 'pending'
+           and n.visitor_token_sha256 = v_email_new_hash
+    ) then
+        raise exception 'C8 pending visitor notification was not transferred to the recovered visitor token';
     end if;
 
     -- The C7 known-device flow now performs the same history transfer.
