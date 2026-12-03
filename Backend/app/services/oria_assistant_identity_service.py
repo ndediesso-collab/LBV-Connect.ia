@@ -120,15 +120,31 @@ EMAIL_RECOVERY_CODE_LENGTH = 8
 EMAIL_RECOVERY_TTL_MINUTES = 10
 
 
+def _email_recovery_pepper() -> bytes:
+    configured = os.getenv("ORIA_ASSISTANT_RECOVERY_HMAC_KEY", "").strip()
+    if configured:
+        if len(configured) < 32:
+            raise HTTPException(503, "La clé dédiée de récupération par e-mail doit contenir au moins 32 caractères.")
+        return configured.encode("utf-8")
+
+    # Reuse the backend's existing high-entropy Supabase secret when no dedicated
+    # override is configured. Domain separation prevents cross-purpose HMAC reuse.
+    service_role_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if len(service_role_key) < 32:
+        raise HTTPException(503, "La récupération par e-mail n'est pas encore configurée.")
+    return hmac.new(
+        service_role_key.encode("utf-8"),
+        b"oria-assistant-email-recovery:pepper:v1",
+        hashlib.sha256,
+    ).digest()
+
+
 def _email_recovery_code_hash(code: str) -> str:
     normalized = str(code or "").strip()
     if len(normalized) != EMAIL_RECOVERY_CODE_LENGTH or not normalized.isdigit():
         raise HTTPException(422, "Code de vérification invalide.")
-    pepper = os.getenv("ORIA_ASSISTANT_RECOVERY_HMAC_KEY", "").strip()
-    if len(pepper) < 32:
-        raise HTTPException(503, "La récupération par e-mail n'est pas encore configurée.")
     message = f"oria-assistant-email-recovery:v1:{normalized}".encode("ascii")
-    return hmac.new(pepper.encode("utf-8"), message, hashlib.sha256).hexdigest()
+    return hmac.new(_email_recovery_pepper(), message, hashlib.sha256).hexdigest()
 
 
 def _send_email_recovery_code(email: str, code: str) -> None:
