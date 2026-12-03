@@ -17,6 +17,7 @@ type PublicAssistant = {
   welcome_message: string;
   slug: string;
   ticketing_enabled?: boolean;
+  banner_url?: string | null;
 };
 type PublicTicketType = {
   id: string;
@@ -690,6 +691,10 @@ export default function PublicAssistantPage() {
         .oria-app-shell { width: 100%; height: 100dvh; min-height: 100svh; display: flex; align-items: stretch; justify-content: stretch; padding: 0; overflow: hidden; }
         .oria-chat-card { width: 100%; height: 100dvh; min-height: 100svh; display: flex; flex-direction: column; overflow: hidden; background: #fff; border: 0; border-radius: 0; box-shadow: none; }
         .oria-business-header { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px clamp(20px, 4vw, 64px); border-bottom: 1px solid #e9e9e7; background: rgba(255,255,255,.98); flex-shrink: 0; }
+        .oria-business-banner { position: relative; display: flex; align-items: flex-end; flex-shrink: 0; width: 100%; height: clamp(112px, 20vh, 190px); overflow: hidden; background-color: #242424; background-position: center; background-size: cover; }
+        .oria-business-banner::before { position: absolute; inset: 0; content: ""; background: linear-gradient(90deg, rgba(0,0,0,.56), rgba(0,0,0,.08) 78%), linear-gradient(0deg, rgba(0,0,0,.24), transparent 65%); }
+        .oria-business-banner-copy { position: relative; z-index: 1; max-width: 100%; padding: 18px clamp(20px, 5vw, 72px); color: #fff; font-size: clamp(18px, 3vw, 28px); font-weight: 760; letter-spacing: -.035em; text-shadow: 0 1px 12px rgba(0,0,0,.25); overflow-wrap: anywhere; }
+        @media (max-width: 640px) { .oria-business-banner { height: 116px; } .oria-business-banner-copy { padding: 14px 20px; } }
         .oria-business-identity { display: flex; align-items: center; gap: 14px; min-width: 0; }
         .oria-avatar { flex: 0 0 48px; width: 48px; height: 48px; display: grid; place-items: center; border-radius: 16px; background: #171717; color: #fff; font-size: 14px; font-weight: 750; letter-spacing: -.04em; }
         .oria-identity-copy { min-width: 0; }
@@ -811,6 +816,17 @@ export default function PublicAssistantPage() {
               </button>
             </div>
           </header>
+
+          {assistant?.banner_url && (
+            <div
+              className="oria-business-banner"
+              role="img"
+              aria-label={`Bannière de ${name}`}
+              style={{ backgroundImage: `url("${assistant.banner_url}")` }}
+            >
+              <div className="oria-business-banner-copy">{name}</div>
+            </div>
+          )}
 
           <section className="oria-conversation" ref={conversationRef} aria-live="polite">
             {loading ? (
