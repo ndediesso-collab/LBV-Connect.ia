@@ -139,7 +139,16 @@ export default function PublicAssistantPage() {
       `/assistant/public/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(session.conversation_id)}/messages`,
       { headers: { "x-oria-visitor-token": session.visitor_token } },
     );
-    setMessages(Array.isArray(payload.messages) ? payload.messages as Message[] : []);
+    const incomingMessages = Array.isArray(payload.messages) ? payload.messages as Message[] : [];
+    setMessages(current => {
+      const unchanged = current.length === incomingMessages.length && current.every((item, index) => {
+        const incoming = incomingMessages[index];
+        return item.id === incoming.id
+          && item.content === incoming.content
+          && JSON.stringify(item.attachments || []) === JSON.stringify(incoming.attachments || []);
+      });
+      return unchanged ? current : incomingMessages;
+    });
     setPendingRequest(payload.pending_request && typeof payload.pending_request === "object" ? payload.pending_request as PendingRequest : null);
   }, [fetchPublic, slug]);
 
@@ -264,6 +273,23 @@ export default function PublicAssistantPage() {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, sending]);
+
+  // Refresh the active transcript while the visitor keeps the shop open so a
+  // merchant's newly published ticket or receipt appears without a reload.
+  useEffect(() => {
+    if (!visitor || loading) return;
+    const refresh = () => {
+      if (document.visibilityState === "visible") {
+        void loadMessages(visitor).catch(() => { /* keep the current transcript during transient outages */ });
+      }
+    };
+    const interval = window.setInterval(refresh, 25_000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [visitor, loading, loadMessages]);
 
   const sendMessage = async (rawText: string) => {
     const text = rawText.trim();
