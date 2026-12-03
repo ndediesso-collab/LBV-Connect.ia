@@ -33,7 +33,7 @@ begin
             'name',a.name,
             'slug',a.slug,
             'is_public',a.is_public,
-            'business_linked',a.commerce_business_id=v_business_id,
+            'business_linked',coalesce(a.commerce_business_id=v_business_id,false),
             'linked',exists(
                 select 1 from public.oria_commerce_assistant_event_links l
                  where l.assistant_id=a.id and l.event_id=p_event_id
