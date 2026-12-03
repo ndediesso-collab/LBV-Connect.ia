@@ -125,7 +125,7 @@ class AssistantTicketOrderPayload(BaseModel):
     ticket_type_id: UUID
     quantity: int = Field(ge=1, le=8)
     buyer_name: str = Field(min_length=1, max_length=160)
-    buyer_phone: str = Field(min_length=9, max_length=16, pattern=r"^\\+[1-9][0-9]{7,14}$")
+    buyer_phone: str = Field(min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
     buyer_email: str | None = Field(default=None, max_length=320)
     payment_method: Literal["airtel_money", "moov_money"]
 
@@ -133,7 +133,7 @@ class AssistantTicketOrderPayload(BaseModel):
 class AssistantTicketPaymentPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
     payment_reference: str = Field(min_length=3, max_length=120)
-    payer_phone: str | None = Field(default=None, min_length=9, max_length=16, pattern=r"^\\+[1-9][0-9]{7,14}$")
+    payer_phone: str | None = Field(default=None, min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
 
 
 class AssistantRequestAccessCodePayload(BaseModel):
