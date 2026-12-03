@@ -8,8 +8,6 @@ from uuid import UUID, uuid4
 
 from PIL import Image
 
-from app.core.supabase import supabase
-
 logger = logging.getLogger("oria.assistant.banner")
 
 BUCKET = "oria-assistant-public-banners"
@@ -52,7 +50,10 @@ def public_banner_url(client: Any, storage_path: str | None) -> str | None:
 
 
 class OriaAssistantBannerService:
-    def __init__(self, supabase_client: Any = supabase):
+    def __init__(self, supabase_client: Any | None = None):
+        if supabase_client is None:
+            from app.core.supabase import supabase as default_supabase
+            supabase_client = default_supabase
         self.client = supabase_client
 
     def _get_owned_assistant(self, owner_user_id: str, assistant_id: str) -> dict[str, Any]:
