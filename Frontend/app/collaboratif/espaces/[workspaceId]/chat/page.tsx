@@ -1009,13 +1009,23 @@ export default function OriaCollaboratifChat() {
         <button className="rounded-lg p-2 hover:bg-surface-secondary sm:hidden" aria-label="Afficher les conversations" onClick={()=>setSidebarOpen(true)}><Menu size={19}/></button>
         <span className="grid size-10 shrink-0 place-items-center rounded-full border border-border">{selection?.kind==="private"?<Sparkles size={21}/>:selection?.kind==="group"?<Users size={20}/>:<MessageCircle size={20}/>}</span>
         <div className="min-w-0 flex-1"><h1 className="truncate font-semibold">{title}</h1><p className="text-xs text-muted">{selection?.kind==="group"?`${currentGroup?.message_count??0} / ${currentGroup?.message_limit??20000} messages · groupe` : selection?.kind==="direct"?(currentDirect?.read_only?"Supervision professionnelle · lecture seule":"Conversation professionnelle privée"):selection?.kind==="private"?"Chat professionnel avec ORIA":"Messages professionnels"}</p></div>
+        {selection?.kind==="group"&&<button className={smallButton} onClick={()=>setShowMedia(true)} title="Fichiers et médias du groupe"><FolderOpen size={16}/> <span className="hidden sm:inline">Médias</span> <span>{files.length}</span></button>}
+        {selection?.kind==="group"&&<button className={smallButton} onClick={()=>{setSelectingMessages(v=>!v);setSelectedMessageIds([]);}} title="Sélectionner des messages">{selectingMessages?"Annuler":"Sélectionner"}</button>}
         {boot?.context.is_owner&&selection?.kind==="group"&&<button className={smallButton} onClick={()=>setShowGroupMember(v=>!v)} title="Gérer les participants"><Users size={17}/></button>}
+        {boot?.context.is_owner&&selection?.kind==="group"&&<button className={smallButton} disabled={busy} onClick={()=>void deleteCurrentGroup()} title="Supprimer le groupe"><Trash2 size={17}/></button>}
       </header>
       {!boot?.context.pack_active&&<div className="border-b border-border px-5 py-3 text-xs">Le pack de l'administrateur est inactif : historiques consultables, nouveaux messages bloqués.</div>}
       <AllocationPrompt workspaceId={space} isOwner={boot?.context.is_owner===true} />
       {error&&<div role="alert" className="mx-4 mt-3 flex items-start justify-between gap-2 rounded-xl border border-border bg-surface p-3 text-sm"><span>{error}</span><button onClick={()=>setError("")} aria-label="Fermer"><X size={16}/></button></div>}
       {notice&&<div role="status" className="mx-4 mt-3 rounded-xl border border-border bg-surface p-3 text-xs">{notice}</div>}
       {showGroupMember&&currentGroup&&<div className="flex flex-wrap items-end gap-2 border-b border-border p-3 text-xs"><label className="flex-1">Participant<select className={`${input} mt-1`} value={selectedPerson} onChange={e=>setSelectedPerson(e.target.value)}><option value="">Sélectionner</option>{peers.map(p=><option key={p.user_id} value={p.user_id}>{name(p)}</option>)}</select></label><button className={smallButton} disabled={!selectedPerson||busy} onClick={()=>void updateGroupMember(true)}>Ajouter</button><button className={smallButton} disabled={!selectedPerson||busy} onClick={()=>void updateGroupMember(false)}>Retirer</button></div>}
+      {selectingMessages&&selection?.kind==="group"&&<div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-secondary px-4 py-2 text-xs">
+        <span>{selectedMessageIds.length} message(s) sélectionné(s)</span>
+        <div className="flex items-center gap-2">
+          <button className={smallButton} onClick={()=>setSelectedMessageIds([])}>Tout désélectionner</button>
+          <button className={smallButton} disabled={!selectedMessageIds.length||busy} onClick={()=>void deleteGroupMessages(selectedMessageIds)}><Trash2 size={14}/> Supprimer la sélection</button>
+        </div>
+      </div>}
       <div ref={viewRef} onScroll={onThreadScroll} className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-y-contain px-3 py-6 sm:px-7" aria-live="polite">
         {!selection&&<div className="grid h-full place-items-center text-center text-muted"><div><Sparkles className="mx-auto mb-3" size={36}/><h2 className="font-semibold">ORIA Collaboratif</h2><p className="mt-2 text-sm">Choisissez un groupe ou une conversation.</p></div></div>}
         {selection&&messages.length===0&&!loading&&!livePreview&&<div className="grid h-full place-items-center text-sm text-muted">Aucun message pour le moment.</div>}
@@ -1025,8 +1035,15 @@ export default function OriaCollaboratifChat() {
           const oria=m.sender_kind==="oria"||m.role==="assistant";
           const attachments=fileByMessage.get(m.id)??[];
           const speaker=oria?"ORIA":selection?.kind==="private"?"Moi":names.get(m.sender_user_id??"")??"Membre";
+          const canDeleteMessage=selection?.kind==="group"&&!oria&&!m.deleted_at&&(mine||boot?.context.is_owner===true);
+          const selectedForDelete=selectedMessageIds.includes(m.id);
           return <div key={m.id} className={`flex ${mine?"justify-end":"justify-start"}`}>
             <article className={`max-w-[88%] break-words rounded-2xl px-4 py-3 text-sm shadow-sm sm:max-w-[76%] ${mine?"rounded-br-sm bg-foreground text-background":"rounded-bl-sm border border-border bg-surface text-foreground"}`}>
+              {selectingMessages&&canDeleteMessage&&<label className="mb-2 flex items-center gap-2 text-[11px] opacity-80">
+                <input type="checkbox" checked={selectedForDelete} onChange={e=>setSelectedMessageIds(previous=>
+                  e.target.checked?[...previous,m.id]:previous.filter(id=>id!==m.id))}/>
+                Sélectionner ce message
+              </label>}
               {selection?.kind==="group"&&!mine&&<div className="mb-1 text-xs font-semibold opacity-75">{speaker}</div>}
               {/* Le UUID est celui de la réservation SQL. L'interface affiche
                   le profil professionnel et ne révèle pas l'ID technique. */}
@@ -1043,7 +1060,9 @@ export default function OriaCollaboratifChat() {
               </div>:oria?
                 <OriaRichMessage content={m.content} language="fr"
                   webImages={richByRequest[m.id]?.web_images??[]}/>
-                :<p className="whitespace-pre-wrap leading-relaxed">{m.content}</p>}
+                :selection?.kind==="group"?
+                  <OriaRichMessage content={m.content} language="fr"/>:
+                  <p className="whitespace-pre-wrap leading-relaxed">{m.content}</p>}
               {oria&&Boolean(richByRequest[m.id]?.sources?.length)&&
                 <div className="mt-3 flex flex-wrap gap-2 border-t border-border pt-2 text-[11px]" aria-label="Sources Web">
                   {(richByRequest[m.id].sources||[]).slice(0,8).map((source,i)=><a
@@ -1058,6 +1077,8 @@ export default function OriaCollaboratifChat() {
                 {mine&&!oria&&!m.ai_request_id&&!mentionOria.test(m.content)&&attachments.length===0&&
                   <button type="button" title="Modifier mon message" aria-label="Modifier mon message"
                     disabled={busy} onClick={()=>{setEditingId(m.id);setEditText(m.content);}}><Pencil size={13}/></button>}
+                {canDeleteMessage&&!selectingMessages&&<button type="button" title="Supprimer ce message" aria-label="Supprimer ce message"
+                  disabled={busy} onClick={()=>void deleteGroupMessages([m.id])}><Trash2 size={13}/></button>}
               </div>
                {attachments.map(f=>f.mime_type.startsWith("audio/")?
                  <div key={f.id} className="mt-2 rounded-lg border border-border p-2 text-xs">
@@ -1110,7 +1131,38 @@ export default function OriaCollaboratifChat() {
             </article>
           </div>}
       </div>
-      {previewFile&&<div role="dialog" aria-modal="true" aria-label={`Aperçu ${previewFile.file.original_name}`} className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"><div className="flex h-[min(85vh,850px)] w-[min(96vw,1050px)] flex-col overflow-hidden rounded-2xl bg-background text-foreground"><div className="flex items-center justify-between gap-3 border-b border-border p-3"><span className="truncate font-medium">{previewFile.file.original_name}</span><div className="flex items-center gap-3"><button type="button" aria-label="Télécharger" onClick={()=>void openFile(previewFile.file)}><Download size={18}/></button><button type="button" aria-label="Fermer l’aperçu" onClick={()=>setPreviewFile(null)}><X size={18}/></button></div></div><div className="min-h-0 flex-1 bg-surface p-2">{previewFile.file.mime_type.startsWith('image/')?<img src={previewFile.url} alt={previewFile.file.original_name} className="h-full w-full object-contain"/>:(['application/pdf','text/plain'].includes(previewFile.file.mime_type))?<iframe title={previewFile.file.original_name} src={previewFile.url} className="h-full w-full rounded-md bg-white"/>:<div className="grid h-full place-items-center text-center text-sm text-muted"><div>Aperçu natif non pris en charge pour ce format.<br/>Utilise Télécharger pour consulter le fichier original.</div></div>}</div></div></div>}
+      {showMedia&&selection?.kind==="group"&&<div role="dialog" aria-modal="true" aria-label="Médias et fichiers du groupe"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 sm:p-6">
+        <section className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-background text-foreground shadow-2xl">
+          <header className="flex items-center justify-between gap-3 border-b border-border p-4">
+            <div><h2 className="font-semibold">Médias et fichiers</h2><p className="text-xs text-muted">{files.length} élément(s) partagé(s) dans {currentGroup?.title??"ce groupe"}</p></div>
+            <button type="button" aria-label="Fermer la galerie" onClick={()=>setShowMedia(false)}><X size={19}/></button>
+          </header>
+          <nav className="flex flex-wrap gap-2 border-b border-border p-3 text-xs">
+            {(["all","images","video","audio","documents"] as MediaTab[]).map(tab=><button key={tab}
+              className={`rounded-full border px-3 py-1.5 ${mediaTab===tab?"border-foreground bg-foreground text-background":"border-border hover:bg-surface-secondary"}`}
+              onClick={()=>setMediaTab(tab)}>{tab==="all"?"Tout":tab==="images"?"Images":tab==="video"?"Vidéos":tab==="audio"?"Audios":"Documents"}</button>)}
+          </nav>
+          <div className="min-h-0 flex-1 overflow-y-auto p-3">
+            {!visibleMediaFiles.length?<div className="grid min-h-40 place-items-center text-center text-sm text-muted">Aucun élément dans cette catégorie.</div>:
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {visibleMediaFiles.map(file=><article key={file.id} className="flex min-w-0 items-center gap-3 rounded-xl border border-border p-3">
+                  <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-surface-secondary">
+                    {mediaCategory(file)==="images"?<ImageIcon size={18}/>:mediaCategory(file)==="audio"?<Music size={18}/>:mediaCategory(file)==="video"?<Video size={18}/>:<FileText size={18}/>}
+                  </span>
+                  <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium" title={file.original_name}>{file.original_name}</p>
+                    <p className="text-[11px] text-muted">{mediaCategory(file)==="images"?"Image":mediaCategory(file)==="audio"?"Audio":mediaCategory(file)==="video"?"Vidéo":"Document"} · {(file.size_bytes/1024).toFixed(0)} Ko</p></div>
+                  {mediaCategory(file)==="audio"?
+                    <button type="button" className={smallButton} onClick={()=>void listenVoice(file)}><Play size={15}/></button>:
+                    <button type="button" className={smallButton} onClick={()=>void previewAttachment(file)} title="Ouvrir"><Eye size={15}/></button>}
+                  {mediaCategory(file)==="audio"&&voiceUrls[file.id]&&<audio controls preload="none" src={voiceUrls[file.id]} className="max-w-28"/>}
+                  <button type="button" className={smallButton} onClick={()=>void openFile(file)} title="Télécharger"><Download size={15}/></button>
+                </article>)}
+              </div>}
+          </div>
+        </section>
+      </div>}
+      {previewFile&&<div role="dialog" aria-modal="true" aria-label={`Aperçu ${previewFile.file.original_name}`} className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"><div className="flex h-[min(85vh,850px)] w-[min(96vw,1050px)] flex-col overflow-hidden rounded-2xl bg-background text-foreground"><div className="flex items-center justify-between gap-3 border-b border-border p-3"><span className="truncate font-medium">{previewFile.file.original_name}</span><div className="flex items-center gap-3"><button type="button" aria-label="Télécharger" onClick={()=>void openFile(previewFile.file)}><Download size={18}/></button><button type="button" aria-label="Fermer l’aperçu" onClick={()=>setPreviewFile(null)}><X size={18}/></button></div></div><div className="min-h-0 flex-1 bg-surface p-2">{previewFile.file.mime_type.startsWith('image/')?<img src={previewFile.url} alt={previewFile.file.original_name} className="h-full w-full object-contain"/>:(['application/pdf','text/plain'].includes(previewFile.file.mime_type))?<iframe title={previewFile.file.original_name} src={previewFile.url} className="h-full w-full rounded-md bg-white"/>:previewFile.file.mime_type.startsWith('audio/')?<audio controls autoPlay src={previewFile.url} className="mx-auto mt-16 w-full max-w-xl"/>:previewFile.file.mime_type.startsWith('video/')?<video controls autoPlay src={previewFile.url} className="h-full w-full object-contain"/>:<div className="grid h-full place-items-center text-center text-sm text-muted"><div>Aperçu natif non pris en charge pour ce format.<br/>Utilise Télécharger pour consulter le fichier original.</div></div>}</div></div></div>}
       {selection&&<div className={`relative z-10 shrink-0 border-t border-border bg-surface px-3 py-2 ${keyboardVisible ? "pb-3" : "pb-[max(12px,env(safe-area-inset-bottom))]"} sm:px-6 sm:py-3`}>
         {showJumpToBottom&&<button type="button" onClick={()=>jumpToLatest("smooth")}
           aria-label="Aller au dernier message" title="Aller au dernier message"
@@ -1121,10 +1173,15 @@ export default function OriaCollaboratifChat() {
         {selection.kind==="group"&&mentionOpen&&<div className="mb-2 flex justify-start"><button type="button" role="option" aria-label="Compléter avec @ORIA" className="rounded-xl border border-border bg-background px-4 py-2 text-sm shadow-sm hover:bg-surface-secondary" onMouseDown={e=>e.preventDefault()} onClick={completeOriaMention}><Sparkles size={15} className="mr-2 inline"/>@ORIA <span className="ml-2 text-xs text-muted">Tab ou Entrée</span></button></div>}
         {(selection.kind==="group"||selection.kind==="private")&&!keyboardVisible&&<label className="mb-2 flex items-center gap-2 text-xs text-muted"><input type="checkbox" checked={webEnabled} onChange={e=>setWebEnabled(e.target.checked)} disabled={busy||pendingAi} aria-label="Recherche Web avec facturation des outils"/>Recherche Web (coût des outils inclus dans le devis)</label>}
         <form onSubmit={e=>void submit(e)} className="flex items-end gap-2">
-          <input ref={fileRef} className="hidden" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.docx,.xlsx,.pptx,.webm,.ogg,.m4a,.mp3,.wav" onChange={e=>void uploadFile(e)}/>
+          <input ref={fileRef} className="hidden" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.docx,.xlsx,.pptx,.webm,.ogg,.m4a,.mp3,.wav,.mp4,.mov" onChange={e=>void uploadFile(e)}/>
           {selection.kind==="group"&&<button type="button" className="rounded-xl p-3 hover:bg-surface-secondary disabled:opacity-40" title="Joindre un fichier (8 Mo max)" aria-label="Joindre un fichier" disabled={busy||!canWrite} onClick={()=>fileRef.current?.click()}><Paperclip size={20}/></button>}
+          {selection.kind==="group"&&microphonePermission!=="granted"&&<button type="button"
+            className="rounded-xl border border-border px-3 py-2 text-xs hover:bg-surface-secondary"
+            disabled={busy||!canWrite} onClick={()=>void enableMicrophone()} title="Autoriser le microphone pour ce site">
+            <Mic size={15} className="mr-1 inline"/>Autoriser le micro
+          </button>}
           {selection.kind==="group"&&<button type="button" aria-label={recording?"Arrêter et envoyer la note vocale":"Enregistrer une note vocale"}
-            title={recording?"Arrêter et envoyer":"Enregistrer une note vocale"}
+            title={recording?"Arrêter et envoyer":microphonePermission==="granted"?"Enregistrer une note vocale (micro autorisé)":"Enregistrer une note vocale"}
             className={`rounded-xl p-3 hover:bg-surface-secondary ${recording?"animate-pulse text-red-500":""}`}
             disabled={busy||!canWrite} onClick={()=>void toggleVoiceRecording()}>
             {recording?<Square size={19}/>:<Mic size={19}/>}
