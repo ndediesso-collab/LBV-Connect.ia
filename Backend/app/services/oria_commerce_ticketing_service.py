@@ -192,11 +192,17 @@ class OriaCommerceTicketingService:
         })
         return {"order": order, "access_token": raw_token}
 
-    def submit_public_payment(self, access_token: str, payment_reference: str, payer_phone: str | None) -> dict[str, Any]:
-        return self._object("oria_commerce_public_order_submit_payment_v1", {
+    def submit_public_payment(self, access_token: str, payer_name: str, payer_phone: str) -> dict[str, Any]:
+        name = str(payer_name or "").strip()
+        phone = str(payer_phone or "").strip()
+        if not 2 <= len(name) <= 160:
+            raise CommerceError(422, "Saisis le nom du titulaire du compte Mobile Money.")
+        if not re.fullmatch(r"\\+[1-9][0-9]{7,14}", phone):
+            raise CommerceError(422, "Saisis le numéro international du compte ayant effectué le paiement.")
+        return self._object("oria_commerce_public_order_submit_payment_v2", {
             "p_access_token_sha256": _hash_token(access_token),
-            "p_payment_reference": payment_reference.strip(),
-            "p_payer_phone": payer_phone.strip() if payer_phone else None,
+            "p_payer_name": name,
+            "p_payer_phone": phone,
         })
 
     def get_public_order(self, access_token: str) -> dict[str, Any]:
@@ -279,19 +285,41 @@ class OriaCommerceTicketingService:
         conversation_id: str,
         visitor_token: str,
         order_id: str,
-        payment_reference: str,
-        payer_phone: str | None = None,
+        payer_name: str,
+        payer_phone: str,
     ) -> dict[str, Any]:
-        reference = str(payment_reference or "").strip()
-        if not 3 <= len(reference) <= 120:
-            raise CommerceError(422, "La référence de paiement doit contenir de 3 à 120 caractères.")
-        return self._object("oria_commerce_assistant_ticket_payment_submit_v1", {
+        name = str(payer_name or "").strip()
+        phone = str(payer_phone or "").strip()
+        if not 2 <= len(name) <= 160:
+            raise CommerceError(422, "Saisis le nom du titulaire du compte Mobile Money.")
+        if not re.fullmatch(r"\\+[1-9][0-9]{7,14}", phone):
+            raise CommerceError(422, "Saisis le numéro international du compte ayant effectué le paiement.")
+        return self._object("oria_commerce_assistant_ticket_payment_submit_v2", {
             "p_assistant_id": _uuid(assistant_id, "assistant"),
             "p_conversation_id": _uuid(conversation_id, "conversation"),
             "p_visitor_token_sha256": _hash_token(visitor_token),
             "p_order_id": _uuid(order_id, "commande"),
-            "p_payment_reference": reference,
-            "p_payer_phone": str(payer_phone or "").strip() or None,
+            "p_payer_name": name,
+            "p_payer_phone": phone,
+        })
+
+    def list_event_assistant_links(self, user_id: str, event_id: str) -> list[dict[str, Any]]:
+        data = self._rpc("oria_commerce_event_assistant_links_list_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_event_id": _uuid(event_id, "événement"),
+        })
+        if not isinstance(data, list) or any(not isinstance(item, dict) for item in data):
+            raise CommerceError(503, "Réponse de la liste des assistants liés invalide.")
+        return data
+
+    def set_event_assistant_link(
+        self, user_id: str, event_id: str, assistant_id: str, enabled: bool,
+    ) -> dict[str, Any]:
+        return self._object("oria_commerce_event_assistant_link_set_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_event_id": _uuid(event_id, "événement"),
+            "p_assistant_id": _uuid(assistant_id, "assistant"),
+            "p_enabled": bool(enabled),
         })
 
     def list_orders(self, user_id: str, event_id: str) -> list[dict[str, Any]]:
