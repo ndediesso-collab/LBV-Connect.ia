@@ -177,6 +177,18 @@ class GroupAiService:
                 role = "assistant" if row.get("sender_kind") == "oria" else "user"
                 history.append({"role": role, "content": content if role == "assistant"
                                 else "[Message du groupe] " + content})
+        if workspace_id is not None:
+            # @ORIA can enrich business questions with read-only, owner-scoped
+            # Commerce, Assistant and ticketing aggregates. This runs before
+            # reservation/provider calls and keeps the existing group billing path.
+            from app.services.oria_collab_business_insights import collect_workspace_business_context
+            business_context = await asyncio.to_thread(
+                collect_workspace_business_context,
+                self.db, actor_id, workspace_id, clean,
+            )
+            if business_context:
+                history.append({"role": "user", "content": business_context})
+
         tokens = max(1, estimate_text_tokens(provider_prompt)
                      + sum(estimate_text_tokens(item["content"]) for item in history)
                      + len(visual_attachments) * 6000 + 512)
