@@ -130,6 +130,82 @@ class OriaCommerceAssistantDocumentsService:
                 logger.exception("ORIA assistant orphan PDF cleanup failed")
             raise
 
+    def publish_ticket_order_pdf(
+        self,
+        user_id: str,
+        event_id: str,
+        order_id: str,
+        ticket_payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Publish the C3-generated paid ticket PDF into its originating Assistant conversation."""
+        user = _uuid(user_id, "utilisateur")
+        event = _uuid(event_id, "événement")
+        order = _uuid(order_id, "commande")
+        context = _object(_rpc(self.client, "oria_commerce_assistant_ticket_document_context_v1", {
+            "p_user_id": user,
+            "p_event_id": event,
+            "p_order_id": order,
+        }))
+        existing = context.get("document")
+        if isinstance(existing, dict) and existing.get("id"):
+            return {"status": "already_published", "document": existing}
+
+        order_data = ticket_payload.get("order") if isinstance(ticket_payload, dict) else None
+        if not isinstance(order_data, dict) or order_data.get("payment_status") != "paid":
+            raise AssistantDocumentError(409, "Le billet ne peut être publié qu'après validation effective du paiement.")
+        from app.services.oria_commerce_ticket_pdf import build_ticket_pdf
+        try:
+            pdf_bytes, raw_file_name = build_ticket_pdf(ticket_payload)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise AssistantDocumentError(409, "Les billets C3 ne sont pas encore disponibles pour cette commande.") from exc
+        if not isinstance(pdf_bytes, bytes) or not pdf_bytes.startswith(b"%PDF-"):
+            raise AssistantDocumentError(422, "Le générateur C3 n'a pas fourni un PDF valide.")
+        if len(pdf_bytes) > MAX_PDF_BYTES:
+            raise AssistantDocumentError(413, "Le PDF ne peut pas dépasser 15 Mo.")
+
+        business = _uuid(context.get("business_id"), "entreprise")
+        document_id = str(uuid4())
+        raw_name = str(raw_file_name or "tickets.pdf").replace("\\", "/").split("/")[-1].strip()
+        safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_name)[:180].strip("._") or f"tickets_{order[:8]}.pdf"
+        if not safe_name.lower().endswith(".pdf"):
+            safe_name = (safe_name[:176] + ".pdf")[:180]
+        storage_path = f"{business}/{order}/{document_id}.pdf"
+        bucket = self.client.storage.from_(BUCKET)
+        try:
+            bucket.upload(
+                storage_path,
+                pdf_bytes,
+                file_options={"content-type": "application/pdf", "upsert": "false"},
+            )
+        except Exception as exc:
+            logger.exception("ORIA assistant C3 ticket PDF upload failed")
+            raise AssistantDocumentError(503, "Impossible de déposer les billets dans le stockage privé de la boutique.") from exc
+
+        try:
+            result = _object(_rpc(self.client, "oria_commerce_assistant_ticket_document_publish_v1", {
+                "p_user_id": user,
+                "p_event_id": event,
+                "p_order_id": order,
+                "p_document_id": document_id,
+                "p_title": f"Billets — {str(context.get('event_title') or 'Événement')}"[:160],
+                "p_file_name": safe_name,
+                "p_storage_path": storage_path,
+            }))
+            # Concurrent retries may both upload, but only one published row is kept.
+            # Remove this request's unused file if another retry won the unique order index.
+            if str(result.get("id") or "") != document_id:
+                try:
+                    bucket.remove([storage_path])
+                except Exception:
+                    logger.exception("ORIA duplicate ticket PDF cleanup failed")
+            return {"status": "published", "document": result}
+        except Exception:
+            try:
+                bucket.remove([storage_path])
+            except Exception:
+                logger.exception("ORIA assistant ticket PDF orphan cleanup failed")
+            raise
+
     def get_public_pdf(
         self,
         assistant_id: str,
