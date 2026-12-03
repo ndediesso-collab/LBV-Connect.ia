@@ -46,6 +46,13 @@ function emailLabel(status?: string): string {
   return "Pas d'e-mail configuré";
 }
 
+function emailLabel(status?: string): string {
+  if (status === "sent") return "E-mail envoyé";
+  if (status === "pending" || status === "retry" || status === "sending") return "E-mail en attente";
+  if (status === "failed") return "Échec e-mail";
+  return "Pas d'e-mail configuré";
+}
+
 function dateLabel(value?: string) {
   if (!value) return "Date indisponible";
   const date = new Date(value);
@@ -70,6 +77,9 @@ export default function CommerceAssistantRequestsPage() {
   const [documentType, setDocumentType] = useState<"ticket" | "receipt" | "other">("ticket");
   const [documentTitle, setDocumentTitle] = useState("");
   const [documentFile, setDocumentFile] = useState<File | null>(null);
+  const [accessCodeInput, setAccessCodeInput] = useState("");
+  const [savingAccessCode, setSavingAccessCode] = useState(false);
+  const [validatingEntry, setValidatingEntry] = useState(false);
   const [accessCodeInput, setAccessCodeInput] = useState("");
   const [savingAccessCode, setSavingAccessCode] = useState(false);
   const [validatingEntry, setValidatingEntry] = useState(false);
@@ -169,6 +179,44 @@ export default function CommerceAssistantRequestsPage() {
       setError(err instanceof Error ? err.message : "Impossible de modifier le statut.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const saveAccessCode = async () => {
+    if (!selected || savingAccessCode || selected.access_validated_at) return;
+    setSavingAccessCode(true);
+    setError("");
+    try {
+      const payload = await api<{ request: RequestRow }>(`/assistant/requests/${encodeURIComponent(selected.id)}/access-code`, {
+        method: "PATCH",
+        body: JSON.stringify({ access_code: accessCodeInput }),
+      });
+      const updated = { ...selected, ...payload.request };
+      setSelected(updated);
+      setAccessCodeInput(String(updated.access_code || ""));
+      setRows(current => current.map(item => item.id === updated.id ? { ...item, ...updated } : item));
+      await loadRequests();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Enregistrement du code impossible.");
+    } finally {
+      setSavingAccessCode(false);
+    }
+  };
+
+  const validateEntry = async () => {
+    if (!selected?.access_code || selected.access_validated_at || validatingEntry) return;
+    setValidatingEntry(true);
+    setError("");
+    try {
+      const payload = await api<{ request: RequestRow }>(`/assistant/requests/${encodeURIComponent(selected.id)}/entry/validate`, { method: "POST" });
+      const updated = { ...selected, ...payload.request };
+      setSelected(updated);
+      setRows(current => current.map(item => item.id === updated.id ? { ...item, ...updated } : item));
+      await loadRequests();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Validation de l'entrée impossible.");
+    } finally {
+      setValidatingEntry(false);
     }
   };
 
