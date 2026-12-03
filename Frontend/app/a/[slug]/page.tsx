@@ -17,6 +17,7 @@ type PublicAssistant = {
   welcome_message: string;
   slug: string;
   ticketing_enabled?: boolean;
+  ticketing_notice?: string;
   banner_url?: string | null;
   visitor_push_public_key?: string | null;
 };
@@ -56,6 +57,10 @@ type AssistantTicketOrder = {
   payment_method: "airtel_money" | "moov_money";
   payment_status: string;
   payment_reference: string | null;
+  buyer_name: string;
+  buyer_phone: string;
+  payer_name: string | null;
+  payer_phone: string | null;
   reference: string;
   expires_at: string | null;
   airtel_money_number: string | null;
@@ -191,7 +196,8 @@ export default function PublicAssistantPage() {
   const [ticketBuyerEmail, setTicketBuyerEmail] = useState("");
   const [ticketPaymentMethod, setTicketPaymentMethod] = useState<"airtel_money" | "moov_money">("airtel_money");
   const [creatingTicketOrder, setCreatingTicketOrder] = useState(false);
-  const [paymentReferenceDrafts, setPaymentReferenceDrafts] = useState<Record<string, string>>({});
+  const [paymentPayerNameDrafts, setPaymentPayerNameDrafts] = useState<Record<string, string>>({});
+  const [paymentPayerPhoneDrafts, setPaymentPayerPhoneDrafts] = useState<Record<string, string>>({});
   const [submittingPaymentOrderId, setSubmittingPaymentOrderId] = useState<string | null>(null);
   const ticketOrderRequestRef = useRef<{ fingerprint: string; requestId: string } | null>(null);
   const conversationRef = useRef<HTMLElement>(null);
@@ -478,8 +484,9 @@ export default function PublicAssistantPage() {
   };
 
   const submitAssistantTicketPayment = async (order: AssistantTicketOrder) => {
-    const reference = (paymentReferenceDrafts[order.order_id] || "").trim();
-    if (!visitor || !reference || submittingPaymentOrderId) return;
+    const payerName = (paymentPayerNameDrafts[order.order_id] ?? order.payer_name ?? order.buyer_name ?? "").trim();
+    const payerPhone = (paymentPayerPhoneDrafts[order.order_id] ?? order.payer_phone ?? order.buyer_phone ?? "").trim();
+    if (!visitor || payerName.length < 2 || !/^\\+[1-9][0-9]{7,14}$/.test(payerPhone) || submittingPaymentOrderId) return;
     setSubmittingPaymentOrderId(order.order_id);
     setTicketingError("");
     setTicketingNotice("");
@@ -489,14 +496,15 @@ export default function PublicAssistantPage() {
         {
           method: "POST",
           headers: { "x-oria-visitor-token": visitor.visitor_token },
-          body: JSON.stringify({ payment_reference: reference, payer_phone: null }),
+          body: JSON.stringify({ payer_name: payerName, payer_phone: payerPhone }),
         },
       );
-      setPaymentReferenceDrafts(current => ({ ...current, [order.order_id]: "" }));
-      setTicketingNotice("Référence transmise. Le marchand doit vérifier le paiement dans son compte Airtel Money ou Moov Money. Aucun billet ne sera émis avant sa validation.");
+      setPaymentPayerNameDrafts(current => ({ ...current, [order.order_id]: "" }));
+      setPaymentPayerPhoneDrafts(current => ({ ...current, [order.order_id]: "" }));
+      setTicketingNotice("Nom et numéro du compte payeur transmis. Le marchand vérifiera le transfert Airtel Money ou Moov Money avant de valider les billets.");
       await loadTicketingData(visitor);
     } catch (err) {
-      setTicketingError(err instanceof PublicApiError ? err.message : "La référence n'a pas pu être transmise. Réessayez.");
+      setTicketingError(err instanceof PublicApiError ? err.message : "Les coordonnées du compte payeur n'ont pas pu être transmises. Réessayez.");
     } finally {
       setSubmittingPaymentOrderId(null);
     }
@@ -1071,6 +1079,7 @@ export default function PublicAssistantPage() {
                         <div>
                           <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-neutral-500">Boutique officielle</p>
                           <h2 className="text-base font-bold tracking-tight text-neutral-950">Événements & billets</h2>
+                          {assistant.ticketing_notice && <p className="mt-1 max-w-xl text-[10px] leading-4 text-neutral-500">{assistant.ticketing_notice}</p>}
                         </div>
                       </div>
                       <span className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200 px-3 py-1.5 text-[10px] font-semibold text-neutral-600">
@@ -1192,7 +1201,7 @@ export default function PublicAssistantPage() {
                                 </div>
                                 <div className="text-right">
                                   <p className="text-sm font-bold text-neutral-950">{new Intl.NumberFormat("fr-GA").format(order.total_amount)} {order.currency}</p>
-                                  <p className="mt-1 text-[10px] font-semibold text-neutral-600">{order.payment_status === "paid" ? "Paiement validé" : order.payment_status === "payment_submitted" ? "Référence transmise · vérification en cours" : order.payment_status === "rejected" ? "Paiement refusé" : order.payment_status === "expired" ? "Réservation expirée" : order.payment_status === "cancelled" ? "Commande annulée" : "En attente de paiement"}</p>
+                                  <p className="mt-1 text-[10px] font-semibold text-neutral-600">{order.payment_status === "paid" ? "Paiement validé" : order.payment_status === "payment_submitted" ? "Coordonnées du payeur transmises · vérification en cours" : order.payment_status === "rejected" ? "Paiement refusé" : order.payment_status === "expired" ? "Réservation expirée" : order.payment_status === "cancelled" ? "Commande annulée" : "En attente de paiement"}</p>
                                 </div>
                               </div>
                               {(order.payment_status === "pending_payment" || order.payment_status === "rejected") && (
@@ -1206,13 +1215,41 @@ export default function PublicAssistantPage() {
                               {order.document && <p className="mt-3 text-[11px] text-neutral-600">Le PDF du billet est disponible dans l&apos;historique de cette conversation, ci-dessous ou plus haut.</p>}
                               {(order.payment_status === "pending_payment" || order.payment_status === "rejected") && (
                                 <form onSubmit={event => { event.preventDefault(); void submitAssistantTicketPayment(order); }} className="mt-3 rounded-xl bg-neutral-50 p-3">
-                                  <p className="text-[11px] font-semibold text-neutral-800">Après votre transfert {order.payment_method === "airtel_money" ? "Airtel Money" : "Moov Money"}, saisissez la référence de transaction.</p>
-                                  <input value={paymentReferenceDrafts[order.order_id] || ""} onChange={event => setPaymentReferenceDrafts(current => ({ ...current, [order.order_id]: event.target.value }))} minLength={3} maxLength={120} required placeholder="Référence de paiement" className="mt-2 h-10 w-full rounded-xl border border-neutral-200 bg-white px-3 text-xs outline-none focus:border-neutral-500" />
+                                  <p className="text-[11px] font-semibold text-neutral-800">Après votre transfert {order.payment_method === "airtel_money" ? "Airtel Money" : "Moov Money"}, indiquez les coordonnées du compte qui a réellement envoyé l&apos;argent.</p>
+                                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                                    <label className="grid gap-1 text-[10px] font-semibold text-neutral-700">
+                                      Nom du titulaire du compte
+                                      <input
+                                        value={paymentPayerNameDrafts[order.order_id] ?? order.payer_name ?? order.buyer_name ?? ""}
+                                        onChange={event => setPaymentPayerNameDrafts(current => ({ ...current, [order.order_id]: event.target.value }))}
+                                        minLength={2} maxLength={160} required autoComplete="name"
+                                        placeholder="Nom associé au compte"
+                                        className="h-10 rounded-xl border border-neutral-200 bg-white px-3 text-xs font-normal outline-none focus:border-neutral-500"
+                                      />
+                                    </label>
+                                    <label className="grid gap-1 text-[10px] font-semibold text-neutral-700">
+                                      Numéro du compte payeur
+                                      <input
+                                        type="tel"
+                                        value={paymentPayerPhoneDrafts[order.order_id] ?? order.payer_phone ?? order.buyer_phone ?? ""}
+                                        onChange={event => setPaymentPayerPhoneDrafts(current => ({ ...current, [order.order_id]: event.target.value }))}
+                                        minLength={9} maxLength={16} pattern="\\+[1-9][0-9]{7,14}" required autoComplete="tel"
+                                        placeholder="+241 06 00 00 00"
+                                        className="h-10 rounded-xl border border-neutral-200 bg-white px-3 text-xs font-normal outline-none focus:border-neutral-500"
+                                      />
+                                    </label>
+                                  </div>
                                   <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                                    <p className="text-[10px] text-neutral-500">Le marchand doit contrôler l&apos;encaissement. La saisie de la référence ne confirme pas le paiement.</p>
-                                    <button type="submit" disabled={submittingPaymentOrderId === order.order_id || !paymentReferenceDrafts[order.order_id]?.trim()} className="inline-flex h-9 items-center gap-2 rounded-lg bg-neutral-950 px-3 text-[10px] font-semibold text-white disabled:opacity-40">
+                                    <p className="text-[10px] text-neutral-500">Le marchand vérifiera le nom et le numéro sur son compte avant d&apos;émettre les billets.</p>
+                                    <button
+                                      type="submit"
+                                      disabled={submittingPaymentOrderId === order.order_id
+                                        || (paymentPayerNameDrafts[order.order_id] ?? order.payer_name ?? order.buyer_name ?? "").trim().length < 2
+                                        || !/^\\+[1-9][0-9]{7,14}$/.test((paymentPayerPhoneDrafts[order.order_id] ?? order.payer_phone ?? order.buyer_phone ?? "").trim())}
+                                      className="inline-flex h-9 items-center gap-2 rounded-lg bg-neutral-950 px-3 text-[10px] font-semibold text-white disabled:opacity-40"
+                                    >
                                       {submittingPaymentOrderId === order.order_id && <LoaderCircle size={12} className="animate-spin" />}
-                                      Envoyer la référence
+                                      Envoyer les coordonnées
                                     </button>
                                   </div>
                                 </form>
