@@ -430,11 +430,62 @@ def visitor_messages(assistant_id: str, conversation_id: str, visitor_token: str
     for run in _rows(settled_runs.data):
         _complete_saved_run(run)
     response = (
-        supabase.table("oria_assistant_messages").select("id,role,content,attachments,created_at")
+        supabase.table("oria_assistant_messages").select("id,role,content,created_at")
         .eq("conversation_id", conversation_id).order("created_at", desc=True)
         .limit(100).execute()
     )
-    return list(reversed(_rows(response.data)))
+    messages = list(reversed(_rows(response.data)))
+
+    # Document publication is a merchant action, not an AI run. Reconstruct
+    # its notification from the private documents table only after
+    # _visitor_conversation has validated this exact visitor secret.
+    try:
+        documents_response = (
+            supabase.table("oria_commerce_assistant_documents")
+            .select("id,document_type,title,file_name,content_type,published_at")
+            .eq("assistant_id", assistant_id)
+            .eq("conversation_id", conversation_id)
+            .eq("status", "published")
+            .order("published_at", desc=False)
+            .limit(100).execute()
+        )
+        for document in _rows(documents_response.data):
+            document_type = str(document.get("document_type") or "other")
+            if document_type == "ticket":
+                content = (
+                    "Votre ticket est prêt. Le marchand a validé votre demande et vient de publier "
+                    "votre document dans cette boutique. Vous pouvez le consulter ou le télécharger ci-dessous."
+                )
+            elif document_type == "receipt":
+                content = (
+                    "Votre reçu est prêt. Le marchand a validé votre demande et vient de publier "
+                    "votre document dans cette boutique. Vous pouvez le consulter ou le télécharger ci-dessous."
+                )
+            else:
+                content = (
+                    "Votre document est prêt. Le marchand a validé votre demande et vient de le publier "
+                    "dans cette boutique. Vous pouvez le consulter ou le télécharger ci-dessous."
+                )
+            messages.append({
+                "id": f"document-{document['id']}",
+                "role": "assistant",
+                "content": content,
+                "created_at": document.get("published_at"),
+                "attachments": [{
+                    "id": str(document["id"]),
+                    "document_type": document_type,
+                    "title": document.get("title") or "Document",
+                    "file_name": document.get("file_name") or "document.pdf",
+                    "content_type": document.get("content_type") or "application/pdf",
+                    "published_at": document.get("published_at"),
+                }],
+            })
+    except Exception:
+        # The chat history remains readable even if the private document
+        # projection is temporarily unavailable.
+        logger.exception("ORIA Assistant messages loaded but delivered-document projection failed")
+
+    return sorted(messages, key=lambda item: str(item.get("created_at") or ""))
 
 
 def _get_run(request_id: str) -> dict[str, Any] | None:
