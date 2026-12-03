@@ -119,7 +119,7 @@ begin
     ) into v_identity_result;
 
     if (v_identity_result->>'customer_id')::uuid <>
-       (select customer_id from public.oria_assistant_conversations where id=v_conversation) then
+       (select commerce_customer_id from public.oria_assistant_conversations where id=v_conversation) then
         raise exception 'C9 visitor identity did not update the conversation customer';
     end if;
 
@@ -233,7 +233,7 @@ begin
     if not exists (
         select 1 from public.oria_commerce_customer_activities a
          where a.business_id=v_business_id
-           and a.customer_id=(v_order->>'customer_id')::uuid
+           and a.customer_id=v_order_customer_id
            and a.subject='Coordonnées Mobile Money communiquées'
            and position(v_payer_name in a.content)>0
            and position(v_payer_phone in a.content)>0
@@ -252,7 +252,7 @@ begin
     if not exists (
         select 1 from public.oria_commerce_customer_activities a
          where a.business_id=v_business_id
-           and a.customer_id=(v_order->>'customer_id')::uuid
+           and a.customer_id=v_order_customer_id
            and a.subject='Paiement de billets confirmé'
            and position(v_order_id::text in a.content)>0
     ) then
