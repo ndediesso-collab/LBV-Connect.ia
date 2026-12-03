@@ -433,7 +433,17 @@ begin
 
     if v_target is null then
         v_target:=p_current_customer_id;
-    elsif p_current_customer_id is not null and p_current_customer_id<>v_target then
+    elsif p_current_customer_id is not null
+       and p_current_customer_id<>v_target
+       and exists (
+           select 1 from public.oria_commerce_customers current_customer
+            where current_customer.id=p_current_customer_id
+              and current_customer.business_id=p_business_id
+              and current_customer.status<>'archived'
+       ) then
+        -- The loop above may already have merged and deleted the current
+        -- provisional customer when it was one of several duplicate matches.
+        -- Only merge it again when the source row still exists.
         perform public.oria_commerce_customer_merge_internal_v1(
             p_business_id,p_current_customer_id,v_target
         );
