@@ -13,6 +13,7 @@ type Assistant = {
   instructions: string;
   welcome_message: string;
   business_name: string | null;
+  commerce_business_id?: string | null;
   business_email: string | null;
   business_phone: string | null;
   whatsapp_number: string | null;
@@ -23,7 +24,17 @@ type Assistant = {
   created_at: string;
   archived_at?: string | null;
 };
+type CommerceBusiness = {
+  id: string;
+  name: string;
+  currency: string;
+  country_code: string;
+  owner_user_id?: string;
+  member_role?: string;
+};
+
 type Editor = Pick<Assistant, "name" | "description" | "instructions" | "welcome_message" | "is_public"> & {
+  commerce_business_id: string;
   business_name: string;
   business_email: string;
   business_phone: string;
@@ -45,6 +56,7 @@ const emptyEditor: Editor = {
   description: "",
   instructions: "Tu es un assistant utile, précis et professionnel. Tu aides les utilisateurs dans le domaine que je t'ai confié.",
   welcome_message: "Bonjour ! Comment puis-je vous aider ?",
+  commerce_business_id: "",
   business_name: "",
   business_email: "",
   business_phone: "",
@@ -56,6 +68,8 @@ const emptyEditor: Editor = {
 export default function AssistantWorkspacePage() {
   const supabase = useMemo(() => createClient(), []);
   const [assistants, setAssistants] = useState<Assistant[]>([]);
+  const [commerceBusinesses, setCommerceBusinesses] = useState<CommerceBusiness[]>([]);
+  const [commerceBusinessError, setCommerceBusinessError] = useState("");
   const [archivedAssistants, setArchivedAssistants] = useState<Assistant[]>([]);
   const [archivedLoading, setArchivedLoading] = useState(false);
   const [archiveError, setArchiveError] = useState("");
@@ -104,6 +118,13 @@ export default function AssistantWorkspacePage() {
 
   useEffect(() => {
     let active = true;
+    void api("/commerce/businesses")
+      .then(payload => {
+        if (active) setCommerceBusinesses(Array.isArray(payload.businesses) ? payload.businesses as CommerceBusiness[] : []);
+      })
+      .catch(err => {
+        if (active) setCommerceBusinessError(err instanceof Error ? err.message : "Impossible de charger les entreprises Commerce.");
+      });
 
     void api("/assistant/assistants")
       .then(payload => {
@@ -142,6 +163,7 @@ export default function AssistantWorkspacePage() {
       description: assistant.description || "",
       instructions: assistant.instructions,
       welcome_message: assistant.welcome_message,
+      commerce_business_id: assistant.commerce_business_id || "",
       business_name: assistant.business_name || "",
       business_email: assistant.business_email || "",
       business_phone: assistant.business_phone || "",
@@ -159,9 +181,13 @@ export default function AssistantWorkspacePage() {
     setError("");
     setNotice("");
     try {
+      const editorPayload = {
+        ...editor,
+        commerce_business_id: editor.commerce_business_id || null,
+      };
       const payload = creating
-        ? await api("/assistant/assistants", { method: "POST", body: JSON.stringify(editor) })
-        : await api(`/assistant/assistants/${selected?.id}`, { method: "PATCH", body: JSON.stringify(editor) });
+        ? await api("/assistant/assistants", { method: "POST", body: JSON.stringify(editorPayload) })
+        : await api(`/assistant/assistants/${selected?.id}`, { method: "PATCH", body: JSON.stringify(editorPayload) });
       const assistant = payload.assistant as Assistant;
       setSelected(assistant);
       setCreating(false);
@@ -170,6 +196,7 @@ export default function AssistantWorkspacePage() {
         description: assistant.description || "",
         instructions: assistant.instructions,
         welcome_message: assistant.welcome_message,
+        commerce_business_id: assistant.commerce_business_id || "",
         business_name: assistant.business_name || "",
         business_email: assistant.business_email || "",
         business_phone: assistant.business_phone || "",
@@ -359,7 +386,7 @@ export default function AssistantWorkspacePage() {
           <div className="flex items-center gap-2">
             <Link href="/assistant/bilan-commercial" className="rounded-full border border-border px-4 py-2 text-sm font-semibold transition hover:bg-surface-secondary">Bilan commercial</Link>
             <Link href="/commerce" className="rounded-full border border-border px-4 py-2 text-sm font-semibold transition hover:bg-surface-secondary">ORIA Commerce</Link>
-            <Link href="/assistant/demandes" className="rounded-full border border-border px-4 py-2 text-sm font-semibold transition hover:bg-surface-secondary">Demandes reçues</Link>
+            <Link href="/commerce/demandes" className="rounded-full border border-border px-4 py-2 text-sm font-semibold transition hover:bg-surface-secondary">Demandes reçues</Link>
             <Link href="/chat" className="rounded-full border border-border px-4 py-2 text-sm font-medium transition hover:bg-surface-secondary">Retour au Chat</Link>
           </div>
         </div>
@@ -383,9 +410,9 @@ export default function AssistantWorkspacePage() {
             <p className="mt-3 text-xs leading-5 text-muted">
               {pushStatus.push_enabled && pushStatus.device_count > 0
                 ? `${pushStatus.device_count} appareil(s) enregistré(s) pour ce compte.`
-                : "Enregistre cet appareil pour recevoir les alertes ORIA, même lorsque le site n'est pas ouvert."}
+                : "Enregistre cet appareil pour recevoir les alertes ORIA, même lorsque le site n’est pas ouvert."}
             </p>
-            {!pushStatus.ready && <p className="mt-2 text-xs leading-5 text-amber-700">Le service Push du serveur doit être activé pour terminer l'inscription.</p>}
+            {!pushStatus.ready && <p className="mt-2 text-xs leading-5 text-amber-700">Le service Push du serveur doit être activé pour terminer l&apos;inscription.</p>}
             {pushError && <p role="alert" className="mt-2 text-xs leading-5 text-red-600">{pushError}</p>}
             {pushNotice && <p role="status" className="mt-2 text-xs leading-5 text-emerald-700">{pushNotice}</p>}
             <div className="mt-3 flex flex-wrap gap-2">
@@ -501,11 +528,35 @@ export default function AssistantWorkspacePage() {
                 </label>
                 <div className="rounded-2xl border border-border p-4 sm:p-5">
                   <div>
+                    <h3 className="text-sm font-semibold">Rattachement à ORIA Commerce</h3>
+                    <p className="mt-1 text-xs leading-5 text-muted">Associe cette boutique à l’entreprise Commerce qui recevra les demandes et les fiches clients de ses visiteurs. Une demande confirmée restera unique : elle sera simplement reliée à sa fiche client dans Commerce.</p>
+                  </div>
+                  <label className="mt-4 grid gap-2 text-sm font-medium">Entreprise Commerce
+                    <select
+                      value={editor.commerce_business_id}
+                      onChange={event => setEditor(value => ({ ...value, commerce_business_id: event.target.value }))}
+                      className="w-full rounded-xl border border-border bg-background px-4 py-3 font-normal outline-none focus:border-foreground"
+                    >
+                      <option value="">Ne pas associer pour le moment</option>
+                      {commerceBusinesses.map(business => (
+                        <option key={business.id} value={business.id}>{business.name} · {business.currency}</option>
+                      ))}
+                    </select>
+                    {commerceBusinessError && <span className="text-xs font-normal leading-5 text-amber-700">{commerceBusinessError}</span>}
+                    {commerceBusinesses.length === 0 && !commerceBusinessError && <span className="text-xs font-normal leading-5 text-muted">Aucune entreprise Commerce trouvée. Crée d’abord ton entreprise dans ORIA Commerce.</span>}
+                  </label>
+                  <div className="mt-3">
+                    <Link href="/commerce" className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary">Ouvrir ORIA Commerce <ExternalLink size={12} /></Link>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-border p-4 sm:p-5">
+                  <div>
                     <h3 className="text-sm font-semibold">Coordonnées officielles de l&apos;entreprise</h3>
                     <p className="mt-1 text-xs leading-5 text-muted">Ces coordonnées peuvent être communiquées aux visiteurs. Elles sont propres à cet assistant.</p>
                   </div>
                   <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                    <label className="grid gap-2 text-sm font-medium sm:col-span-2">Nom de l'entreprise
+                    <label className="grid gap-2 text-sm font-medium sm:col-span-2">Nom de l&apos;entreprise
                       <input type="text" maxLength={120} value={editor.business_name} onChange={e => setEditor(v => ({ ...v, business_name: e.target.value }))} placeholder="Ex. Société Exemple" className="w-full rounded-xl border border-border bg-background px-4 py-3 font-normal outline-none focus:border-foreground" />
                       <span className="text-xs font-normal leading-5 text-muted">Renseigne le nom officiel ou commercial de l’organisation. Il permet d’identifier clairement l’entreprise dans les informations communiquées et le suivi interne.</span>
                     </label>

@@ -106,6 +106,60 @@ class OriaCommerceService:
             raise CommerceError(503, "Réponse de liste Commerce invalide.")
         return data
 
+    def list_assistant_requests(
+        self, user_id: str, business_id: str, *,
+        status: str | None = None, limit: int = 25, offset: int = 0,
+        search: str | None = None, assistant_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        if status not in {None, "pending", "new", "in_progress", "treated", "cancelled"}:
+            raise CommerceError(422, "Statut de demande assistant invalide.")
+        if not 1 <= int(limit) <= 100 or not 0 <= int(offset) <= 100000:
+            raise CommerceError(422, "Pagination des demandes assistant invalide.")
+        term = str(search or "").strip()
+        if len(term) > 120:
+            raise CommerceError(422, "La recherche est limitée à 120 caractères.")
+        data = self._rpc("oria_commerce_assistant_requests_list_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_business_id": _uuid(business_id, "entreprise"),
+            "p_status": status,
+            "p_limit": int(limit),
+            "p_offset": int(offset),
+            "p_search": term or None,
+            "p_assistant_id": _uuid(assistant_id, "assistant") if assistant_id else None,
+        })
+        if not isinstance(data, list) or any(not isinstance(row, dict) for row in data):
+            raise CommerceError(503, "Réponse de liste des demandes assistant invalide.")
+
+        # Keep the existing Assistant email notification queue as the source of
+        # delivery state. It is optional metadata: a queue/schema incident must
+        # not hide the already saved Commerce requests.
+        request_ids = [str(row["id"]) for row in data if row.get("id")]
+        if request_ids:
+            try:
+                response = (
+                    self.client.table("oria_assistant_email_outbox")
+                    .select("request_id,status,attempt_count,sent_at,last_error")
+                    .in_("request_id", request_ids)
+                    .execute()
+                )
+                email_rows = getattr(response, "data", None) or []
+                email_map = {
+                    str(item["request_id"]): {
+                        "status": item.get("status"),
+                        "attempt_count": item.get("attempt_count") or 0,
+                        "sent_at": item.get("sent_at"),
+                        "last_error": item.get("last_error"),
+                    }
+                    for item in email_rows
+                    if isinstance(item, dict) and item.get("request_id")
+                }
+                for row in data:
+                    row["email_delivery"] = email_map.get(str(row.get("id")))
+            except Exception:
+                for row in data:
+                    row["email_delivery"] = None
+        return data
+
     def get_context(self, user_id: str, business_id: str) -> dict[str, Any]:
         return self._object_rpc("oria_commerce_get_context_v1", {
             "p_user_id": _uuid(user_id, "utilisateur"),

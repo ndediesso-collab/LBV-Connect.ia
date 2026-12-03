@@ -128,7 +128,7 @@ def _pack_wallet(owner_user_id: str):
 def list_owner_assistants(owner_user_id: str) -> list[dict[str, Any]]:
     response = (
         supabase.table("oria_assistants").select(
-            "id,name,description,instructions,welcome_message,business_name,business_email,business_phone,whatsapp_number,collection_instructions,slug,is_public,timezone,created_at,updated_at,archived_at"
+            "id,name,description,instructions,welcome_message,business_name,business_email,business_phone,whatsapp_number,collection_instructions,commerce_business_id,slug,is_public,timezone,created_at,updated_at,archived_at"
         ).eq("owner_user_id", owner_user_id).is_("archived_at", "null").order("created_at", desc=True).execute()
     )
     return [_with_public_url(item) for item in _rows(response.data)]
@@ -163,10 +163,21 @@ def create_owner_assistant(owner_user_id: str, payload: Mapping[str, Any]) -> di
     clean_instructions = str(payload["instructions"]).strip()
     if len(clean_name) < 2 or not 10 <= len(clean_instructions) <= 12000:
         raise HTTPException(422, "Le nom ou les instructions de l'assistant ne sont pas valides.")
+    commerce_business_id = payload.get("commerce_business_id")
+    if commerce_business_id:
+        from app.services.oria_commerce_service import CommerceError, OriaCommerceService
+        try:
+            context = OriaCommerceService(supabase).get_context(owner_user_id, str(commerce_business_id))
+        except CommerceError as exc:
+            raise HTTPException(exc.status_code, exc.detail) from exc
+        if str(context.get("owner_user_id") or "") != str(owner_user_id):
+            raise HTTPException(403, "Seul le propriétaire de l'entreprise Commerce peut l'associer à cet assistant.")
+
     data = {
         "id": assistant_id,
         "owner_user_id": owner_user_id,
         "name": clean_name,
+        "commerce_business_id": str(commerce_business_id) if commerce_business_id else None,
         "description": str(payload.get("description") or "").strip(),
         "instructions": clean_instructions,
         "welcome_message": str(payload.get("welcome_message") or "Bonjour ! Comment puis-je vous aider ?").strip(),
@@ -193,10 +204,24 @@ def update_owner_assistant(owner_user_id: str, assistant_id: str, payload: Mappi
     allowed = {
         "name", "description", "instructions", "welcome_message", "is_public",
         "business_name", "business_email", "business_phone", "whatsapp_number", "collection_instructions", "timezone",
+        "commerce_business_id",
     }
     data = {key: value for key, value in payload.items() if key in allowed}
     if not data:
         raise HTTPException(400, "Aucune modification valide.")
+    if "commerce_business_id" in data:
+        commerce_business_id = data["commerce_business_id"]
+        if commerce_business_id:
+            from app.services.oria_commerce_service import CommerceError, OriaCommerceService
+            try:
+                context = OriaCommerceService(supabase).get_context(owner_user_id, str(commerce_business_id))
+            except CommerceError as exc:
+                raise HTTPException(exc.status_code, exc.detail) from exc
+            if str(context.get("owner_user_id") or "") != str(owner_user_id):
+                raise HTTPException(403, "Seul le propriétaire de l'entreprise Commerce peut l'associer à cet assistant.")
+            data["commerce_business_id"] = str(commerce_business_id)
+        else:
+            data["commerce_business_id"] = None
     data.update(_clean_assistant_contact_fields(data))
     for key in ("name", "description", "instructions", "welcome_message"):
         if key in data and isinstance(data[key], str):
@@ -313,7 +338,7 @@ def delete_owner_assistant(owner_user_id: str, assistant_id: str) -> None:
 def get_public_assistant(slug: str) -> dict[str, Any]:
     response = (
         supabase.table("oria_assistants").select(
-            "id,name,description,welcome_message,slug,is_public,owner_user_id"
+            "id,name,description,welcome_message,slug,is_public,owner_user_id,commerce_business_id"
         ).eq("slug", slug).eq("is_public", True).is_("archived_at", "null").limit(1).execute()
     )
     item = _first(response.data)
@@ -351,6 +376,24 @@ def start_visitor_conversation(
     if _first(response.data) is None:
         raise HTTPException(500, "Impossible de démarrer cette conversation.")
     return {"conversation_id": conversation_id, "visitor_token": visitor_token}
+
+
+def list_visitor_conversations(assistant_id: str, visitor_token: str) -> list[dict[str, str]]:
+    """List only conversations created with this visitor secret for this one assistant."""
+    if not visitor_token or len(visitor_token) < 32 or len(visitor_token) > 256:
+        raise HTTPException(401, "Session visiteur invalide.")
+    token_hash = hashlib.sha256(visitor_token.encode("utf-8")).hexdigest()
+    response = (
+        supabase.table("oria_assistant_conversations").select("id,created_at")
+        .eq("assistant_id", assistant_id)
+        .eq("visitor_token_hash", token_hash)
+        .order("created_at", desc=True)
+        .limit(100).execute()
+    )
+    return [
+        {"conversation_id": str(row["id"]), "created_at": str(row.get("created_at") or "")}
+        for row in _rows(response.data)
+    ]
 
 
 def _visitor_conversation(assistant_id: str, conversation_id: str, visitor_token: str) -> dict[str, Any]:
@@ -391,7 +434,58 @@ def visitor_messages(assistant_id: str, conversation_id: str, visitor_token: str
         .eq("conversation_id", conversation_id).order("created_at", desc=True)
         .limit(100).execute()
     )
-    return list(reversed(_rows(response.data)))
+    messages = list(reversed(_rows(response.data)))
+
+    # Document publication is a merchant action, not an AI run. Reconstruct
+    # its notification from the private documents table only after
+    # _visitor_conversation has validated this exact visitor secret.
+    try:
+        documents_response = (
+            supabase.table("oria_commerce_assistant_documents")
+            .select("id,document_type,title,file_name,content_type,published_at")
+            .eq("assistant_id", assistant_id)
+            .eq("conversation_id", conversation_id)
+            .eq("status", "published")
+            .order("published_at", desc=False)
+            .limit(100).execute()
+        )
+        for document in _rows(documents_response.data):
+            document_type = str(document.get("document_type") or "other")
+            if document_type == "ticket":
+                content = (
+                    "Votre ticket est prêt. Le marchand a validé votre demande et vient de publier "
+                    "votre document dans cette boutique. Vous pouvez le consulter ou le télécharger ci-dessous."
+                )
+            elif document_type == "receipt":
+                content = (
+                    "Votre reçu est prêt. Le marchand a validé votre demande et vient de publier "
+                    "votre document dans cette boutique. Vous pouvez le consulter ou le télécharger ci-dessous."
+                )
+            else:
+                content = (
+                    "Votre document est prêt. Le marchand a validé votre demande et vient de le publier "
+                    "dans cette boutique. Vous pouvez le consulter ou le télécharger ci-dessous."
+                )
+            messages.append({
+                "id": f"document-{document['id']}",
+                "role": "assistant",
+                "content": content,
+                "created_at": document.get("published_at"),
+                "attachments": [{
+                    "id": str(document["id"]),
+                    "document_type": document_type,
+                    "title": document.get("title") or "Document",
+                    "file_name": document.get("file_name") or "document.pdf",
+                    "content_type": document.get("content_type") or "application/pdf",
+                    "published_at": document.get("published_at"),
+                }],
+            })
+    except Exception:
+        # The chat history remains readable even if the private document
+        # projection is temporarily unavailable.
+        logger.exception("ORIA Assistant messages loaded but delivered-document projection failed")
+
+    return sorted(messages, key=lambda item: str(item.get("created_at") or ""))
 
 
 def _get_run(request_id: str) -> dict[str, Any] | None:

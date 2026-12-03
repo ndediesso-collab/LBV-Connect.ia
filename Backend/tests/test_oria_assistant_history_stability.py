@@ -120,6 +120,48 @@ def test_visitor_cannot_read_history_with_another_session_token(monkeypatch):
     assert error.value.status_code == 403
 
 
+def test_visitor_conversation_list_is_scoped_to_assistant_and_visitor_secret(monkeypatch):
+    token = "visitor-secret-for-conversation-history-123456"
+    other_token = "another-visitor-secret-for-history-654321"
+    db = _DB({
+        "oria_assistant_conversations": [
+            {
+                "id": "same-visitor",
+                "assistant_id": "assistant-1",
+                "visitor_token_hash": hashlib.sha256(token.encode()).hexdigest(),
+                "created_at": "2026-12-02T10:00:00Z",
+            },
+            {
+                "id": "other-visitor",
+                "assistant_id": "assistant-1",
+                "visitor_token_hash": hashlib.sha256(other_token.encode()).hexdigest(),
+                "created_at": "2026-12-02T11:00:00Z",
+            },
+            {
+                "id": "other-assistant",
+                "assistant_id": "assistant-2",
+                "visitor_token_hash": hashlib.sha256(token.encode()).hexdigest(),
+                "created_at": "2026-12-02T12:00:00Z",
+            },
+        ],
+    })
+    monkeypatch.setattr(assistant_service, "supabase", db)
+
+    result = assistant_service.list_visitor_conversations("assistant-1", token)
+
+    assert [row["conversation_id"] for row in result] == ["same-visitor"]
+
+
+def test_visitor_conversation_list_rejects_short_secret(monkeypatch):
+    db = _DB({})
+    monkeypatch.setattr(assistant_service, "supabase", db)
+
+    with pytest.raises(HTTPException) as error:
+        assistant_service.list_visitor_conversations("assistant-1", "short")
+
+    assert error.value.status_code == 401
+
+
 def test_public_assistant_endpoint_exposes_only_the_public_allowlist(monkeypatch):
     monkeypatch.setattr(assistant_routes, "get_public_assistant", lambda _slug: {
         "id": "private-id",

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from io import BytesIO
 from datetime import date
 from decimal import Decimal
 from typing import Literal
@@ -9,9 +10,14 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ConfigDict
 
 from app.core.supabase import supabase
+from app.services.oria_commerce_assistant_documents_service import (
+    AssistantDocumentError,
+    OriaCommerceAssistantDocumentsService,
+)
 from app.services.oria_assistant_service import (
     archive_owner_assistant,
     create_owner_assistant,
@@ -21,6 +27,7 @@ from app.services.oria_assistant_service import (
     restore_owner_assistant,
     get_public_assistant,
     get_public_assistant_for_generation,
+    list_visitor_conversations,
     list_owner_assistants,
     regenerate_owner_assistant_link,
     send_visitor_message,
@@ -54,6 +61,7 @@ from app.services.oria_assistant_commercial_service import (
 
 router = APIRouter(prefix="/assistant", tags=["ORIA Assistant"])
 logger = logging.getLogger("oria_assistant.public")
+assistant_documents_service = OriaCommerceAssistantDocumentsService(supabase)
 
 
 class AssistantCreatePayload(BaseModel):
@@ -67,6 +75,7 @@ class AssistantCreatePayload(BaseModel):
     whatsapp_number: str = Field(default="", max_length=40)
     collection_instructions: str = Field(default="", max_length=8000)
     timezone: str = Field(default="Africa/Libreville", min_length=1, max_length=80)
+    commerce_business_id: UUID | None = None
     is_public: bool = False
 
 
@@ -82,7 +91,13 @@ class AssistantUpdatePayload(BaseModel):
     whatsapp_number: str | None = Field(default=None, max_length=40)
     collection_instructions: str | None = Field(default=None, max_length=8000)
     timezone: str | None = Field(default=None, min_length=1, max_length=80)
+    commerce_business_id: UUID | None = None
     is_public: bool | None = None
+
+
+class VisitorConversationStartPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    visitor_token: str | None = Field(default=None, min_length=32, max_length=256)
 
 
 class VisitorMessagePayload(BaseModel):
@@ -199,7 +214,7 @@ def owner_update_assistant(
     owner_user_id: str = Depends(_owner_headers),
 ):
     values = payload.model_dump(exclude_unset=True)
-    if any(value is None for value in values.values()):
+    if any(value is None and key != "commerce_business_id" for key, value in values.items()):
         raise HTTPException(422, "Les champs transmis ne peuvent pas être nuls.")
     assistant = update_owner_assistant(owner_user_id, str(assistant_id), values)
     return {"success": True, "assistant": assistant}
@@ -404,9 +419,26 @@ def public_assistant_info(slug: str):
 
 
 @router.post("/public/{slug}/conversations", status_code=201)
-def public_start_conversation(slug: str):
+def public_start_conversation(
+    slug: str,
+    payload: VisitorConversationStartPayload | None = None,
+):
     assistant = get_public_assistant(slug)
-    return {"success": True, **start_visitor_conversation(assistant)}
+    return {"success": True, **start_visitor_conversation(
+        assistant, visitor_token=payload.visitor_token if payload else None,
+    )}
+
+
+@router.get("/public/{slug}/conversations")
+def public_list_conversations(
+    slug: str,
+    visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
+):
+    assistant = get_public_assistant(slug)
+    return {
+        "success": True,
+        "conversations": list_visitor_conversations(str(assistant["id"]), visitor_token or ""),
+    }
 
 
 @router.get("/public/{slug}/conversations/{conversation_id}/messages")
@@ -419,6 +451,33 @@ def public_get_messages(
     messages = visitor_messages(str(assistant["id"]), str(conversation_id), visitor_token or "")
     pending_request = visitor_pending_request(str(assistant["id"]), str(conversation_id), visitor_token or "")
     return {"success": True, "messages": messages, "pending_request": pending_request}
+
+
+@router.get("/public/{slug}/conversations/{conversation_id}/documents/{document_id}")
+def public_get_document(
+    slug: str,
+    conversation_id: UUID,
+    document_id: UUID,
+    download: bool = Query(default=False),
+    visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
+):
+    assistant = get_public_assistant(slug)
+    try:
+        pdf_bytes, file_name = assistant_documents_service.get_public_pdf(
+            str(assistant["id"]), str(conversation_id), str(document_id), visitor_token or "",
+        )
+    except AssistantDocumentError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
+    disposition = "attachment" if download else "inline"
+    return StreamingResponse(
+        BytesIO(pdf_bytes),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'{disposition}; filename="{file_name}"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.post("/public/{slug}/conversations/{conversation_id}/requests/confirm")

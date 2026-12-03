@@ -5,8 +5,8 @@ import { OriaRichMessage } from "@/components/oria-chat/OriaRichMessage";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
-  ArrowUp, Building2, CarFront, Check, Hotel, LoaderCircle,
-  LockKeyhole, MessageCircle, RefreshCw, Store,
+  ArrowUp, Building2, CarFront, Check, Copy, Download, Eye, FileText, Hotel, LoaderCircle,
+  LockKeyhole, MessageCircle, Plus, Store,
 } from "lucide-react";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
@@ -17,13 +17,28 @@ type PublicAssistant = {
   welcome_message: string;
   slug: string;
 };
+type PublicAttachment = {
+  id: string;
+  document_type: "ticket" | "receipt" | "other";
+  title: string;
+  file_name: string;
+  content_type: "application/pdf";
+  published_at?: string;
+};
 type Message = {
   id: string;
   role: "user" | "assistant";
   content: string;
   created_at?: string;
+  attachments?: PublicAttachment[];
 };
 type VisitorSession = { conversation_id: string; visitor_token: string };
+type ConversationSummary = { conversation_id: string; created_at: string };
+type VisitorIdentityStore = {
+  visitor_token: string;
+  active_conversation_id: string;
+  conversations: ConversationSummary[];
+};
 type PendingRequest = {
   draft_id: string;
   request_type: string;
@@ -82,7 +97,9 @@ export default function PublicAssistantPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [pendingRequest, setPendingRequest] = useState<PendingRequest | null>(null);
   const [confirmingRequest, setConfirmingRequest] = useState(false);
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [visitor, setVisitor] = useState<VisitorSession | null>(null);
+  const [conversationList, setConversationList] = useState<ConversationSummary[]>([]);
   const [draft, setDraft] = useState("");
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
@@ -122,22 +139,58 @@ export default function PublicAssistantPage() {
       `/assistant/public/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(session.conversation_id)}/messages`,
       { headers: { "x-oria-visitor-token": session.visitor_token } },
     );
-    setMessages(Array.isArray(payload.messages) ? payload.messages as Message[] : []);
+    const incomingMessages = Array.isArray(payload.messages) ? payload.messages as Message[] : [];
+    setMessages(current => {
+      const unchanged = current.length === incomingMessages.length && current.every((item, index) => {
+        const incoming = incomingMessages[index];
+        return item.id === incoming.id
+          && item.content === incoming.content
+          && JSON.stringify(item.attachments || []) === JSON.stringify(incoming.attachments || []);
+      });
+      return unchanged ? current : incomingMessages;
+    });
     setPendingRequest(payload.pending_request && typeof payload.pending_request === "object" ? payload.pending_request as PendingRequest : null);
   }, [fetchPublic, slug]);
 
-  const createVisitorSession = useCallback(async (): Promise<VisitorSession> => {
-    const started = await fetchPublic(`/assistant/public/${encodeURIComponent(slug)}/conversations`, { method: "POST" });
+  const createVisitorSession = useCallback(async (existingVisitorToken?: string): Promise<VisitorSession> => {
+    const started = await fetchPublic(
+      `/assistant/public/${encodeURIComponent(slug)}/conversations`,
+      {
+        method: "POST",
+        body: JSON.stringify(existingVisitorToken ? { visitor_token: existingVisitorToken } : {}),
+      },
+    );
     const session = {
       conversation_id: String(started.conversation_id || ""),
-      visitor_token: String(started.visitor_token || ""),
+      visitor_token: String(started.visitor_token || existingVisitorToken || ""),
     };
     if (!session.conversation_id || !session.visitor_token) {
       throw new PublicApiError("Impossible de démarrer cette conversation.", 503);
     }
-    try { window.localStorage.setItem(storageKey, JSON.stringify(session)); } catch { /* session valable dans l'onglet */ }
     return session;
-  }, [fetchPublic, slug, storageKey]);
+  }, [fetchPublic, slug]);
+
+  const listVisitorConversations = useCallback(async (visitorToken: string): Promise<ConversationSummary[]> => {
+    const payload = await fetchPublic(
+      `/assistant/public/${encodeURIComponent(slug)}/conversations`,
+      { headers: { "x-oria-visitor-token": visitorToken } },
+    );
+    return Array.isArray(payload.conversations) ? payload.conversations as ConversationSummary[] : [];
+  }, [fetchPublic, slug]);
+
+  const persistVisitorIdentity = useCallback((
+    visitorToken: string,
+    activeConversationId: string,
+    list: ConversationSummary[],
+  ) => {
+    setConversationList(list);
+    const value: VisitorIdentityStore = {
+      visitor_token: visitorToken,
+      active_conversation_id: activeConversationId,
+      conversations: list,
+    };
+    try { window.localStorage.setItem(storageKey, JSON.stringify(value)); } catch { /* session valable dans l'onglet */ }
+  }, [storageKey]);
 
   useEffect(() => {
     let active = true;
@@ -151,21 +204,63 @@ export default function PublicAssistantPage() {
         if (!publicAssistant?.name) throw new PublicApiError("Cet assistant n'est pas disponible publiquement.", 404);
         setAssistant(publicAssistant);
 
-        let session: VisitorSession | null = null;
+        let storedToken = "";
+        let activeConversationId = "";
         try {
           const stored = window.localStorage.getItem(storageKey);
-          if (stored) session = JSON.parse(stored) as VisitorSession;
-        } catch { session = null; }
+          if (stored) {
+            const parsed = JSON.parse(stored) as Partial<VisitorIdentityStore & VisitorSession>;
+            storedToken = String(parsed.visitor_token || "");
+            activeConversationId = String(parsed.active_conversation_id || parsed.conversation_id || "");
+          }
+        } catch {
+          storedToken = "";
+          activeConversationId = "";
+        }
 
-        if (session?.conversation_id && session?.visitor_token) {
+        let session: VisitorSession | null = null;
+        if (storedToken) {
           try {
-            await loadMessages(session);
+            let list = await listVisitorConversations(storedToken);
+            if (!active) return;
+            let activeId = list.some(item => item.conversation_id === activeConversationId)
+              ? activeConversationId
+              : list[0]?.conversation_id || "";
+
+            // Compatibility: older browser storage held one conversation only.
+            if (!activeId && activeConversationId) {
+              const legacySession = { conversation_id: activeConversationId, visitor_token: storedToken };
+              try {
+                await loadMessages(legacySession);
+                list = [{ conversation_id: activeConversationId, created_at: new Date().toISOString() }];
+                activeId = activeConversationId;
+                session = legacySession;
+              } catch {
+                session = null;
+              }
+            }
+
+            if (activeId && !session) {
+              session = { conversation_id: activeId, visitor_token: storedToken };
+              await loadMessages(session);
+            }
+            if (session) {
+              persistVisitorIdentity(storedToken, session.conversation_id, list);
+            } else {
+              session = await createVisitorSession(storedToken);
+              list = [{ conversation_id: session.conversation_id, created_at: new Date().toISOString() }, ...list];
+              persistVisitorIdentity(storedToken, session.conversation_id, list);
+              if (active) setMessages([]);
+            }
           } catch {
             session = null;
           }
         }
+
         if (!session) {
           session = await createVisitorSession();
+          const list = [{ conversation_id: session.conversation_id, created_at: new Date().toISOString() }];
+          persistVisitorIdentity(session.visitor_token, session.conversation_id, list);
           if (active) setMessages([]);
         }
         if (active) setVisitor(session);
@@ -177,11 +272,28 @@ export default function PublicAssistantPage() {
     }
     if (slug) void initialize();
     return () => { active = false; };
-  }, [createVisitorSession, fetchPublic, loadMessages, slug, storageKey]);
+  }, [createVisitorSession, fetchPublic, listVisitorConversations, loadMessages, persistVisitorIdentity, slug, storageKey]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, sending]);
+
+  // Refresh the active transcript while the visitor keeps the shop open so a
+  // merchant's newly published ticket or receipt appears without a reload.
+  useEffect(() => {
+    if (!visitor || loading) return;
+    const refresh = () => {
+      if (document.visibilityState === "visible") {
+        void loadMessages(visitor).catch(() => { /* keep the current transcript during transient outages */ });
+      }
+    };
+    const interval = window.setInterval(refresh, 25_000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [visitor, loading, loadMessages]);
 
   const sendMessage = async (rawText: string) => {
     const text = rawText.trim();
@@ -228,6 +340,55 @@ export default function PublicAssistantPage() {
   const submit = (event: FormEvent) => {
     event.preventDefault();
     void sendMessage(draft);
+  };
+
+  const copyMessage = async (message: Message) => {
+    try {
+      await navigator.clipboard.writeText(message.content);
+      setCopiedMessageId(message.id);
+      window.setTimeout(() => {
+        setCopiedMessageId((current) => current === message.id ? null : current);
+      }, 1800);
+    } catch {
+      setError("La copie du message n'a pas pu être effectuée. Vérifiez les autorisations de votre navigateur.");
+    }
+  };
+
+  const openDocument = async (attachment: PublicAttachment, download = false) => {
+    if (!visitor) return;
+    const openedWindow = download ? null : window.open("about:blank", "_blank");
+    try {
+      const response = await fetch(
+        `${API_URL}/assistant/public/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(visitor.conversation_id)}/documents/${encodeURIComponent(attachment.id)}?download=${download ? "true" : "false"}`,
+        { headers: { "x-oria-visitor-token": visitor.visitor_token }, cache: "no-store" },
+      );
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        throw new PublicApiError(typeof payload.detail === "string" ? payload.detail : "Le document ne peut pas être ouvert.", response.status);
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      if (download) {
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = attachment.file_name || "document.pdf";
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+      } else if (openedWindow) {
+        openedWindow.location.replace(url);
+      } else {
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.target = "_blank";
+        anchor.rel = "noopener noreferrer";
+        anchor.click();
+      }
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (err) {
+      openedWindow?.close();
+      setError(userFacingError(err));
+    }
   };
 
   const confirmPendingRequest = async () => {
@@ -291,7 +452,12 @@ export default function PublicAssistantPage() {
     setRestarting(true);
     setError("");
     try {
-      const session = await createVisitorSession();
+      const session = await createVisitorSession(visitor?.visitor_token);
+      const list = [
+        { conversation_id: session.conversation_id, created_at: new Date().toISOString() },
+        ...conversationList.filter(item => item.conversation_id !== session.conversation_id),
+      ];
+      persistVisitorIdentity(session.visitor_token, session.conversation_id, list);
       pendingRequestRef.current = null;
       setVisitor(session);
       setMessages([]);
@@ -302,6 +468,25 @@ export default function PublicAssistantPage() {
       setError(userFacingError(err));
     } finally {
       setRestarting(false);
+    }
+  };
+
+  const switchConversation = async (conversationId: string) => {
+    if (!visitor || !conversationId || visitor.conversation_id === conversationId || sending) return;
+    setLoading(true);
+    setError("");
+    const nextSession = { conversation_id: conversationId, visitor_token: visitor.visitor_token };
+    try {
+      await loadMessages(nextSession);
+      setVisitor(nextSession);
+      persistVisitorIdentity(visitor.visitor_token, conversationId, conversationList);
+      pendingRequestRef.current = null;
+      setDraft("");
+      if (inputRef.current) inputRef.current.style.height = "auto";
+    } catch (err) {
+      setError(userFacingError(err));
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -431,8 +616,22 @@ export default function PublicAssistantPage() {
                 <span className="oria-status-dot" />
                 <span className="oria-status-label">Assistant disponible</span>
               </div>
-              <button className="oria-icon-button" type="button" onClick={() => void restartConversation()} disabled={!visitor || restarting || sending} aria-label="Recommencer la conversation" title="Recommencer">
-                {restarting ? <LoaderCircle size={15} className="animate-spin" /> : <RefreshCw size={15} />}
+              <select
+                value={visitor?.conversation_id || ""}
+                onChange={event => void switchConversation(event.target.value)}
+                disabled={!visitor || restarting || sending}
+                aria-label="Choisir une conversation précédente"
+                title="Historique des conversations"
+                className="max-w-[138px] rounded-xl border border-neutral-200 bg-white px-2 py-2 text-[11px] text-neutral-700 outline-none sm:max-w-[190px] sm:px-3"
+              >
+                {conversationList.map((item, index) => (
+                  <option key={item.conversation_id} value={item.conversation_id}>
+                    Discussion {conversationList.length - index} · {item.created_at ? new Date(item.created_at).toLocaleDateString("fr-GA") : "Historique"}
+                  </option>
+                ))}
+              </select>
+              <button className="oria-icon-button" type="button" onClick={() => void restartConversation()} disabled={!visitor || restarting || sending} aria-label="Nouvelle conversation" title="Nouvelle conversation">
+                {restarting ? <LoaderCircle size={15} className="animate-spin" /> : <Plus size={15} />}
               </button>
             </div>
           </header>
@@ -479,6 +678,31 @@ export default function PublicAssistantPage() {
                       <div className="oria-message-content">
                         <div className="oria-message-meta">{message.role === "user" ? "Vous · à l'instant" : `${assistant.name} · à l'instant`}</div>
                         <div className="oria-bubble oria-bubble-markdown"><OriaRichMessage content={message.content} language="fr" /></div>
+                        {message.attachments?.map(attachment => (
+                          <div key={attachment.id} className="mt-2 rounded-xl border border-neutral-200 bg-white p-3 text-neutral-900 shadow-sm">
+                            <div className="flex items-center gap-2">
+                              <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-red-50 text-red-700"><FileText size={18} /></span>
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-xs font-semibold">{attachment.title}</p>
+                                <p className="mt-0.5 truncate text-[10px] text-neutral-500">{attachment.file_name} · PDF</p>
+                              </div>
+                            </div>
+                            <div className="mt-3 flex flex-wrap gap-2">
+                              <button type="button" onClick={() => void openDocument(attachment)} className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-2 text-[11px] font-semibold hover:bg-neutral-50">
+                                <Eye size={13} /> Consulter
+                              </button>
+                              <button type="button" onClick={() => void openDocument(attachment, true)} className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-900 px-3 py-2 text-[11px] font-semibold text-white hover:bg-neutral-700">
+                                <Download size={13} /> Télécharger
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                        <div className="mt-1 flex justify-end">
+                          <button type="button" onClick={() => void copyMessage(message)} className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-900" aria-label={copiedMessageId === message.id ? "Message copié" : "Copier le message"} title="Copier le message">
+                            {copiedMessageId === message.id ? <Check size={12} /> : <Copy size={12} />}
+                            {copiedMessageId === message.id ? "Copié" : "Copier"}
+                          </button>
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -494,6 +718,7 @@ export default function PublicAssistantPage() {
                         {Object.entries(pendingRequest.details || {}).map(([key, value]) => <p key={key}><strong>{key} :</strong> {value}</p>)}
                       </div>
                       <p className="mt-3 text-xs leading-5 text-neutral-600">En cliquant sur le bouton ci-dessous, vous autorisez la communication de ces informations à l&apos;entreprise afin qu&apos;elle puisse vous recontacter. ORIA ne réalise pas l&apos;opération demandée.</p>
+                      <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950"><strong>Important :</strong> votre ticket ou votre reçu ne sera pas généré ni livré automatiquement. Le marchand doit d&apos;abord vérifier et valider votre demande ou votre paiement. Vous serez informé dans cette boutique dès que le document sera publié et prêt à être consulté ou téléchargé.</p>
                       <div className="mt-4 flex flex-wrap gap-2">
                         <button type="button" onClick={() => void confirmPendingRequest()} disabled={confirmingRequest} className="rounded-xl bg-neutral-900 px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-50">{confirmingRequest ? "Traitement…" : "Transmettre"}</button>
                         <button type="button" onClick={() => void cancelPendingRequest()} disabled={confirmingRequest} className="rounded-xl border border-neutral-300 px-4 py-2.5 text-xs font-semibold text-neutral-700 disabled:opacity-50">Ne pas transmettre</button>
@@ -529,7 +754,7 @@ export default function PublicAssistantPage() {
                       event.currentTarget.style.height = `${Math.min(event.currentTarget.scrollHeight, 130)}px`;
                     }}
                     onKeyDown={(event) => {
-                      if (event.key === "Enter" && !event.shiftKey) {
+                      if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
                         event.preventDefault();
                         event.currentTarget.form?.requestSubmit();
                       }
@@ -545,8 +770,8 @@ export default function PublicAssistantPage() {
                   </button>
                 </form>
                 <div className="oria-composer-hint">
-                  <span>{pendingRequest ? "Confirmez ou annulez la demande ci-dessus." : "Entrée pour envoyer · Maj + Entrée pour une nouvelle ligne"}</span>
-                  <span className="oria-privacy"><LockKeyhole size={11} /> Session temporaire</span>
+                  <span>{pendingRequest ? "Confirmez ou annulez la demande ci-dessus." : "Entrée pour revenir à la ligne · Ctrl + Entrée pour envoyer"}</span>
+                  <span className="oria-privacy"><LockKeyhole size={11} /> Historique privé de cette boutique</span>
                 </div>
               </div>
               <footer className="oria-footer">
