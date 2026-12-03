@@ -549,7 +549,7 @@ def test_linked_ticketing_summary_counts_revenue_only_when_payment_was_confirmed
         },
         {
             "id": "ticket-scanned-outside-period", "business_id": "business-1", "event_id": "event-1",
-            "status": "checked_in", "checked_in_at": "2026-10-31T23:00:00+00:00",
+            "status": "checked_in", "checked_in_at": "2026-10-31T22:59:59+00:00",
         },
         {
             "id": "ticket-foreign-business", "business_id": "business-2", "event_id": "event-1",
