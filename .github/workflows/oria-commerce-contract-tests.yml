@@ -9,6 +9,7 @@ on:
       - "chantier/oria-assistant-ticketing-bridge"
       - "chantier/oria-assistant-crm-inbox-c6"
       - "chantier/oria-assistant-identity-recovery-c7"
+      - "chantier/oria-assistant-identity-email-recovery-c8"
   pull_request:
     branches:
       - "chantier/oria-commerce"
@@ -16,6 +17,7 @@ on:
       - "chantier/oria-assistant-public-commerce-c1"
       - "chantier/oria-assistant-ticketing-bridge"
       - "chantier/oria-assistant-crm-inbox-c6"
+      - "chantier/oria-assistant-identity-recovery-c7"
       - "main"
 
 permissions:
