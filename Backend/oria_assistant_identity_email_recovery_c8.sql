@@ -142,6 +142,10 @@ begin
         return jsonb_build_object('success', true, 'challenge_id', null);
     end if;
 
+    -- Serialize OTP issuance across all businesses so the platform-wide
+    -- recovery-email reservation cannot be exceeded by concurrent API instances.
+    perform pg_catalog.pg_advisory_xact_lock(8032026, 25);
+
     select candidates.customer_id into v_customer_id
       from (
           select m.customer_id
