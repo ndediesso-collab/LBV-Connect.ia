@@ -93,28 +93,43 @@ export default function AssistantInboxPage() {
 
   useEffect(() => {
     let active = true;
-    void refreshList().catch(err => {
-      if (active) setError(err instanceof Error ? err.message : "Impossible de charger les conversations.");
-    }).finally(() => {
-      if (active) setLoading(false);
-    });
+    const loadInitialConversations = async () => {
+      try {
+        const payload = await api("/assistant/inbox/conversations?limit=60");
+        if (!active) return;
+        const rows = Array.isArray(payload.conversations) ? payload.conversations as InboxConversation[] : [];
+        setConversations(rows);
+        setSelectedId(current => current || rows[0]?.conversation_id || "");
+        setError("");
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : "Impossible de charger les conversations.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void loadInitialConversations();
     return () => { active = false; };
-  }, [refreshList]);
+  }, [api]);
 
   useEffect(() => {
-    if (!selectedId) {
-      setDetail(null);
-      return;
-    }
+    if (!selectedId) return;
     let active = true;
-    setDetailLoading(true);
-    void refreshDetail(selectedId).catch(err => {
-      if (active) setError(err instanceof Error ? err.message : "Conversation indisponible.");
-    }).finally(() => {
-      if (active) setDetailLoading(false);
-    });
+    const loadSelectedConversation = async () => {
+      try {
+        const payload = await api(`/assistant/inbox/conversations/${encodeURIComponent(selectedId)}`);
+        if (!active) return;
+        if (payload.conversation && Array.isArray(payload.messages)) {
+          setDetail({ conversation: payload.conversation as InboxConversation, messages: payload.messages as InboxMessage[] });
+        }
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : "Conversation indisponible.");
+      } finally {
+        if (active) setDetailLoading(false);
+      }
+    };
+    void loadSelectedConversation();
     return () => { active = false; };
-  }, [refreshDetail, selectedId]);
+  }, [api, selectedId]);
 
   useEffect(() => {
     const interval = window.setInterval(() => {
@@ -179,7 +194,8 @@ export default function AssistantInboxPage() {
     }
   };
 
-  const active = detail?.conversation;
+  const currentDetail = detail?.conversation.conversation_id === selectedId ? detail : null;
+  const active = currentDetail?.conversation;
   const selectedSummary = conversations.find(item => item.conversation_id === selectedId);
 
   return (
@@ -235,7 +251,7 @@ export default function AssistantInboxPage() {
               <div className="flex flex-1 flex-col items-center justify-center px-6 py-16 text-center">
                 <MessageCircle size={30} className="text-muted" />
                 <p className="mt-3 text-sm font-medium">Sélectionne une conversation</p>
-                <p className="mt-1 text-xs text-muted">Tu pourras consulter l'historique et écrire au client.</p>
+                <p className="mt-1 text-xs text-muted">Tu pourras consulter l&apos;historique et écrire au client.</p>
               </div>
             ) : (
               <>
@@ -252,7 +268,7 @@ export default function AssistantInboxPage() {
                 </div>
                 <div className="flex-1 space-y-4 overflow-y-auto bg-background/50 px-4 py-5 sm:px-6">
                   {detailLoading && !active ? <p className="text-sm text-muted">Chargement de la conversation…</p> : null}
-                  {detail?.messages.map(message => {
+                  {currentDetail?.messages.map(message => {
                     const fromOwner = message.sender_type === "owner";
                     const fromVisitor = message.sender_type === "visitor" || message.role === "user";
                     return (
@@ -268,7 +284,7 @@ export default function AssistantInboxPage() {
                       </div>
                     );
                   })}
-                  {detail?.messages.length === 0 && <p className="py-8 text-center text-xs text-muted">Aucun message enregistré.</p>}
+                  {currentDetail?.messages.length === 0 && <p className="py-8 text-center text-xs text-muted">Aucun message enregistré.</p>}
                 </div>
                 {active?.human_takeover_active ? (
                   <form onSubmit={send} className="flex items-end gap-2 border-t border-border bg-surface px-4 py-4 sm:px-6">
