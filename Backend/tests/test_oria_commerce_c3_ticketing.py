@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sys
 import types
 import unittest
@@ -97,6 +98,81 @@ class TicketingServiceTests(unittest.TestCase):
         self.assertNotIn("access_token", params)
         self.assertNotIn("access_token_sha256", result["order"])
         self.assertEqual(result["order"]["id"], ORDER_ID)
+
+    def test_assistant_checkout_reuses_c3_order_engine_with_conversation_idempotency(self):
+        visitor_token = "visitor-secret-that-is-long-enough-for-assistant-ticketing"
+        fields = {
+            "ticket_type_id": TYPE_ID,
+            "quantity": 2,
+            "buyer_name": " Jean-Marc Moussavou ",
+            "buyer_phone": "+24106000000",
+            "buyer_email": "  ",
+            "payment_method": "airtel_money",
+        }
+        self.client.responses["oria_commerce_assistant_ticket_order_create_v1"] = {
+            "order": {"id": ORDER_ID, "payment_status": "pending_payment"},
+            "replayed": False,
+        }
+
+        result = self.service.create_assistant_order(
+            "after-school-assistant",
+            USER_ID,
+            EVENT_ID,
+            visitor_token,
+            "66666666-6666-4666-8666-666666666666",
+            fields,
+        )
+
+        name, params = self.client.calls[0]
+        self.assertEqual(name, "oria_commerce_assistant_ticket_order_create_v1")
+        self.assertEqual(params["p_assistant_id"], USER_ID)
+        self.assertEqual(params["p_conversation_id"], EVENT_ID)
+        self.assertEqual(params["p_visitor_token_sha256"], hashlib.sha256(visitor_token.encode()).hexdigest())
+        self.assertEqual(params["p_buyer_name"], "Jean-Marc Moussavou")
+        self.assertIsNone(params["p_buyer_email"])
+        expected_payload = {
+            "ticket_type_id": TYPE_ID,
+            "quantity": 2,
+            "buyer_name": "Jean-Marc Moussavou",
+            "buyer_phone": "+24106000000",
+            "buyer_email": None,
+            "payment_method": "airtel_money",
+        }
+        expected_hash = hashlib.sha256(
+            json.dumps(expected_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        self.assertEqual(params["p_payload_sha256"], expected_hash)
+        self.assertEqual(result["order"]["id"], ORDER_ID)
+        self.assertNotIn("access_token", result)
+        self.assertNotIn("access_token_sha256", params)
+
+    def test_assistant_ticket_order_methods_use_visitor_scoped_rpc(self):
+        visitor_token = "visitor-secret-that-is-long-enough-for-assistant-ticketing"
+        self.client.responses["oria_commerce_assistant_ticket_orders_list_v1"] = [
+            {"order_id": ORDER_ID, "payment_status": "pending_payment"}
+        ]
+        orders = self.service.list_assistant_orders(USER_ID, EVENT_ID, visitor_token)
+        self.assertEqual(orders[0]["order_id"], ORDER_ID)
+        name, params = self.client.calls[-1]
+        self.assertEqual(name, "oria_commerce_assistant_ticket_orders_list_v1")
+        self.assertEqual(params["p_visitor_token_sha256"], hashlib.sha256(visitor_token.encode()).hexdigest())
+
+        self.client.responses["oria_commerce_assistant_ticket_payment_submit_v1"] = {
+            "order_id": ORDER_ID, "order": {"payment_status": "payment_submitted"}
+        }
+        payment = self.service.submit_assistant_order_payment(
+            USER_ID, EVENT_ID, visitor_token, ORDER_ID, "AIR-REF-123456", None,
+        )
+        name, params = self.client.calls[-1]
+        self.assertEqual(name, "oria_commerce_assistant_ticket_payment_submit_v1")
+        self.assertEqual(params["p_payment_reference"], "AIR-REF-123456")
+        self.assertEqual(params["p_payer_phone"], None)
+        self.assertEqual(payment["order"]["payment_status"], "payment_submitted")
+
+    def test_assistant_public_event_discovery_rejects_malformed_slug(self):
+        with self.assertRaises(CommerceError):
+            self.service.list_public_events_for_assistant("../private")
+        self.assertEqual(self.client.calls, [])
 
     def test_only_airtel_and_moov_are_allowed_for_public_checkout(self):
         with self.assertRaises(CommerceError):
