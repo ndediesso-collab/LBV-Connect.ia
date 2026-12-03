@@ -974,7 +974,7 @@ create table if not exists public.oria_assistant_visitor_push_subscriptions (
     assistant_id uuid not null references public.oria_assistants(id) on delete cascade,
     conversation_id uuid not null references public.oria_assistant_conversations(id) on delete cascade,
     owner_user_id uuid not null references auth.users(id) on delete cascade,
-    visitor_token_sha256 text not null check (char_length(visitor_token_sha256) = 64 and visitor_token_sha256 ~ '^[0-9a-f]+
+    visitor_token_sha256 text not null check (char_length(visitor_token_sha256) = 64 and translate(visitor_token_sha256, '0123456789abcdef', '') = ''),
     endpoint text not null check (endpoint ~ '^https://'),
     p256dh text not null,
     auth_key text not null,
@@ -1018,7 +1018,7 @@ create table if not exists public.oria_assistant_customer_notification_outbox (
         (recipient_type = 'owner' and owner_user_id is not null and visitor_token_sha256 is null)
         or
         (recipient_type = 'visitor' and owner_user_id is null
-            and char_length(visitor_token_sha256) = 64 and visitor_token_sha256 ~ '^[0-9a-f]+
+            and char_length(visitor_token_sha256) = 64 and translate(visitor_token_sha256, '0123456789abcdef', '') = '')
     )
 );
 
@@ -1162,7 +1162,7 @@ begin
     if p_endpoint is null or p_endpoint !~ '^https://' or char_length(p_endpoint) > 2048
        or p_p256dh is null or char_length(p_p256dh) not between 40 and 300
        or p_auth_key is null or char_length(p_auth_key) not between 10 and 300
-       or char_length(p_visitor_token_sha256) <> 64 or p_visitor_token_sha256 !~ '^[0-9a-f]+
+       or char_length(p_visitor_token_sha256) <> 64 or translate(p_visitor_token_sha256, '0123456789abcdef', '') <> '' then
         raise exception 'Invalid visitor push subscription' using errcode = '22023';
     end if;
 
