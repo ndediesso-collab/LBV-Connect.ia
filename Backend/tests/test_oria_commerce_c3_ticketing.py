@@ -189,6 +189,40 @@ class TicketingServiceTests(unittest.TestCase):
             })
         self.assertEqual(self.client.calls, [])
 
+    def test_manual_mobile_money_sale_requires_and_persists_payer_identity(self):
+        with self.assertRaises(CommerceError):
+            self.service.create_manual_order(USER_ID, EVENT_ID, {
+                "ticket_type_id": TYPE_ID,
+                "quantity": 1,
+                "buyer_name": "Jean",
+                "buyer_phone": "+24106000000",
+                "payment_method": "airtel_money",
+            })
+        self.assertEqual(self.client.calls, [])
+
+        self.client.responses["oria_commerce_order_create_manual_v2"] = {
+            "id": ORDER_ID,
+            "payment_status": "payment_submitted",
+            "payer_name": "Aline Moussavou",
+            "payer_phone": "+24106000999",
+        }
+        order = self.service.create_manual_order(USER_ID, EVENT_ID, {
+            "ticket_type_id": TYPE_ID,
+            "quantity": 1,
+            "buyer_name": "Jean",
+            "buyer_phone": "+24106000000",
+            "payment_method": "airtel_money",
+            "payer_name": " Aline Moussavou ",
+            "payer_phone": " +24106000999 ",
+        })
+        name, params = self.client.calls[-1]
+        self.assertEqual(name, "oria_commerce_order_create_manual_v2")
+        self.assertEqual(params["p_payer_name"], "Aline Moussavou")
+        self.assertEqual(params["p_payer_phone"], "+24106000999")
+        self.assertNotIn("p_payment_reference", params)
+        self.assertIsNone(params["p_payment_note"])
+        self.assertEqual(order["payment_status"], "payment_submitted")
+
     def test_payment_validation_is_scoped_to_event_and_order(self):
         self.client.responses["oria_commerce_order_validate_payment_v1"] = {
             "id": ORDER_ID, "event_id": EVENT_ID, "payment_status": "paid",
