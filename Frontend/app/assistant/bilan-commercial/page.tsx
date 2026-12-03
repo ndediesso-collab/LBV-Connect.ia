@@ -41,6 +41,7 @@ type TicketingCurrencyBucket = {
   awaiting_payment_orders: number;
   paid_orders: number;
   tickets_paid: number;
+  tickets_checked_in: number;
   collected_total: string;
   pending_total: string;
 };
@@ -54,6 +55,7 @@ type TicketingEventBucket = {
   awaiting_payment_orders: number;
   paid_orders: number;
   tickets_paid: number;
+  tickets_checked_in: number;
   collected_total: string;
 };
 
@@ -66,6 +68,7 @@ type CommercialSummary = {
     awaiting_payment_orders: number;
     paid_orders: number;
     tickets_paid: number;
+    tickets_checked_in: number;
     payer_identity_complete_orders: number;
     payer_identity_missing_orders: number;
     by_currency: Record<string, TicketingCurrencyBucket>;
@@ -676,11 +679,11 @@ export default function AssistantCommercialDashboardPage() {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h2 className="text-sm font-semibold">Billetterie ORIA Commerce</h2>
-                  <p className="mt-1 text-xs text-muted">Commandes des événements explicitement associés à cet assistant. Les recettes sont comptées uniquement à la confirmation du paiement.</p>
+                  <p className="mt-1 text-xs text-muted">Commandes des événements explicitement associés à cet assistant. Les recettes suivent la confirmation du paiement ; les entrées suivent la date réelle du scan.</p>
                 </div>
                 <span className="rounded-full border border-border px-2.5 py-1 text-[10px] text-muted">{numberLabel(summary.ticketing.events_linked)} événement(s) relié(s)</span>
               </div>
-              <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
                 <div className="rounded-xl bg-surface-secondary p-3">
                   <p className="text-[10px] text-muted">Réservations créées</p>
                   <p className="mt-1 text-xl font-semibold tabular-nums">{numberLabel(summary.ticketing.orders_created)}</p>
@@ -697,6 +700,10 @@ export default function AssistantCommercialDashboardPage() {
                   <p className="text-[10px] text-muted">Billets effectivement vendus</p>
                   <p className="mt-1 text-xl font-semibold tabular-nums">{numberLabel(summary.ticketing.tickets_paid)}</p>
                 </div>
+                <div className="rounded-xl bg-surface-secondary p-3">
+                  <p className="text-[10px] text-muted">Entrées validées par scan</p>
+                  <p className="mt-1 text-xl font-semibold tabular-nums">{numberLabel(summary.ticketing.tickets_checked_in)}</p>
+                </div>
               </div>
 
               {Object.keys(summary.ticketing.by_currency || {}).length > 0 ? (
@@ -706,7 +713,7 @@ export default function AssistantCommercialDashboardPage() {
                       <p className="text-xs font-semibold">{currency} · Billetterie</p>
                       <p className="mt-3 text-[10px] text-muted">Recettes confirmées</p>
                       <p className="mt-1 text-2xl font-semibold tracking-tight tabular-nums">{amountLabel(bucket.collected_total, currency)}</p>
-                      <div className="mt-3 grid grid-cols-2 gap-3 border-t border-border pt-3">
+                      <div className="mt-3 grid grid-cols-3 gap-3 border-t border-border pt-3">
                         <div>
                           <p className="text-[10px] text-muted">En attente de paiement</p>
                           <p className="mt-1 text-sm font-semibold tabular-nums">{amountLabel(bucket.pending_total, currency)}</p>
@@ -716,6 +723,11 @@ export default function AssistantCommercialDashboardPage() {
                           <p className="text-[10px] text-muted">Billets payés</p>
                           <p className="mt-1 text-sm font-semibold tabular-nums">{numberLabel(bucket.tickets_paid)}</p>
                           <p className="text-[10px] text-muted">{numberLabel(bucket.paid_orders)} commande(s)</p>
+                        </div>
+                        <div>
+                          <p className="text-[10px] text-muted">Entrées validées</p>
+                          <p className="mt-1 text-sm font-semibold tabular-nums">{numberLabel(bucket.tickets_checked_in)}</p>
+                          <p className="text-[10px] text-muted">Scans sur la période</p>
                         </div>
                       </div>
                     </div>
@@ -729,12 +741,13 @@ export default function AssistantCommercialDashboardPage() {
 
               {summary.ticketing.by_event.length > 0 && (
                 <div className="mt-4 overflow-x-auto rounded-xl border border-border">
-                  <table className="w-full min-w-[560px] text-left text-xs">
+                  <table className="w-full min-w-[680px] text-left text-xs">
                     <thead className="bg-surface-secondary text-muted">
                       <tr>
                         <th className="px-3 py-2.5 font-medium">Événement</th>
                         <th className="px-3 py-2.5 text-right font-medium">Réservations</th>
                         <th className="px-3 py-2.5 text-right font-medium">Billets payés</th>
+                        <th className="px-3 py-2.5 text-right font-medium">Entrées validées</th>
                         <th className="px-3 py-2.5 text-right font-medium">Recettes confirmées</th>
                       </tr>
                     </thead>
@@ -744,6 +757,7 @@ export default function AssistantCommercialDashboardPage() {
                           <td className="px-3 py-3 font-semibold">{item.event_title}</td>
                           <td className="px-3 py-3 text-right tabular-nums">{numberLabel(item.orders_created)}</td>
                           <td className="px-3 py-3 text-right tabular-nums">{numberLabel(item.tickets_paid)}</td>
+                          <td className="px-3 py-3 text-right tabular-nums">{numberLabel(item.tickets_checked_in)}</td>
                           <td className="px-3 py-3 text-right font-semibold tabular-nums">{amountLabel(item.collected_total, item.currency)}</td>
                         </tr>
                       ))}
@@ -752,6 +766,7 @@ export default function AssistantCommercialDashboardPage() {
                 </div>
               )}
               <p className="mt-3 text-[10px] leading-4 text-muted">{summary.ticketing.revenue_attribution}</p>
+              <p className="mt-1 text-[10px] leading-4 text-muted">Les entrées validées sont comptées à la date du scan (checked_in_at), même si le billet a été acheté au cours d'une période antérieure.</p>
               <p className="mt-1 text-[10px] leading-4 text-muted">
                 Coordonnées Mobile Money complètes pour {numberLabel(summary.ticketing.payer_identity_complete_orders)} réservation(s) ; incomplètes pour {numberLabel(summary.ticketing.payer_identity_missing_orders)}. Aucun nom ou numéro de payeur n'est transmis dans les indicateurs agrégés.
               </p>
