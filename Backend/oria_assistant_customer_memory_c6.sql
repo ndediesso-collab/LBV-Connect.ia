@@ -1282,9 +1282,11 @@ set search_path = pg_catalog, public
 as $function$
 declare
     v_assistant public.oria_assistants%rowtype;
+    v_conversation public.oria_assistant_conversations%rowtype;
 begin
     select * into v_assistant from public.oria_assistants a where a.id = new.assistant_id;
     if not found then return new; end if;
+
     perform public.oria_assistant_customer_notification_enqueue_internal_v1(
         'owner', v_assistant.owner_user_id, v_assistant.id, new.conversation_id, null,
         'new_ticket_order', 'Nouvelle commande de billets',
@@ -1292,6 +1294,18 @@ begin
         '/assistant/inbox', 'oria-ticket-order-' || new.order_id::text,
         'assistant-ticket-order:' || new.order_id::text
     );
+
+    select * into v_conversation from public.oria_assistant_conversations c
+     where c.id = new.conversation_id and c.assistant_id = new.assistant_id;
+    if found then
+        perform public.oria_assistant_customer_notification_enqueue_internal_v1(
+            'visitor', null, v_assistant.id, v_conversation.id, v_conversation.visitor_token_hash,
+            'order_received', 'Commande reçue',
+            'Votre commande de billets est enregistrée. Le paiement doit encore être vérifié.',
+            '/a/' || v_assistant.slug, 'oria-ticket-order-received-' || new.order_id::text,
+            'assistant-ticket-order-received:' || new.order_id::text
+        );
+    end if;
     return new;
 end;
 $function$;
@@ -1370,6 +1384,91 @@ create trigger oria_assistant_document_notification
 after insert or update of status on public.oria_commerce_assistant_documents
 for each row execute function public.oria_assistant_document_notification_trigger_v1();
 
+alter table public.oria_assistant_customer_notification_outbox
+    drop constraint if exists oria_assistant_customer_notification_outbox_event_type_check;
+alter table public.oria_assistant_customer_notification_outbox
+    add constraint oria_assistant_customer_notification_outbox_event_type_check
+    check (event_type in (
+        'new_customer_identified', 'new_ticket_order', 'payment_reference_submitted',
+        'owner_message_received', 'visitor_message_received', 'document_ready',
+        'order_received', 'payment_validated', 'request_confirmed'
+    ));
+
+create or replace function public.oria_assistant_ticket_payment_validated_notification_trigger_v1()
+returns trigger
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+    v_mapping public.oria_commerce_assistant_ticket_orders%rowtype;
+    v_assistant public.oria_assistants%rowtype;
+    v_conversation public.oria_assistant_conversations%rowtype;
+begin
+    if new.payment_status <> 'paid' or old.payment_status is not distinct from new.payment_status then
+        return new;
+    end if;
+
+    select * into v_mapping from public.oria_commerce_assistant_ticket_orders m
+     where m.order_id = new.id;
+    if not found then return new; end if;
+
+    select * into v_assistant from public.oria_assistants a where a.id = v_mapping.assistant_id;
+    select * into v_conversation from public.oria_assistant_conversations c
+     where c.id = v_mapping.conversation_id and c.assistant_id = v_mapping.assistant_id;
+    if not found or v_assistant.id is null then return new; end if;
+
+    perform public.oria_assistant_customer_notification_enqueue_internal_v1(
+        'visitor', null, v_assistant.id, v_conversation.id, v_conversation.visitor_token_hash,
+        'payment_validated', 'Paiement validé',
+        'Votre paiement a été validé. Votre billet sera disponible dans cette conversation.',
+        '/a/' || v_assistant.slug, 'oria-ticket-payment-validated-' || new.id::text,
+        'assistant-ticket-payment-validated:' || new.id::text
+    );
+    return new;
+end;
+$function$;
+
+drop trigger if exists oria_assistant_ticket_payment_validated_notification on public.oria_commerce_ticket_orders;
+create trigger oria_assistant_ticket_payment_validated_notification
+after update of payment_status on public.oria_commerce_ticket_orders
+for each row execute function public.oria_assistant_ticket_payment_validated_notification_trigger_v1();
+
+create or replace function public.oria_assistant_request_confirmed_notification_trigger_v1()
+returns trigger
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+    v_assistant public.oria_assistants%rowtype;
+    v_conversation public.oria_assistant_conversations%rowtype;
+begin
+    select * into v_assistant from public.oria_assistants a
+     where a.id = new.assistant_id and a.owner_user_id = new.owner_user_id;
+    if not found then return new; end if;
+
+    select * into v_conversation from public.oria_assistant_conversations c
+     where c.id = new.conversation_id and c.assistant_id = new.assistant_id
+       and c.owner_user_id = new.owner_user_id;
+    if not found then return new; end if;
+
+    perform public.oria_assistant_customer_notification_enqueue_internal_v1(
+        'visitor', null, v_assistant.id, v_conversation.id, v_conversation.visitor_token_hash,
+        'request_confirmed', 'Demande envoyée',
+        'Votre demande a bien été transmise à l''entreprise.',
+        '/a/' || v_assistant.slug, 'oria-request-confirmed-' || new.id::text,
+        'assistant-request-confirmed:' || new.id::text
+    );
+    return new;
+end;
+$function$;
+
+drop trigger if exists oria_assistant_request_confirmed_notification on public.oria_assistant_requests;
+create trigger oria_assistant_request_confirmed_notification
+after insert on public.oria_assistant_requests
+for each row execute function public.oria_assistant_request_confirmed_notification_trigger_v1();
+
 revoke all on function public.oria_assistant_customer_notification_enqueue_internal_v1(text,uuid,uuid,uuid,text,text,text,text,text,text,text)
     from public, anon, authenticated;
 revoke all on function public.oria_assistant_customer_notifications_claim_v1(integer)
@@ -1387,6 +1486,10 @@ revoke all on function public.oria_assistant_ticket_order_notification_trigger_v
 revoke all on function public.oria_assistant_ticket_payment_notification_trigger_v1()
     from public, anon, authenticated;
 revoke all on function public.oria_assistant_document_notification_trigger_v1()
+    from public, anon, authenticated;
+revoke all on function public.oria_assistant_ticket_payment_validated_notification_trigger_v1()
+    from public, anon, authenticated;
+revoke all on function public.oria_assistant_request_confirmed_notification_trigger_v1()
     from public, anon, authenticated;
 
 grant execute on function public.oria_assistant_customer_notifications_claim_v1(integer) to service_role;
