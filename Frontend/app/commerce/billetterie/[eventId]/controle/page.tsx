@@ -155,13 +155,19 @@ export default function TicketCheckinPage() {
                 inversionAttempts: "attemptBoth",
               });
               const value = decoded?.data?.trim() || "";
-              if (value && (
-                value !== lastScannedValueRef.current
-                || now - lastScannedAtRef.current > 1800
-              )) {
-                lastScannedValueRef.current = value;
-                lastScannedAtRef.current = now;
-                await verify(value);
+              if (value) {
+                if (value !== lastScannedValueRef.current) {
+                  lastScannedValueRef.current = value;
+                  lastScannedAtRef.current = now;
+                  await verify(value);
+                } else {
+                  // Keep the same QR suppressed while it remains in the frame.
+                  lastScannedAtRef.current = now;
+                }
+              } else if (lastScannedValueRef.current && now - lastScannedAtRef.current > 900) {
+                // Allow another scan once the previous QR has left the camera view.
+                lastScannedValueRef.current = "";
+                lastScannedAtRef.current = 0;
               }
             }
           } catch {
@@ -198,10 +204,6 @@ export default function TicketCheckinPage() {
     };
   }, []);
 
-  const resultColor = result?.result === "accepted"
-    ? "border-emerald-300 bg-emerald-50 text-emerald-900"
-    : "border-amber-300 bg-amber-50 text-amber-900";
-
   return (
     <main className="min-h-screen bg-background px-4 py-6 text-foreground sm:px-6">
       <div className="mx-auto max-w-2xl">
@@ -216,8 +218,30 @@ export default function TicketCheckinPage() {
           <div className="relative aspect-[4/3] bg-black">
             <video ref={videoRef} playsInline muted className={`h-full w-full object-cover ${cameraActive ? "block" : "hidden"}`} />
             {!cameraActive && <div className="absolute inset-0 grid place-items-center text-white"><div className="text-center"><ScanLine className="mx-auto" size={42} /><p className="mt-3 text-sm">Caméra inactive</p></div></div>}
-            {cameraActive && <div className="pointer-events-none absolute inset-0 grid place-items-center"><div className="h-48 w-48 rounded-3xl border-2 border-white/90 shadow-[0_0_0_999px_rgba(0,0,0,0.25)]" /></div>}
+            {cameraActive && !result && <div className="pointer-events-none absolute inset-0 grid place-items-center"><div className="h-48 w-48 rounded-3xl border-2 border-white/90 shadow-[0_0_0_999px_rgba(0,0,0,0.25)]" /></div>}
             {scanning && <div className="absolute left-3 top-3 inline-flex items-center gap-2 rounded-full bg-black/70 px-3 py-1.5 text-xs text-white"><LoaderCircle size={13} className="animate-spin" /> Vérification…</div>}
+            {false && result && (
+              <div
+                role="status"
+                aria-live="polite"
+                className={result.result === "accepted"
+                  ? "absolute bottom-3 left-3 right-3 flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-500 p-4 text-white shadow-xl"
+                  : "absolute bottom-3 left-3 right-3 flex items-center gap-3 rounded-2xl border border-red-200 bg-white/95 p-4 text-red-900 shadow-xl"}
+              >
+                {result.result === "accepted"
+                  ? <CheckCircle2 size={38} strokeWidth={2.5} className="shrink-0" />
+                  : <XCircle size={32} className="shrink-0" />}
+                <div className="min-w-0">
+                  <p className="text-base font-extrabold tracking-tight">
+                    {result.result === "accepted" ? "BILLET VALIDÉ · ENTRÉE AUTORISÉE" :
+                      result.result === "already_used" ? "BILLET DÉJÀ UTILISÉ" :
+                      result.result === "invalidated" ? "BILLET ANNULÉ OU REMBOURSÉ" : "BILLET INTROUVABLE"}
+                  </p>
+                  {result.holder_name && <p className="mt-0.5 truncate text-sm font-semibold">{result.holder_name}</p>}
+                  {result.ticket_code && <p className="mt-0.5 truncate text-[10px] opacity-90">{result.ticket_code}</p>}
+                </div>
+              </div>
+            )}
           </div>
           <div className="flex flex-wrap gap-2 p-4">
             {!cameraActive ? (
