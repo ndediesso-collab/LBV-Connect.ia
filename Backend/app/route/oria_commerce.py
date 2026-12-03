@@ -88,6 +88,8 @@ def list_members(business_id: str, user_id: str = Depends(authenticated_user)):
 def list_business_assistant_requests(
     business_id: str,
     status: str | None = Query(default=None),
+    q: str | None = Query(default=None, max_length=120),
+    assistant_id: str | None = Query(default=None),
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0, le=100000),
     user_id: str = Depends(authenticated_user),
@@ -100,6 +102,8 @@ def list_business_assistant_requests(
         status=status,
         limit=limit,
         offset=offset,
+        search=q,
+        assistant_id=assistant_id,
     )
     return {"requests": requests, "limit": limit, "offset": offset}
 
