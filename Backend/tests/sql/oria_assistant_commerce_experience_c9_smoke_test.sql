@@ -26,6 +26,7 @@ declare
     v_events jsonb;
     v_links jsonb;
     v_order_id uuid;
+    v_order_customer_id uuid;
     v_customer_count integer;
 begin
     insert into auth.users (id,email,email_confirmed_at,phone,phone_confirmed_at)
@@ -176,13 +177,18 @@ begin
     ) into v_order;
 
     v_order_id:=(v_order->>'id')::uuid;
+    select customer_id into v_order_customer_id
+      from public.oria_commerce_ticket_orders where id=v_order_id;
+    if v_order_customer_id is null then
+        raise exception 'C9 ticket order was not linked to a CRM customer';
+    end if;
     if v_order->>'payment_status'<>'pending_payment' then
         raise exception 'C9 public ticket checkout did not start pending payment';
     end if;
     if not exists (
         select 1 from public.oria_commerce_customer_activities a
          where a.business_id=v_business_id
-           and a.customer_id=(v_order->>'customer_id')::uuid
+           and a.customer_id=v_order_customer_id
            and a.subject='Achat de billets'
            and position(v_order_id::text in a.content)>0
            and position('After School Party' in a.content)>0
