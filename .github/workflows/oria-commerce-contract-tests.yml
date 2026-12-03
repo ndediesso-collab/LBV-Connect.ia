@@ -31,7 +31,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install minimal HTTP route test dependencies
-        run: python -m pip install fastapi==0.136.0 httpx==0.28.1 pydantic==2.12.5 pytest==8.3.4
+        run: python -m pip install fastapi==0.136.0 httpx==0.28.1 pydantic==2.12.5 pytest==8.3.4 Pillow==12.1.1
 
       - name: Run Commerce offline regression tests
         working-directory: Backend
@@ -45,13 +45,17 @@ jobs:
         working-directory: Backend
         run: python -m pytest tests/test_oria_assistant_history_stability.py tests/test_oria_assistant_request_protocol.py -q
 
+      - name: Run Assistant public banner storage tests
+        working-directory: Backend
+        run: python -m unittest discover -s tests -p "test_oria_assistant_public_banner.py" -v
+
       - name: Run WhatsApp Cloud API offline tests
         working-directory: Backend
         run: python -m unittest discover -s tests -p "test_oria_whatsapp_cloud.py" -v
 
       - name: Compile Commerce, Assistant and WhatsApp modules
         working-directory: Backend
-        run: python -m py_compile app/route/oria_commerce.py app/route/oria_assistant.py app/route/oria_commerce_ticketing.py app/services/oria_commerce_service.py app/services/oria_commerce_assistant_documents_service.py app/services/oria_commerce_ticketing_service.py app/services/oria_commerce_ticket_pdf.py app/services/oria_assistant_service.py app/services/oria_assistant_requests_service.py app/route/oria_whatsapp.py app/services/oria_whatsapp_cloud_service.py
+        run: python -m py_compile app/route/oria_commerce.py app/route/oria_assistant.py app/route/oria_commerce_ticketing.py app/services/oria_commerce_service.py app/services/oria_commerce_assistant_documents_service.py app/services/oria_commerce_ticketing_service.py app/services/oria_commerce_ticket_pdf.py app/services/oria_assistant_service.py app/services/oria_assistant_banner_service.py app/services/oria_assistant_requests_service.py app/route/oria_whatsapp.py app/services/oria_whatsapp_cloud_service.py
 
       - name: Compile opt-in Supabase integration test
         working-directory: Backend
@@ -189,3 +193,13 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_assistant_ticketing_c4_smoke_test.sql
+
+      - name: Apply Assistant public banner C5 migration
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_assistant_public_banner_c5.sql
+
+      - name: Run Assistant public banner storage smoke test
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_assistant_public_banner_c5_smoke_test.sql
