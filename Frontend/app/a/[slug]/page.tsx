@@ -18,6 +18,7 @@ type PublicAssistant = {
   slug: string;
   ticketing_enabled?: boolean;
   banner_url?: string | null;
+  visitor_push_public_key?: string | null;
 };
 type PublicTicketType = {
   id: string;
@@ -103,6 +104,15 @@ class PublicApiError extends Error {
   }
 }
 
+function decodeVapidPublicKey(value: string): Uint8Array {
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = normalized + "=".repeat((4 - normalized.length % 4) % 4);
+  const raw = atob(padded);
+  const bytes = new Uint8Array(raw.length);
+  for (let index = 0; index < raw.length; index += 1) bytes[index] = raw.charCodeAt(index);
+  return bytes;
+}
+
 function initialsFromName(name: string): string {
   const words = name.trim().split(/\s+/).filter(Boolean);
   if (!words.length) return "IA";
@@ -143,6 +153,9 @@ export default function PublicAssistantPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [pendingRequest, setPendingRequest] = useState<PendingRequest | null>(null);
   const [humanTakeoverActive, setHumanTakeoverActive] = useState(false);
+  const [visitorPushEnabled, setVisitorPushEnabled] = useState(false);
+  const [visitorPushBusy, setVisitorPushBusy] = useState(false);
+  const [visitorPushNotice, setVisitorPushNotice] = useState("");
   const [confirmingRequest, setConfirmingRequest] = useState(false);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [visitor, setVisitor] = useState<VisitorSession | null>(null);
@@ -289,6 +302,7 @@ export default function PublicAssistantPage() {
         const publicAssistant = info.assistant as PublicAssistant;
         if (!publicAssistant?.name) throw new PublicApiError("Cet assistant n'est pas disponible publiquement.", 404);
         setAssistant(publicAssistant);
+        setVisitorPushNotice("");
 
         let storedToken = "";
         let activeConversationId = "";
@@ -472,6 +486,45 @@ export default function PublicAssistantPage() {
       setTicketingError(err instanceof PublicApiError ? err.message : "La référence n'a pas pu être transmise. Réessayez.");
     } finally {
       setSubmittingPaymentOrderId(null);
+    }
+  };
+
+  const enableVisitorPush = async () => {
+    if (!assistant?.visitor_push_public_key || !visitor || visitorPushBusy) return;
+    setVisitorPushBusy(true);
+    setVisitorPushNotice("");
+    try {
+      if (!("Notification" in window) || !("serviceWorker" in navigator)) {
+        throw new Error("Les notifications navigateur ne sont pas prises en charge sur cet appareil.");
+      }
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") throw new Error("Autorisez les notifications dans votre navigateur pour recevoir les réponses de l'entreprise.");
+      const registration = await navigator.serviceWorker.register("/oria-assistant-push-sw.js");
+      const ready = await navigator.serviceWorker.ready;
+      const existing = await ready.pushManager.getSubscription();
+      const subscription = existing || await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: decodeVapidPublicKey(assistant.visitor_push_public_key),
+      });
+      const json = subscription.toJSON();
+      const endpoint = subscription.endpoint;
+      const p256dh = json.keys?.p256dh || "";
+      const auth = json.keys?.auth || "";
+      if (!endpoint || !p256dh || !auth) throw new Error("Le navigateur n'a pas fourni une inscription Push complète.");
+      await fetchPublic(
+        `/assistant/public/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(visitor.conversation_id)}/push-subscriptions`,
+        {
+          method: "POST",
+          headers: { "x-oria-visitor-token": visitor.visitor_token },
+          body: JSON.stringify({ endpoint, keys: { p256dh, auth } }),
+        },
+      );
+      setVisitorPushEnabled(true);
+      setVisitorPushNotice("Notifications activées : vous serez averti lorsqu'un membre de l'entreprise vous répondra ou qu'un document sera prêt.");
+    } catch (err) {
+      setVisitorPushNotice(err instanceof Error ? err.message : "Impossible d'activer les notifications.");
+    } finally {
+      setVisitorPushBusy(false);
     }
   };
 
@@ -1111,6 +1164,16 @@ export default function PublicAssistantPage() {
             <>
               {error && <div className="oria-error" role="alert">{error}</div>}
               <div className="oria-composer-wrap">
+                {assistant.visitor_push_public_key && visitor && (
+                  <div className="mx-auto mb-2 flex max-w-[1100px] flex-wrap items-center justify-between gap-2">
+                    <p className="text-[11px] leading-5 text-neutral-500">
+                      {visitorPushNotice || "Recevez une notification lorsque l'entreprise vous répond ou met un document à disposition."}
+                    </p>
+                    <button type="button" onClick={() => void enableVisitorPush()} disabled={visitorPushBusy || visitorPushEnabled} className="shrink-0 rounded-lg border border-neutral-200 px-3 py-2 text-[11px] font-semibold text-neutral-700 transition hover:bg-neutral-50 disabled:opacity-50">
+                      {visitorPushBusy ? "Activation…" : visitorPushEnabled ? "Notifications activées" : "Activer les notifications"}
+                    </button>
+                  </div>
+                )}
                 {humanTakeoverActive && (
                   <div className="mb-2 rounded-xl border border-border bg-surface-secondary px-3 py-2 text-xs leading-5 text-muted">
                     Un membre de l&apos;équipe a pris la main. Vous pouvez continuer à écrire ici ; vos messages lui seront transmis directement.
