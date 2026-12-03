@@ -5,10 +5,10 @@ begin;
 
 do $c7$
 declare
-    v_owner constant uuid := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa c7'::uuid;
+    v_owner constant uuid := 'a7a7a7a7-a7a7-47a7-87a7-a7a7a7a7a7a7'::uuid;
     v_assistant constant uuid := 'cccccccc-cccc-4ccc-8ccc-ccccccccccc7';
-    v_source_conversation constant uuid := 'dddddddd-dddd-4ddd-8ddd-dddddddd c701'::uuid;
-    v_new_conversation constant uuid := 'dddddddd-dddd-4ddd-8ddd-dddddddd c702'::uuid;
+    v_source_conversation constant uuid := 'd7d7d7d7-d7d7-47d7-87d7-d7d7d7d7d701'::uuid;
+    v_new_conversation constant uuid := 'd7d7d7d7-d7d7-47d7-87d7-d7d7d7d7d702'::uuid;
     v_source_hash constant text := repeat('a', 64);
     v_new_hash constant text := repeat('b', 64);
     v_correct_hash constant text := repeat('c', 64);
