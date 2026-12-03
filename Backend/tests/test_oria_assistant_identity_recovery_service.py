@@ -42,6 +42,7 @@ class TestOriaAssistantIdentityRecoveryService(unittest.TestCase):
     @patch.object(service, "_run_rpc")
     def test_verify_uses_normalized_code_and_returns_customer(self, rpc):
         rpc.return_value = {
+            "success": True,
             "customer_id": "44444444-4444-4444-4444-444444444444",
             "display_name": "Jean-Pierre",
             "identity_recovered_at": "2026-12-03T12:15:00+01:00",
@@ -58,6 +59,19 @@ class TestOriaAssistantIdentityRecoveryService(unittest.TestCase):
             rpc.call_args.args[1]["p_code_hash"],
             hashlib.sha256(b"BCDF2345GHJK").hexdigest(),
         )
+
+    @patch.object(service, "_run_rpc")
+    def test_wrong_code_response_is_mapped_to_unauthorized(self, rpc):
+        rpc.return_value = {"success": False}
+        with self.assertRaises(HTTPException) as context:
+            service.verify_recovery_challenge(
+                self.assistant,
+                "55555555-5555-5555-5555-555555555555",
+                "v" * 64,
+                "33333333-3333-3333-3333-333333333333",
+                "BCDF2345GHJK",
+            )
+        self.assertEqual(context.exception.status_code, 401)
 
     def test_invalid_code_shape_is_rejected_before_rpc(self):
         with self.assertRaises(HTTPException) as context:
