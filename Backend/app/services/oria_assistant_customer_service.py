@@ -90,6 +90,8 @@ def record_visitor_turn(
     visitor_message: str,
     assistant_message: str,
     request_draft: Mapping[str, Any] | None = None,
+    trusted_phone: str | None = None,
+    source_channel: str = "web",
 ) -> dict[str, Any] | None:
     """Enrich the CRM profile from information actually shared in this normal conversation."""
     business_id = str(assistant.get("commerce_business_id") or "").strip()
@@ -99,9 +101,13 @@ def record_visitor_turn(
     draft = request_draft if isinstance(request_draft, Mapping) else {}
     name = str(draft.get("customer_name") or "").strip() or _name_from_message(visitor_message)
     email = str(draft.get("customer_email") or "").strip() or _email_from_message(visitor_message)
-    phone = str(draft.get("customer_phone") or "").strip() or _phone_from_message(visitor_message)
+    phone = (
+        str(trusted_phone or "").strip()
+        or str(draft.get("customer_phone") or "").strip()
+        or _phone_from_message(visitor_message)
+    )
 
-    return _run_rpc("oria_commerce_assistant_customer_turn_record_v1", {
+    recorded = _run_rpc("oria_commerce_assistant_customer_turn_record_v1", {
         "p_user_id": str(assistant["owner_user_id"]),
         "p_assistant_id": str(assistant["id"]),
         "p_business_id": business_id,
@@ -114,6 +120,24 @@ def record_visitor_turn(
         "p_visitor_message": visitor_message[:6000],
         "p_assistant_message": assistant_message[:6000],
     })
+
+    if source_channel not in {"web", "whatsapp"}:
+        source_channel = "web"
+    if phone or email:
+        resolved = _run_rpc("oria_commerce_assistant_customer_identity_resolve_v1", {
+            "p_user_id": str(assistant["owner_user_id"]),
+            "p_assistant_id": str(assistant["id"]),
+            "p_business_id": business_id,
+            "p_conversation_id": str(conversation_id),
+            "p_visitor_token_sha256": _visitor_hash(visitor_token),
+            "p_source_channel": source_channel,
+            "p_customer_name": name,
+            "p_email_candidate": email,
+            "p_phone_candidate": phone,
+        })
+        if isinstance(recorded, dict) and isinstance(resolved, dict):
+            recorded["identity_resolution"] = resolved
+    return recorded
 
 
 def get_visitor_customer_context(
