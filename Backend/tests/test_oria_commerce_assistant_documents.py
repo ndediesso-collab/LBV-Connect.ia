@@ -5,6 +5,7 @@ import hashlib
 import sys
 import types
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -178,6 +179,79 @@ class AssistantDocumentServiceTests(unittest.TestCase):
         self.assertEqual(len(self.client.storage.uploads), 1)
         uploaded_path = self.client.storage.uploads[0][0]
         self.assertEqual(self.client.storage.removals, [[uploaded_path]])
+
+    def test_paid_c3_ticket_pdf_is_published_once_in_the_originating_assistant_chat(self):
+        self.client.responses["oria_commerce_assistant_ticket_document_context_v1"] = {
+            "business_id": BUSINESS_ID,
+            "assistant_id": ASSISTANT_ID,
+            "conversation_id": CONVERSATION_ID,
+            "event_title": "After School Party",
+            "document": None,
+        }
+        published_id = str(uuid4())
+        self.client.responses["oria_commerce_assistant_ticket_document_publish_v1"] = {
+            "id": published_id,
+            "ticket_order_id": REQUEST_ID,
+            "file_name": "06000000_JEA.pdf",
+        }
+        pdf_module = types.ModuleType("app.services.oria_commerce_ticket_pdf")
+        pdf_module.build_ticket_pdf = lambda payload: (PDF, "06000000_JEA.pdf")
+
+        with patch.dict(sys.modules, {"app.services.oria_commerce_ticket_pdf": pdf_module}):
+            result = self.service.publish_ticket_order_pdf(
+                USER_ID,
+                "66666666-6666-4666-8666-666666666666",
+                REQUEST_ID,
+                {"order": {"payment_status": "paid"}, "tickets": [{"qr_token": str(uuid4())}]},
+            )
+
+        self.assertEqual(result["status"], "published")
+        self.assertEqual(len(self.client.storage.uploads), 1)
+        path, data, options = self.client.storage.uploads[0]
+        self.assertTrue(path.startswith(f"{BUSINESS_ID}/{REQUEST_ID}/"))
+        self.assertTrue(path.endswith(".pdf"))
+        self.assertEqual(data, PDF)
+        self.assertEqual(options["upsert"], "false")
+        self.assertEqual(self.client.rpc_calls[0][0], "oria_commerce_assistant_ticket_document_context_v1")
+        publish_name, publish_args = self.client.rpc_calls[1]
+        self.assertEqual(publish_name, "oria_commerce_assistant_ticket_document_publish_v1")
+        self.assertEqual(publish_args["p_storage_path"], path)
+        self.assertEqual(publish_args["p_file_name"], "06000000_JEA.pdf")
+        self.assertEqual(publish_args["p_title"], "Billets — After School Party")
+
+    def test_existing_ticket_document_is_reused_without_second_upload(self):
+        self.client.responses["oria_commerce_assistant_ticket_document_context_v1"] = {
+            "business_id": BUSINESS_ID,
+            "event_title": "After School Party",
+            "document": {"id": REQUEST_ID, "file_name": "tickets.pdf"},
+        }
+        result = self.service.publish_ticket_order_pdf(
+            USER_ID,
+            "66666666-6666-4666-8666-666666666666",
+            REQUEST_ID,
+            {"order": {"payment_status": "paid"}, "tickets": [{"qr_token": str(uuid4())}]},
+        )
+        self.assertEqual(result["status"], "already_published")
+        self.assertEqual(result["document"]["id"], REQUEST_ID)
+        self.assertEqual(self.client.storage.uploads, [])
+        self.assertEqual(len(self.client.rpc_calls), 1)
+
+    def test_ticket_pdf_is_never_published_before_c3_payment_is_paid(self):
+        self.client.responses["oria_commerce_assistant_ticket_document_context_v1"] = {
+            "business_id": BUSINESS_ID,
+            "event_title": "After School Party",
+            "document": None,
+        }
+        with self.assertRaises(AssistantDocumentError) as error:
+            self.service.publish_ticket_order_pdf(
+                USER_ID,
+                "66666666-6666-4666-8666-666666666666",
+                REQUEST_ID,
+                {"order": {"payment_status": "payment_submitted"}, "tickets": []},
+            )
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertEqual(self.client.storage.uploads, [])
+        self.assertEqual(len(self.client.rpc_calls), 1)
 
     def test_public_pdf_requires_same_visitor_secret_hash_and_conversation(self):
         document_id = str(uuid4())
