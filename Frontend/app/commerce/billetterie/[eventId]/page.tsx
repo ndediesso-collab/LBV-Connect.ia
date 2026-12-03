@@ -461,7 +461,7 @@ export default function TicketingEventPage() {
                   <input required maxLength={160} value={saleForm.buyer_name} onChange={e => setSaleForm(v => ({ ...v, buyer_name: e.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
                 </label>
                 <label className="grid gap-1 text-xs font-semibold">Téléphone du client (format +241…)
-                  <input required type="tel" maxLength={16} pattern="\\+[1-9][0-9]{7,14}" value={saleForm.buyer_phone} onChange={e => setSaleForm(v => ({ ...v, buyer_phone: e.target.value }))} placeholder="+24106000000" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                  <input required type="tel" maxLength={16} pattern="\+[1-9][0-9]{7,14}" value={saleForm.buyer_phone} onChange={e => setSaleForm(v => ({ ...v, buyer_phone: e.target.value }))} placeholder="+24106000000" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
                 </label>
                 {(saleForm.payment_method === "airtel_money" || saleForm.payment_method === "moov_money") && (
                   <div className="grid gap-3 rounded-xl border border-border bg-surface-secondary p-3">
@@ -470,7 +470,7 @@ export default function TicketingEventPage() {
                       <input required minLength={2} maxLength={160} value={saleForm.payer_name} onChange={e => setSaleForm(v => ({ ...v, payer_name: e.target.value }))} placeholder="Nom associé au compte Mobile Money" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
                     </label>
                     <label className="grid gap-1 text-xs font-semibold">Numéro du compte payeur
-                      <input required type="tel" minLength={9} maxLength={16} pattern="\\+[1-9][0-9]{7,14}" value={saleForm.payer_phone} onChange={e => setSaleForm(v => ({ ...v, payer_phone: e.target.value }))} placeholder="+24106000000" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                      <input required type="tel" minLength={9} maxLength={16} pattern="\+[1-9][0-9]{7,14}" value={saleForm.payer_phone} onChange={e => setSaleForm(v => ({ ...v, payer_phone: e.target.value }))} placeholder="+24106000000" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
                     </label>
                   </div>
                 )}
