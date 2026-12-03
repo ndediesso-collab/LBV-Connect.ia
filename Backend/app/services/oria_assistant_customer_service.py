@@ -171,6 +171,36 @@ def previous_customer_history(context: Mapping[str, Any] | None) -> list[dict[st
     return result
 
 
+def record_visitor_message_during_takeover(
+    assistant: Mapping[str, Any],
+    conversation_id: str,
+    visitor_token: str,
+    content: str,
+) -> dict[str, Any]:
+    if not content or len(content) > 8000:
+        raise HTTPException(422, "Le message doit contenir entre 1 et 8 000 caractères.")
+    try:
+        result = _run_rpc("oria_commerce_assistant_visitor_message_send_v1", {
+            "p_assistant_id": str(assistant["id"]),
+            "p_conversation_id": str(conversation_id),
+            "p_visitor_token_sha256": _visitor_hash(visitor_token),
+            "p_content": content,
+        })
+        return {
+            "success": True,
+            "message": "Votre message a été transmis au propriétaire. Il vous répondra dans cette conversation.",
+            "request_confirmation": None,
+            "human_takeover_active": True,
+            "owner_reply_pending": True,
+            "saved_message": result.get("message"),
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("ORIA Assistant visitor message could not be saved during human takeover")
+        raise HTTPException(503, "Impossible d'envoyer ce message pour le moment.") from exc
+
+
 def list_owner_conversations(
     owner_user_id: str,
     *,
