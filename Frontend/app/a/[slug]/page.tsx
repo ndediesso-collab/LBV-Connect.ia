@@ -1097,16 +1097,7 @@ export default function PublicAssistantPage() {
                       <>
                         <div className="mt-5 grid gap-3 md:grid-cols-2">
                           {ticketEvents.map(eventItem => (
-                            <button
-                              key={eventItem.id}
-                              type="button"
-                              onClick={() => {
-                                setSelectedTicketEventSlug(eventItem.slug);
-                                setSelectedTicketTypeId(eventItem.ticket_types[0]?.id || "");
-                              }}
-                              aria-pressed={selectedTicketEvent?.slug === eventItem.slug}
-                              className={`rounded-2xl border p-4 text-left transition ${selectedTicketEvent?.slug === eventItem.slug ? "border-neutral-950 bg-neutral-50 shadow-sm" : "border-neutral-200 hover:border-neutral-400"}`}
-                            >
+                            <article key={eventItem.id} className="rounded-2xl border border-neutral-200 p-4">
                               <div className="flex items-start justify-between gap-3">
                                 <h3 className="text-sm font-bold text-neutral-950">{eventItem.title}</h3>
                                 <span className="shrink-0 rounded-full bg-neutral-100 px-2 py-1 text-[9px] font-semibold text-neutral-600">{eventItem.ticket_types.length} catégorie{eventItem.ticket_types.length > 1 ? "s" : ""}</span>
@@ -1114,77 +1105,22 @@ export default function PublicAssistantPage() {
                               <p className="mt-2 flex items-center gap-1.5 text-[11px] text-neutral-600"><CalendarDays size={13} /> {new Date(eventItem.starts_at).toLocaleString("fr-GA", { dateStyle: "medium", timeStyle: "short" })}</p>
                               <p className="mt-1 flex items-center gap-1.5 text-[11px] text-neutral-600"><MapPin size={13} /> {eventItem.venue}</p>
                               {eventItem.description && <p className="mt-2 line-clamp-2 text-xs leading-5 text-neutral-500">{eventItem.description}</p>}
-                            </button>
+                              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                                <p className="text-[10px] text-neutral-500">
+                                  {eventItem.ticket_types.length
+                                    ? "Réservation et paiement sur la billetterie officielle."
+                                    : "Aucune catégorie de billet disponible."}
+                                </p>
+                                <a
+                                  href={`/e/${encodeURIComponent(eventItem.slug)}`}
+                                  className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-neutral-950 px-4 text-xs font-bold text-white transition hover:bg-neutral-700"
+                                >
+                                  <Ticket size={14} /> Acheter vos billets
+                                </a>
+                              </div>
+                            </article>
                           ))}
                         </div>
-
-                        {selectedTicketEvent && (
-                          <form onSubmit={createAssistantTicketOrder} className="mt-5 rounded-2xl border border-neutral-200 p-4 sm:p-5">
-                            <div className="mb-4 flex items-center gap-2 text-sm font-bold text-neutral-950"><Ticket size={16} /> Commander des billets</div>
-                            <div className="grid gap-3 sm:grid-cols-2">
-                              <label className="grid gap-1.5 text-[11px] font-semibold text-neutral-700">
-                                Événement
-                                <select value={selectedTicketEvent.slug} onChange={event => {
-                                  const nextEvent = ticketEvents.find(item => item.slug === event.target.value);
-                                  setSelectedTicketEventSlug(event.target.value);
-                                  setSelectedTicketTypeId(nextEvent?.ticket_types[0]?.id || "");
-                                }} className="h-11 rounded-xl border border-neutral-200 bg-white px-3 text-sm outline-none focus:border-neutral-500">
-                                  {ticketEvents.map(eventItem => <option key={eventItem.id} value={eventItem.slug}>{eventItem.title}</option>)}
-                                </select>
-                              </label>
-                              <label className="grid gap-1.5 text-[11px] font-semibold text-neutral-700">
-                                Catégorie de billet
-                                <select value={selectedTicketType?.id || ""} onChange={event => setSelectedTicketTypeId(event.target.value)} className="h-11 rounded-xl border border-neutral-200 bg-white px-3 text-sm outline-none focus:border-neutral-500" required>
-                                  {selectedTicketEvent.ticket_types.map(ticketType => <option key={ticketType.id} value={ticketType.id} disabled={ticketType.available < 1}>{ticketType.name} · {new Intl.NumberFormat("fr-GA").format(ticketType.unit_price)} {selectedTicketEvent.currency} · {ticketType.available} dispo.</option>)}
-                                </select>
-                              </label>
-                              <label className="grid gap-1.5 text-[11px] font-semibold text-neutral-700">
-                                Quantité
-                                <input type="number" min={1} max={Math.min(8, selectedTicketType?.available || 1)} value={ticketQuantity} onChange={event => setTicketQuantity(Math.max(1, Math.min(8, Number(event.target.value) || 1)))} className="h-11 rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-neutral-500" />
-                              </label>
-                              <label className="grid gap-1.5 text-[11px] font-semibold text-neutral-700">
-                                Moyen de paiement
-                                <select value={ticketPaymentMethod} onChange={event => setTicketPaymentMethod(event.target.value as "airtel_money" | "moov_money")} className="h-11 rounded-xl border border-neutral-200 bg-white px-3 text-sm outline-none focus:border-neutral-500">
-                                  <option value="airtel_money">Airtel Money</option>
-                                  <option value="moov_money">Moov Money</option>
-                                </select>
-                              </label>
-                              <label className="grid gap-1.5 text-[11px] font-semibold text-neutral-700">
-                                Nom complet
-                                <input value={ticketBuyerName} onChange={event => setTicketBuyerName(event.target.value)} maxLength={160} required autoComplete="name" placeholder="Ex. Jean Moussavou" className="h-11 rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-neutral-500" />
-                              </label>
-                              <label className="grid gap-1.5 text-[11px] font-semibold text-neutral-700">
-                                Téléphone avec indicatif
-                                <input value={ticketBuyerPhone} onChange={event => setTicketBuyerPhone(event.target.value)} minLength={9} maxLength={16} required autoComplete="tel" placeholder="+24106000000" className="h-11 rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-neutral-500" />
-                              </label>
-                              <label className="grid gap-1.5 text-[11px] font-semibold text-neutral-700 sm:col-span-2">
-                                E-mail (facultatif)
-                                <input type="email" value={ticketBuyerEmail} onChange={event => setTicketBuyerEmail(event.target.value)} maxLength={320} autoComplete="email" placeholder="vous@exemple.com" className="h-11 rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-neutral-500" />
-                              </label>
-                            </div>
-                            {selectedTicketType && (
-                              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-neutral-50 p-3">
-                                <div>
-                                  <p className="text-[10px] font-medium text-neutral-500">Total estimé</p>
-                                  <p className="text-lg font-bold text-neutral-950">{new Intl.NumberFormat("fr-GA").format(selectedTicketType.unit_price * ticketQuantity)} {selectedTicketEvent.currency}</p>
-                                </div>
-                                <p className="text-[10px] text-neutral-500">{selectedTicketType.available} place{selectedTicketType.available > 1 ? "s" : ""} disponible{selectedTicketType.available > 1 ? "s" : ""}</p>
-                              </div>
-                            )}
-                            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                              <p className="max-w-lg text-[10px] leading-4 text-neutral-500">La commande réserve temporairement vos places. Le montant est calculé par ORIA à partir du tarif officiel.</p>
-                              <button type="submit" disabled={!visitor || creatingTicketOrder || !selectedTicketType || selectedTicketType.available < 1 || !ticketBuyerName.trim() || !ticketBuyerPhone.trim()} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-neutral-950 px-5 text-xs font-bold text-white transition hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-40">
-                                {creatingTicketOrder ? <LoaderCircle size={14} className="animate-spin" /> : <Wallet size={14} />}
-                                {creatingTicketOrder ? "Création…" : "Commander"}
-                              </button>
-                            </div>
-                            <div className="mt-4 rounded-xl border border-neutral-200 p-3 text-[11px] leading-5 text-neutral-600">
-                              <strong className="text-neutral-900">Paiement :</strong>
-                              {ticketPaymentMethod === "airtel_money" ? selectedTicketEvent.airtel_money_number ? ` Airtel Money au ${selectedTicketEvent.airtel_money_number}.` : " Airtel Money n'est pas configuré pour cet événement." : selectedTicketEvent.moov_money_number ? ` Moov Money au ${selectedTicketEvent.moov_money_number}.` : " Moov Money n'est pas configuré pour cet événement."}
-                              {selectedTicketEvent.payment_instructions && <p className="mt-1 whitespace-pre-wrap">{selectedTicketEvent.payment_instructions}</p>}
-                            </div>
-                          </form>
-                        )}
                       </>
                     )}
 
