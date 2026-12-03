@@ -134,14 +134,15 @@ export default function CommerceAssistantRequestsPage() {
 
   useEffect(() => {
     let active = true;
-    void loadBusinesses()
+    void Promise.resolve()
+      .then(() => loadBusinesses())
       .catch(err => { if (active) setError(err instanceof Error ? err.message : "Impossible de charger les entreprises."); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [loadBusinesses]);
 
   useEffect(() => {
-    void loadRequests();
+    void Promise.resolve().then(() => loadRequests());
   }, [loadRequests]);
 
   useEffect(() => {
