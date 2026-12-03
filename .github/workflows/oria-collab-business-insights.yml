@@ -1,0 +1,46 @@
+name: ORIA Collaboratif business insights
+
+on:
+  push:
+    branches:
+      - "chantier/oria-collab-business-insights"
+    paths:
+      - "Backend/app/services/oria_collab_business_insights.py"
+      - "Backend/app/services/oria_collab_group_ai_service.py"
+      - "Backend/tests/test_oria_collab_business_insights.py"
+      - ".github/workflows/oria-collab-business-insights.yml"
+  pull_request:
+    branches:
+      - "main"
+    paths:
+      - "Backend/app/services/oria_collab_business_insights.py"
+      - "Backend/app/services/oria_collab_group_ai_service.py"
+      - "Backend/tests/test_oria_collab_business_insights.py"
+      - ".github/workflows/oria-collab-business-insights.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  business-insights:
+    name: Business context and @Oria regression tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install minimal test dependencies
+        run: python -m pip install fastapi==0.136.0 pytest==8.3.4
+
+      - name: Compile new business context and group AI service
+        working-directory: Backend
+        run: python -m py_compile app/services/oria_collab_business_insights.py app/services/oria_collab_group_ai_service.py
+
+      - name: Run business insight regression tests
+        working-directory: Backend
+        run: python -m pytest tests/test_oria_collab_business_insights.py -q
