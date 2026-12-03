@@ -103,7 +103,7 @@ begin
         -- same Commerce business. An Assistant already linked elsewhere is
         -- excluded above and cannot be silently moved.
         update public.oria_assistants
-           set commerce_business_id=v_event.business_id,updated_at=now()
+           set commerce_business_id=v_event.business_id
          where id=v_assistant.id and commerce_business_id is null;
 
         insert into public.oria_commerce_assistant_event_links
