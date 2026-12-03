@@ -252,6 +252,12 @@ export default function OriaCollaboratifChat() {
       if (first) {
         const next: Selection = { kind: "group", id: first };
         selectedRef.current = next;setSelection(next);
+      } else {
+        selectedRef.current = null;
+        setSelection(null);
+        setMessages([]);
+        setFiles([]);
+        setBefore(null);
       }
     }
   }, [hub,space]);
@@ -857,7 +863,7 @@ export default function OriaCollaboratifChat() {
   async function deleteCurrentGroup(){
     const current=selectedRef.current;
     if(!current||current.kind!=="group"||!boot?.context.is_owner||busy)return;
-    if(!window.confirm("Supprimer définitivement ce groupe pour tous ses membres ? Les messages et fichiers seront masqués, sans effacer les traces techniques de sécurité."))return;
+    if(!window.confirm("Supprimer ce groupe pour tous ses membres ? Les messages et fichiers seront masqués de l'espace, tout en conservant les traces techniques nécessaires à la sécurité."))return;
     setBusy(true);setError("");
     try{
       const result=await collabRequest<{success:boolean;workspace_id:string;group_id:string}>(
