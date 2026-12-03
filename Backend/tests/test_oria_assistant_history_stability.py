@@ -162,9 +162,10 @@ def test_visitor_conversation_list_rejects_short_secret(monkeypatch):
     assert error.value.status_code == 401
 
 
-def test_public_assistant_endpoint_enables_ticketing_only_when_commerce_is_linked(monkeypatch):
+def test_public_assistant_endpoint_enables_ticketing_only_when_pack_is_eligible_and_event_is_linked(monkeypatch):
     assistant = {
         "id": "private-id",
+        "owner_user_id": "owner-123",
         "name": "Support",
         "description": "Aide les visiteurs.",
         "welcome_message": "Bonjour.",
@@ -172,10 +173,17 @@ def test_public_assistant_endpoint_enables_ticketing_only_when_commerce_is_linke
         "commerce_business_id": "business-123",
     }
     monkeypatch.setattr(assistant_routes, "get_public_assistant", lambda _slug: assistant)
+    monkeypatch.setattr(assistant_routes, "assistant_ticketing_pack_eligible", lambda owner_id: owner_id == "owner-123")
+    monkeypatch.setattr(
+        assistant_routes.assistant_ticketing_service,
+        "list_public_events_for_assistant",
+        lambda _slug: [{"slug": "after-school-party"}],
+    )
 
     result = assistant_routes.public_assistant_info("support-abc")
 
     assert result["assistant"]["ticketing_enabled"] is True
+    assert result["assistant"]["ticketing_notice"]
     assert "commerce_business_id" not in result["assistant"]
 
 
@@ -194,7 +202,7 @@ def test_public_assistant_endpoint_exposes_only_the_public_allowlist(monkeypatch
 
     result = assistant_routes.public_assistant_info("support-abc")
 
-    assert set(result["assistant"]) == {"name", "description", "welcome_message", "slug", "ticketing_enabled", "banner_url", "visitor_push_public_key"}
+    assert set(result["assistant"]) == {"name", "description", "welcome_message", "slug", "ticketing_enabled", "ticketing_notice", "banner_url", "visitor_push_public_key"}
     assert result["assistant"]["ticketing_enabled"] is False
     assert result["assistant"]["banner_url"] is None
     assert "owner_user_id" not in result["assistant"]
