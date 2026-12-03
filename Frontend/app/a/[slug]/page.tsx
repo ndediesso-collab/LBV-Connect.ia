@@ -486,7 +486,7 @@ export default function PublicAssistantPage() {
   const submitAssistantTicketPayment = async (order: AssistantTicketOrder) => {
     const payerName = (paymentPayerNameDrafts[order.order_id] ?? order.payer_name ?? order.buyer_name ?? "").trim();
     const payerPhone = (paymentPayerPhoneDrafts[order.order_id] ?? order.payer_phone ?? order.buyer_phone ?? "").trim();
-    if (!visitor || payerName.length < 2 || !/^\\+[1-9][0-9]{7,14}$/.test(payerPhone) || submittingPaymentOrderId) return;
+    if (!visitor || payerName.length < 2 || !/^\+[1-9][0-9]{7,14}$/.test(payerPhone) || submittingPaymentOrderId) return;
     setSubmittingPaymentOrderId(order.order_id);
     setTicketingError("");
     setTicketingNotice("");
@@ -1233,7 +1233,7 @@ export default function PublicAssistantPage() {
                                         type="tel"
                                         value={paymentPayerPhoneDrafts[order.order_id] ?? order.payer_phone ?? order.buyer_phone ?? ""}
                                         onChange={event => setPaymentPayerPhoneDrafts(current => ({ ...current, [order.order_id]: event.target.value }))}
-                                        minLength={9} maxLength={16} pattern="\\+[1-9][0-9]{7,14}" required autoComplete="tel"
+                                        minLength={9} maxLength={16} pattern="\+[1-9][0-9]{7,14}" required autoComplete="tel"
                                         placeholder="+24106000000"
                                         className="h-10 rounded-xl border border-neutral-200 bg-white px-3 text-xs font-normal outline-none focus:border-neutral-500"
                                       />
@@ -1245,7 +1245,7 @@ export default function PublicAssistantPage() {
                                       type="submit"
                                       disabled={submittingPaymentOrderId === order.order_id
                                         || (paymentPayerNameDrafts[order.order_id] ?? order.payer_name ?? order.buyer_name ?? "").trim().length < 2
-                                        || !/^\\+[1-9][0-9]{7,14}$/.test((paymentPayerPhoneDrafts[order.order_id] ?? order.payer_phone ?? order.buyer_phone ?? "").trim())}
+                                        || !/^\+[1-9][0-9]{7,14}$/.test((paymentPayerPhoneDrafts[order.order_id] ?? order.payer_phone ?? order.buyer_phone ?? "").trim())}
                                       className="inline-flex h-9 items-center gap-2 rounded-lg bg-neutral-950 px-3 text-[10px] font-semibold text-white disabled:opacity-40"
                                     >
                                       {submittingPaymentOrderId === order.order_id && <LoaderCircle size={12} className="animate-spin" />}
