@@ -109,17 +109,23 @@ class OriaCommerceService:
     def list_assistant_requests(
         self, user_id: str, business_id: str, *,
         status: str | None = None, limit: int = 25, offset: int = 0,
+        search: str | None = None, assistant_id: str | None = None,
     ) -> list[dict[str, Any]]:
         if status not in {None, "pending", "new", "in_progress", "treated", "cancelled"}:
             raise CommerceError(422, "Statut de demande assistant invalide.")
         if not 1 <= int(limit) <= 100 or not 0 <= int(offset) <= 100000:
             raise CommerceError(422, "Pagination des demandes assistant invalide.")
+        term = str(search or "").strip()
+        if len(term) > 120:
+            raise CommerceError(422, "La recherche est limitée à 120 caractères.")
         data = self._rpc("oria_commerce_assistant_requests_list_v1", {
             "p_user_id": _uuid(user_id, "utilisateur"),
             "p_business_id": _uuid(business_id, "entreprise"),
             "p_status": status,
             "p_limit": int(limit),
             "p_offset": int(offset),
+            "p_search": term or None,
+            "p_assistant_id": _uuid(assistant_id, "assistant") if assistant_id else None,
         })
         if not isinstance(data, list) or any(not isinstance(row, dict) for row in data):
             raise CommerceError(503, "Réponse de liste des demandes assistant invalide.")
