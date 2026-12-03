@@ -100,6 +100,8 @@ declare
     v_assistant public.oria_assistants%rowtype;
     v_conversation public.oria_assistant_conversations%rowtype;
     v_event public.oria_commerce_events%rowtype;
+    v_event_id uuid;
+    v_type public.oria_commerce_ticket_types%rowtype;
     v_existing public.oria_commerce_assistant_ticket_orders%rowtype;
     v_order public.oria_commerce_ticket_orders%rowtype;
     v_type public.oria_commerce_ticket_types%rowtype;
@@ -177,14 +179,36 @@ begin
         );
     end if;
 
+    -- Resolve the selected ticket category inside this assistant's linked business.
+    -- Lock the parent event first, matching C3's lock order and avoiding checkout deadlocks.
+    select t.event_id into v_event_id
+      from public.oria_commerce_ticket_types t
+     where t.id = p_ticket_type_id
+       and t.business_id = v_assistant.commerce_business_id
+       and t.is_active = true;
+    if not found then
+        raise exception 'Ticket type is not available in this assistant business' using errcode = 'P0002';
+    end if;
+
     select * into v_event
       from public.oria_commerce_events e
-     where e.slug = p_slug
+     where e.id = v_event_id
        and e.business_id = v_assistant.commerce_business_id
        and e.status = 'published'
      for update;
     if not found then
         raise exception 'No published event is attached to this assistant business' using errcode = 'P0002';
+    end if;
+
+    select * into v_type
+      from public.oria_commerce_ticket_types t
+     where t.id = p_ticket_type_id
+       and t.event_id = v_event.id
+       and t.business_id = v_event.business_id
+       and t.is_active = true
+     for update;
+    if not found then
+        raise exception 'Ticket type is not available' using errcode = 'P0002';
     end if;
 
     -- This is the existing C3 public checkout: price, stock and reservation are
