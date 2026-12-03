@@ -64,7 +64,7 @@ def _name_from_message(message: str) -> str | None:
 
 
 def _email_from_message(message: str) -> str | None:
-    match = re.search(r"(?<![\w.+-])[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}(?![\w.-])", message, re.I)
+    match = re.search(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", message, re.I)
     return match.group(0).lower()[:254] if match else None
 
 
