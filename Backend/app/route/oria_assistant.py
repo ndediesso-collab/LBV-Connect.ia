@@ -41,6 +41,7 @@ from app.services.oria_assistant_service import (
     send_visitor_message,
     start_visitor_conversation,
     update_owner_assistant,
+    assistant_ticketing_pack_eligible,
     visitor_messages,
     visitor_pending_request,
     visitor_conversation_status,
@@ -192,8 +193,8 @@ class AssistantTicketOrderPayload(BaseModel):
 
 class AssistantTicketPaymentPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    payment_reference: str = Field(min_length=3, max_length=120)
-    payer_phone: str | None = Field(default=None, min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
+    payer_name: str = Field(min_length=2, max_length=160)
+    payer_phone: str = Field(min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
 
 
 class AssistantRequestAccessCodePayload(BaseModel):
@@ -577,6 +578,16 @@ def owner_get_commercial_report(
 @router.get("/public/{slug}")
 def public_assistant_info(slug: str):
     assistant = get_public_assistant(slug)
+    ticketing_events = []
+    ticketing_enabled = False
+    if assistant.get("commerce_business_id") and assistant_ticketing_pack_eligible(str(assistant["owner_user_id"])):
+        try:
+            ticketing_events = _assistant_ticketing_run(
+                assistant_ticketing_service.list_public_events_for_assistant, slug,
+            )
+            ticketing_enabled = bool(ticketing_events)
+        except HTTPException:
+            logger.exception("ORIA Assistant ticketing eligibility lookup failed (slug=%s)", slug)
     # No owner id, model id, prompt or private settings are exposed.
     return {
         "success": True,
@@ -585,12 +596,15 @@ def public_assistant_info(slug: str):
             "description": assistant.get("description") or "",
             "welcome_message": assistant.get("welcome_message") or "Bonjour ! Comment puis-je vous aider ?",
             "slug": assistant["slug"],
-            "ticketing_enabled": bool(assistant.get("commerce_business_id")),
+            "ticketing_enabled": ticketing_enabled,
+            "ticketing_notice": (
+                "La billetterie est activée pour les événements que l'entreprise a explicitement associés à ce service."
+                if ticketing_enabled else ""
+            ),
             "banner_url": assistant.get("banner_url"),
             "visitor_push_public_key": os.getenv("ORIA_COLLAB_VAPID_PUBLIC_KEY", "").strip() or None,
         },
     }
-
 
 @router.post("/public/{slug}/conversations", status_code=201)
 def public_start_conversation(
@@ -725,7 +739,7 @@ def public_register_visitor_push_subscription(
 @router.get("/public/{slug}/ticketing/events")
 def public_assistant_ticket_events(slug: str):
     assistant = get_public_assistant(slug)
-    if not assistant.get("commerce_business_id"):
+    if not assistant.get("commerce_business_id") or not assistant_ticketing_pack_eligible(str(assistant["owner_user_id"])):
         return {"success": True, "events": []}
     events = _assistant_ticketing_run(
         assistant_ticketing_service.list_public_events_for_assistant, slug,
@@ -741,8 +755,8 @@ def public_assistant_create_ticket_order(
     visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
 ):
     assistant = get_public_assistant(slug)
-    if not assistant.get("commerce_business_id"):
-        raise HTTPException(404, "La billetterie n'est pas activée pour cet assistant.")
+    if not assistant.get("commerce_business_id") or not assistant_ticketing_pack_eligible(str(assistant["owner_user_id"])):
+        raise HTTPException(404, "La billetterie publique de cet assistant n'est pas disponible avec le pack actuel ou aucun événement n'est associé à ce service.")
     result = _assistant_ticketing_run(
         assistant_ticketing_service.create_assistant_order,
         slug,
@@ -767,8 +781,8 @@ def public_assistant_list_ticket_orders(
     visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
 ):
     assistant = get_public_assistant(slug)
-    if not assistant.get("commerce_business_id"):
-        raise HTTPException(404, "La billetterie n'est pas activée pour cet assistant.")
+    if not assistant.get("commerce_business_id") or not assistant_ticketing_pack_eligible(str(assistant["owner_user_id"])):
+        raise HTTPException(404, "La billetterie publique de cet assistant n'est pas disponible avec le pack actuel ou aucun événement n'est associé à ce service.")
     orders = _assistant_ticketing_run(
         assistant_ticketing_service.list_assistant_orders,
         str(assistant["id"]), str(conversation_id), visitor_token or "",
@@ -785,21 +799,21 @@ def public_assistant_submit_ticket_payment(
     visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
 ):
     assistant = get_public_assistant(slug)
-    if not assistant.get("commerce_business_id"):
-        raise HTTPException(404, "La billetterie n'est pas activée pour cet assistant.")
+    if not assistant.get("commerce_business_id") or not assistant_ticketing_pack_eligible(str(assistant["owner_user_id"])):
+        raise HTTPException(404, "La billetterie publique de cet assistant n'est pas disponible avec le pack actuel ou aucun événement n'est associé à ce service.")
     order = _assistant_ticketing_run(
         assistant_ticketing_service.submit_assistant_order_payment,
         str(assistant["id"]),
         str(conversation_id),
         visitor_token or "",
         str(order_id),
-        payload.payment_reference,
+        payload.payer_name,
         payload.payer_phone,
     )
     return {
         "success": True,
         "order": order,
-        "message": "Référence transmise. Le marchand doit vérifier le paiement dans son compte Airtel Money ou Moov Money avant toute émission de billet.",
+        "message": "Nom et numéro du compte payeur transmis. Le marchand vérifiera le transfert Airtel Money ou Moov Money avant toute émission de billet.",
     }
 
 
