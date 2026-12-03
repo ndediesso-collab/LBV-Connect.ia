@@ -1155,7 +1155,7 @@ export default function PublicAssistantPage() {
                               </label>
                               <label className="grid gap-1.5 text-[11px] font-semibold text-neutral-700">
                                 Téléphone avec indicatif
-                                <input value={ticketBuyerPhone} onChange={event => setTicketBuyerPhone(event.target.value)} minLength={9} maxLength={16} required autoComplete="tel" placeholder="+241 06 00 00 00" className="h-11 rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-neutral-500" />
+                                <input value={ticketBuyerPhone} onChange={event => setTicketBuyerPhone(event.target.value)} minLength={9} maxLength={16} required autoComplete="tel" placeholder="+24106000000" className="h-11 rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-neutral-500" />
                               </label>
                               <label className="grid gap-1.5 text-[11px] font-semibold text-neutral-700 sm:col-span-2">
                                 E-mail (facultatif)
@@ -1234,7 +1234,7 @@ export default function PublicAssistantPage() {
                                         value={paymentPayerPhoneDrafts[order.order_id] ?? order.payer_phone ?? order.buyer_phone ?? ""}
                                         onChange={event => setPaymentPayerPhoneDrafts(current => ({ ...current, [order.order_id]: event.target.value }))}
                                         minLength={9} maxLength={16} pattern="\\+[1-9][0-9]{7,14}" required autoComplete="tel"
-                                        placeholder="+241 06 00 00 00"
+                                        placeholder="+24106000000"
                                         className="h-10 rounded-xl border border-neutral-200 bg-white px-3 text-xs font-normal outline-none focus:border-neutral-500"
                                       />
                                     </label>
