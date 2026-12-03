@@ -1,5 +1,5 @@
 -- ORIA Assistant C8: verified email recovery and restoration of previous conversations.
--- Apply after C7. This is additive and uses the dedicated ORIA Assistant Brevo credentials.
+-- Apply after C7. This is additive and reuses the existing ORIA Assistant email worker and its Brevo configuration.
 -- OTP plaintext is generated and sent in memory only; PostgreSQL stores its HMAC digest.
 
 begin;
