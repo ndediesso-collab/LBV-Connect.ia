@@ -65,6 +65,7 @@ export default function TicketingEventPage() {
   const [saleForm, setSaleForm] = useState({
     ticket_type_id: "", quantity: "1", buyer_name: "", buyer_phone: "",
     payment_method: "cash" as "airtel_money" | "moov_money" | "cash" | "other",
+    payer_name: "", payer_phone: "",
     payment_note: "",
   });
 
@@ -137,7 +138,7 @@ export default function TicketingEventPage() {
         }),
       });
       setShowManualForm(false);
-      setSaleForm({ ticket_type_id: types[0]?.id || "", quantity: "1", buyer_name: "", buyer_phone: "", payment_method: "cash", payment_note: "" });
+      setSaleForm({ ticket_type_id: types[0]?.id || "", quantity: "1", buyer_name: "", buyer_phone: "", payment_method: "cash", payer_name: "", payer_phone: "", payment_note: "" });
       const deliveryStatus = result.delivery?.status;
       setNotice(result.order.payment_status !== "paid"
         ? "Commande enregistrée. Elle reste en attente de vérification."
@@ -439,7 +440,7 @@ export default function TicketingEventPage() {
           <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4">
             <form onSubmit={createManualSale} className="w-full max-w-md rounded-2xl border border-border bg-surface p-5 shadow-2xl">
               <h2 className="text-lg font-semibold">Enregistrer une vente</h2>
-              <p className="mt-1 text-xs text-muted">Pour une vente en espèces, les billets sont émis immédiatement. Airtel/Moov restent en attente de validation.</p>
+              <p className="mt-1 text-xs text-muted">Pour Airtel Money ou Moov Money, renseigne obligatoirement le nom du titulaire et le numéro du compte qui a payé. La vente reste à vérifier avant l&apos;émission des billets.</p>
               <div className="mt-4 grid gap-3">
                 <label className="grid gap-1 text-xs font-semibold">Catégorie
                   <select required value={saleForm.ticket_type_id} onChange={e => setSaleForm(v => ({ ...v, ticket_type_id: e.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal">
@@ -459,11 +460,22 @@ export default function TicketingEventPage() {
                 <label className="grid gap-1 text-xs font-semibold">Nom complet
                   <input required maxLength={160} value={saleForm.buyer_name} onChange={e => setSaleForm(v => ({ ...v, buyer_name: e.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
                 </label>
-                <label className="grid gap-1 text-xs font-semibold">Téléphone WhatsApp (format +241…)
-                  <input required type="tel" maxLength={16} value={saleForm.buyer_phone} onChange={e => setSaleForm(v => ({ ...v, buyer_phone: e.target.value }))} placeholder="+24106000000" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                <label className="grid gap-1 text-xs font-semibold">Téléphone du client (format +241…)
+                  <input required type="tel" maxLength={16} pattern="\\+[1-9][0-9]{7,14}" value={saleForm.buyer_phone} onChange={e => setSaleForm(v => ({ ...v, buyer_phone: e.target.value }))} placeholder="+24106000000" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
                 </label>
-                <label className="grid gap-1 text-xs font-semibold">Référence de transaction (si le transfert est déjà effectué)
-                  <input maxLength={1000} value={saleForm.payment_note} onChange={e => setSaleForm(v => ({ ...v, payment_note: e.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                {(saleForm.payment_method === "airtel_money" || saleForm.payment_method === "moov_money") && (
+                  <div className="grid gap-3 rounded-xl border border-border bg-surface-secondary p-3">
+                    <p className="text-xs font-semibold">Coordonnées du compte qui a effectué le paiement</p>
+                    <label className="grid gap-1 text-xs font-semibold">Nom du titulaire du compte
+                      <input required minLength={2} maxLength={160} value={saleForm.payer_name} onChange={e => setSaleForm(v => ({ ...v, payer_name: e.target.value }))} placeholder="Nom associé au compte Mobile Money" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                    </label>
+                    <label className="grid gap-1 text-xs font-semibold">Numéro du compte payeur
+                      <input required type="tel" minLength={9} maxLength={16} pattern="\\+[1-9][0-9]{7,14}" value={saleForm.payer_phone} onChange={e => setSaleForm(v => ({ ...v, payer_phone: e.target.value }))} placeholder="+24106000000" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                    </label>
+                  </div>
+                )}
+                <label className="grid gap-1 text-xs font-semibold">Note interne (facultative)
+                  <input maxLength={1000} value={saleForm.payment_note} onChange={e => setSaleForm(v => ({ ...v, payment_note: e.target.value }))} placeholder="Information utile pour l'équipe" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
                 </label>
               </div>
               <div className="mt-5 flex justify-end gap-2">
