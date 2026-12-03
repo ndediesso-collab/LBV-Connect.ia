@@ -3,6 +3,57 @@
 -- Suppressions logiques : conserve l'audit et évite toute suppression Storage non atomique.
 BEGIN;
 
+-- Les fonctions SQL existantes contiennent leur propre plafond de sièges.
+-- On synchronise TOUS les RPC Collaboratif, y compris les invitations SMS/e-mail,
+-- les liens d'invitation, la création d'espace et le contexte/directory.
+-- Le plafond représente le nombre total de profils, propriétaire compris :
+-- Pro = 4 (propriétaire + 3 invités), Business = 6 (valeur existante).
+DO $oria_collab_pack_seats$
+DECLARE
+  v_function record;
+  v_definition text;
+  v_updated text;
+  v_changed integer := 0;
+BEGIN
+  FOR v_function IN
+    SELECT p.oid
+    FROM pg_catalog.pg_proc p
+    JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public'
+      AND p.prokind = 'f'
+      AND p.proname LIKE 'oria_collab%'
+      AND pg_catalog.pg_get_functiondef(p.oid)
+          LIKE '%WHEN ''pro_pack'' THEN 3%'
+  LOOP
+    v_definition := pg_catalog.pg_get_functiondef(v_function.oid);
+    v_updated := replace(
+      v_definition,
+      'WHEN ''pro_pack'' THEN 3',
+      'WHEN ''pro_pack'' THEN 4'
+    );
+    IF v_updated <> v_definition THEN
+      EXECUTE v_updated;
+      v_changed := v_changed + 1;
+    END IF;
+  END LOOP;
+
+  IF EXISTS (
+    SELECT 1
+    FROM pg_catalog.pg_proc p
+    JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public'
+      AND p.prokind = 'f'
+      AND p.proname LIKE 'oria_collab%'
+      AND pg_catalog.pg_get_functiondef(p.oid)
+          LIKE '%WHEN ''pro_pack'' THEN 3%'
+  ) THEN
+    RAISE EXCEPTION 'oria_collab_pack_seat_limit_sync_incomplete';
+  END IF;
+
+  RAISE NOTICE 'ORIA Collaboratif pack seat functions updated: %', v_changed;
+END;
+$oria_collab_pack_seats$;
+
 ALTER TABLE public.oria_collab_groups
   ADD COLUMN IF NOT EXISTS deleted_at timestamptz,
   ADD COLUMN IF NOT EXISTS deleted_by_user_id uuid;
@@ -25,10 +76,6 @@ CREATE INDEX IF NOT EXISTS oria_collab_group_messages_active_idx
 CREATE INDEX IF NOT EXISTS oria_collab_chat_files_active_group_idx
   ON public.oria_collab_chat_files(workspace_id, group_message_id)
   WHERE deleted_at IS NULL;
-
-ALTER TABLE public.oria_collab_groups ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.oria_collab_group_messages ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.oria_collab_chat_files ENABLE ROW LEVEL SECURITY;
 
 -- Suppression logique d'un salon, réservée au propriétaire de l'espace.
 CREATE OR REPLACE FUNCTION public.oria_collab_chat_group_delete_v1(
