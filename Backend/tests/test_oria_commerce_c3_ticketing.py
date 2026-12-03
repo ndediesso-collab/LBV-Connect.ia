@@ -35,6 +35,8 @@ from app.route import oria_commerce_ticketing as routes  # noqa: E402
 USER_ID = "12121212-1212-4212-8212-121212121212"
 BUSINESS_ID = "11111111-1111-4111-8111-111111111111"
 EVENT_ID = "33333333-3333-4333-8333-333333333333"
+ASSISTANT_ID = "66666666-6666-4666-8666-666666666666"
+CONVERSATION_ID = "77777777-7777-4777-8777-777777777777"
 TYPE_ID = "44444444-4444-4444-8444-444444444444"
 ORDER_ID = "55555555-5555-4555-8555-555555555555"
 
@@ -116,8 +118,8 @@ class TicketingServiceTests(unittest.TestCase):
 
         result = self.service.create_assistant_order(
             "after-school-assistant",
-            USER_ID,
-            EVENT_ID,
+            ASSISTANT_ID,
+            CONVERSATION_ID,
             visitor_token,
             "66666666-6666-4666-8666-666666666666",
             fields,
@@ -125,8 +127,8 @@ class TicketingServiceTests(unittest.TestCase):
 
         name, params = self.client.calls[0]
         self.assertEqual(name, "oria_commerce_assistant_ticket_order_create_v1")
-        self.assertEqual(params["p_assistant_id"], USER_ID)
-        self.assertEqual(params["p_conversation_id"], EVENT_ID)
+        self.assertEqual(params["p_assistant_id"], ASSISTANT_ID)
+        self.assertEqual(params["p_conversation_id"], CONVERSATION_ID)
         self.assertEqual(params["p_visitor_token_sha256"], hashlib.sha256(visitor_token.encode()).hexdigest())
         self.assertEqual(params["p_buyer_name"], "Jean-Marc Moussavou")
         self.assertIsNone(params["p_buyer_email"])
@@ -144,14 +146,14 @@ class TicketingServiceTests(unittest.TestCase):
         self.assertEqual(params["p_payload_sha256"], expected_hash)
         self.assertEqual(result["order"]["id"], ORDER_ID)
         self.assertNotIn("access_token", result)
-        self.assertNotIn("access_token_sha256", params)
+        self.assertIn("p_access_token_sha256", params)
 
     def test_assistant_ticket_order_methods_use_visitor_scoped_rpc(self):
         visitor_token = "visitor-secret-that-is-long-enough-for-assistant-ticketing"
         self.client.responses["oria_commerce_assistant_ticket_orders_list_v1"] = [
             {"order_id": ORDER_ID, "payment_status": "pending_payment"}
         ]
-        orders = self.service.list_assistant_orders(USER_ID, EVENT_ID, visitor_token)
+        orders = self.service.list_assistant_orders(ASSISTANT_ID, CONVERSATION_ID, visitor_token)
         self.assertEqual(orders[0]["order_id"], ORDER_ID)
         name, params = self.client.calls[-1]
         self.assertEqual(name, "oria_commerce_assistant_ticket_orders_list_v1")
@@ -161,7 +163,7 @@ class TicketingServiceTests(unittest.TestCase):
             "order_id": ORDER_ID, "order": {"payment_status": "payment_submitted"}
         }
         payment = self.service.submit_assistant_order_payment(
-            USER_ID, EVENT_ID, visitor_token, ORDER_ID, "AIR-REF-123456", None,
+            ASSISTANT_ID, CONVERSATION_ID, visitor_token, ORDER_ID, "AIR-REF-123456", None,
         )
         name, params = self.client.calls[-1]
         self.assertEqual(name, "oria_commerce_assistant_ticket_payment_submit_v1")
