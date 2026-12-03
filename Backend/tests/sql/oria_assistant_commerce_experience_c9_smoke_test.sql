@@ -11,6 +11,9 @@ declare
     v_request constant uuid := 'c9c9c9c9-c9c9-49c9-89c9-c9c9c9c9c904';
     v_token constant text := repeat('c',64);
     v_access_hash constant text := repeat('d',64);
+    v_unlinked_access_hash constant text := repeat('e',64);
+    v_unlinked_order_id uuid;
+    v_unlinked_bridge_denied boolean := false;
     v_payer_name constant text := 'Aline Moussavou';
     v_payer_phone constant text := '+24106000999';
     v_business_id uuid;
@@ -139,6 +142,28 @@ begin
     v_events:=public.oria_commerce_assistant_public_events_v1('assistant-c9-smoke');
     if jsonb_array_length(v_events)<>0 then
         raise exception 'C9 unlinked event must not appear in Assistant public shop';
+    end if;
+
+    -- Even a direct insert into the Assistant order bridge must fail before
+    -- the owner has linked this event to the public Assistant shop.
+    select public.oria_commerce_public_order_create_v1(
+        'c9-assistant-event',v_ticket_type_id,1,'Client non lié',
+        '+24106000888',null,'airtel_money',v_unlinked_access_hash
+    ) into v_order;
+    v_unlinked_order_id:=(v_order->>'id')::uuid;
+    begin
+        insert into public.oria_commerce_assistant_ticket_orders (
+            assistant_id,conversation_id,business_id,event_id,order_id,
+            request_id,visitor_token_sha256,payload_sha256
+        ) values (
+            v_assistant,v_conversation,v_business_id,v_event_id,v_unlinked_order_id,
+            gen_random_uuid(),v_token,repeat('f',64)
+        );
+    exception when sqlstate '55000' then
+        v_unlinked_bridge_denied:=true;
+    end;
+    if not v_unlinked_bridge_denied then
+        raise exception 'C9 must reject an Assistant order bridge for an unlinked event';
     end if;
 
     select public.oria_commerce_event_assistant_link_set_v1(
