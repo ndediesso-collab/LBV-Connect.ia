@@ -99,7 +99,7 @@ jobs:
         run: npm run build
 
   commerce-sql-migrations:
-    name: Validate Oria Commerce and Assistant C1-C11 migrations on isolated PostgreSQL
+    name: Validate Oria Commerce and Assistant C1-C12 migrations on isolated PostgreSQL
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -285,3 +285,8 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_commerce_payer_reservation_c11_smoke_test.sql
+
+      - name: Apply CRM identity merge guard C12 migration
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_commerce_customer_identity_merge_c12.sql
