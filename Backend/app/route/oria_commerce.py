@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.supabase import supabase
@@ -78,6 +78,27 @@ def get_business_context(business_id: str, user_id: str = Depends(authenticated_
 @router.get("/businesses/{business_id}/members")
 def list_members(business_id: str, user_id: str = Depends(authenticated_user)):
     return {"members": _run(commerce_service.list_members, user_id, business_id)}
+
+
+@router.get("/businesses/{business_id}/assistant-requests")
+def list_business_assistant_requests(
+    business_id: str,
+    status: str | None = Query(default=None),
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=100000),
+    user_id: str = Depends(authenticated_user),
+):
+    """Commerce inbox over existing Assistant request rows; never creates a second request."""
+    requests = _run(
+        commerce_service.list_assistant_requests,
+        user_id,
+        business_id,
+        status=status,
+        limit=limit,
+        offset=offset,
+    )
+    return {"requests": requests, "limit": limit, "offset": offset}
+
 
 
 @router.post("/businesses/{business_id}/invitations", status_code=201)
