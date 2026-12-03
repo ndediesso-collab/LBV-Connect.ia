@@ -5,8 +5,8 @@ import { OriaRichMessage } from "@/components/oria-chat/OriaRichMessage";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
-  ArrowUp, Building2, CarFront, Check, Hotel, LoaderCircle,
-  LockKeyhole, MessageCircle, RefreshCw, Store,
+  ArrowUp, Building2, CalendarDays, CarFront, Check, Copy, Download, Eye, FileText, Hotel, LoaderCircle,
+  LockKeyhole, MapPin, MessageCircle, Plus, Store, Ticket, Wallet,
 } from "lucide-react";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
@@ -16,14 +16,76 @@ type PublicAssistant = {
   description: string;
   welcome_message: string;
   slug: string;
+  ticketing_enabled?: boolean;
+  banner_url?: string | null;
+  visitor_push_public_key?: string | null;
+};
+type PublicTicketType = {
+  id: string;
+  name: string;
+  description: string | null;
+  unit_price: number;
+  available: number;
+};
+type PublicTicketEvent = {
+  id: string;
+  slug: string;
+  title: string;
+  description: string | null;
+  venue: string;
+  starts_at: string;
+  ends_at: string | null;
+  timezone: string;
+  currency: string;
+  airtel_money_number: string | null;
+  moov_money_number: string | null;
+  payment_instructions: string | null;
+  ticket_types: PublicTicketType[];
+};
+type AssistantTicketOrder = {
+  order_id: string;
+  event_id: string;
+  event_title: string;
+  event_slug: string;
+  ticket_type_id: string;
+  ticket_type_name: string;
+  quantity: number;
+  unit_price: number;
+  total_amount: number;
+  currency: string;
+  payment_method: "airtel_money" | "moov_money";
+  payment_status: string;
+  payment_reference: string | null;
+  reference: string;
+  expires_at: string | null;
+  airtel_money_number: string | null;
+  moov_money_number: string | null;
+  payment_instructions: string | null;
+  document?: { id: string; title: string; file_name: string; published_at: string } | null;
+};
+type PublicAttachment = {
+  id: string;
+  document_type: "ticket" | "receipt" | "other";
+  title: string;
+  file_name: string;
+  content_type: "application/pdf";
+  published_at?: string;
 };
 type Message = {
   id: string;
   role: "user" | "assistant";
+  sender_type?: "visitor" | "assistant" | "owner" | "system";
   content: string;
   created_at?: string;
+  attachments?: PublicAttachment[];
 };
 type VisitorSession = { conversation_id: string; visitor_token: string };
+type ConversationSummary = { conversation_id: string; created_at: string };
+type VisitorIdentityStore = {
+  visitor_token: string;
+  active_conversation_id: string;
+  conversations: ConversationSummary[];
+};
 type PendingRequest = {
   draft_id: string;
   request_type: string;
@@ -40,6 +102,16 @@ class PublicApiError extends Error {
     super(message);
     this.status = status;
   }
+}
+
+function decodeVapidPublicKey(value: string): ArrayBuffer {
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = normalized + "=".repeat((4 - normalized.length % 4) % 4);
+  const raw = atob(padded);
+  const buffer = new ArrayBuffer(raw.length);
+  const bytes = new Uint8Array(buffer);
+  for (let index = 0; index < raw.length; index += 1) bytes[index] = raw.charCodeAt(index);
+  return buffer;
 }
 
 function initialsFromName(name: string): string {
@@ -81,13 +153,47 @@ export default function PublicAssistantPage() {
   const [assistant, setAssistant] = useState<PublicAssistant | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [pendingRequest, setPendingRequest] = useState<PendingRequest | null>(null);
+  const [humanTakeoverActive, setHumanTakeoverActive] = useState(false);
+  const [visitorPushEnabled, setVisitorPushEnabled] = useState(false);
+  const [visitorPushBusy, setVisitorPushBusy] = useState(false);
+  const [visitorPushNotice, setVisitorPushNotice] = useState("");
+  const [identityRecoveryOpen, setIdentityRecoveryOpen] = useState(false);
+  const [identityRecoveryMode, setIdentityRecoveryMode] = useState<"idle" | "created" | "verify" | "email">("idle");
+  const [identityRecoveryBundle, setIdentityRecoveryBundle] = useState("");
+  const [identityRecoveryInput, setIdentityRecoveryInput] = useState("");
+  const [identityRecoveryEmailInput, setIdentityRecoveryEmailInput] = useState("");
+  const [identityRecoveryEmailCode, setIdentityRecoveryEmailCode] = useState("");
+  const [identityRecoveryEmailChallengeId, setIdentityRecoveryEmailChallengeId] = useState("");
+  const [identityRecoveryExpiresAt, setIdentityRecoveryExpiresAt] = useState("");
+  const [identityRecoveryBusy, setIdentityRecoveryBusy] = useState(false);
+  const [identityRecoveryNotice, setIdentityRecoveryNotice] = useState("");
+  const [identityRecoveryError, setIdentityRecoveryError] = useState("");
+  const [identityRecoveryCopied, setIdentityRecoveryCopied] = useState(false);
   const [confirmingRequest, setConfirmingRequest] = useState(false);
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [visitor, setVisitor] = useState<VisitorSession | null>(null);
+  const [conversationList, setConversationList] = useState<ConversationSummary[]>([]);
   const [draft, setDraft] = useState("");
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [error, setError] = useState("");
+  const [ticketEvents, setTicketEvents] = useState<PublicTicketEvent[]>([]);
+  const [ticketOrders, setTicketOrders] = useState<AssistantTicketOrder[]>([]);
+  const [ticketingLoading, setTicketingLoading] = useState(true);
+  const [ticketingError, setTicketingError] = useState("");
+  const [ticketingNotice, setTicketingNotice] = useState("");
+  const [selectedTicketEventSlug, setSelectedTicketEventSlug] = useState("");
+  const [selectedTicketTypeId, setSelectedTicketTypeId] = useState("");
+  const [ticketQuantity, setTicketQuantity] = useState(1);
+  const [ticketBuyerName, setTicketBuyerName] = useState("");
+  const [ticketBuyerPhone, setTicketBuyerPhone] = useState("");
+  const [ticketBuyerEmail, setTicketBuyerEmail] = useState("");
+  const [ticketPaymentMethod, setTicketPaymentMethod] = useState<"airtel_money" | "moov_money">("airtel_money");
+  const [creatingTicketOrder, setCreatingTicketOrder] = useState(false);
+  const [paymentReferenceDrafts, setPaymentReferenceDrafts] = useState<Record<string, string>>({});
+  const [submittingPaymentOrderId, setSubmittingPaymentOrderId] = useState<string | null>(null);
+  const ticketOrderRequestRef = useRef<{ fingerprint: string; requestId: string } | null>(null);
   const conversationRef = useRef<HTMLElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -122,22 +228,81 @@ export default function PublicAssistantPage() {
       `/assistant/public/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(session.conversation_id)}/messages`,
       { headers: { "x-oria-visitor-token": session.visitor_token } },
     );
-    setMessages(Array.isArray(payload.messages) ? payload.messages as Message[] : []);
+    const incomingMessages = Array.isArray(payload.messages) ? payload.messages as Message[] : [];
+    setMessages(current => {
+      const unchanged = current.length === incomingMessages.length && current.every((item, index) => {
+        const incoming = incomingMessages[index];
+        return item.id === incoming.id
+          && item.content === incoming.content
+          && JSON.stringify(item.attachments || []) === JSON.stringify(incoming.attachments || []);
+      });
+      return unchanged ? current : incomingMessages;
+    });
     setPendingRequest(payload.pending_request && typeof payload.pending_request === "object" ? payload.pending_request as PendingRequest : null);
+    setHumanTakeoverActive(payload.human_takeover_active === true);
   }, [fetchPublic, slug]);
 
-  const createVisitorSession = useCallback(async (): Promise<VisitorSession> => {
-    const started = await fetchPublic(`/assistant/public/${encodeURIComponent(slug)}/conversations`, { method: "POST" });
+  const loadTicketingData = useCallback(async (session: VisitorSession) => {
+    const eventPayload = await fetchPublic(
+      `/assistant/public/${encodeURIComponent(slug)}/ticketing/events`,
+    );
+    const orderPayload = await fetchPublic(
+      `/assistant/public/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(session.conversation_id)}/ticket-orders`,
+      { headers: { "x-oria-visitor-token": session.visitor_token } },
+    );
+    const events = Array.isArray(eventPayload.events) ? eventPayload.events as PublicTicketEvent[] : [];
+    const orders = Array.isArray(orderPayload.orders) ? orderPayload.orders as AssistantTicketOrder[] : [];
+    setTicketEvents(events);
+    setTicketOrders(orders);
+    setSelectedTicketEventSlug(current => events.some(item => item.slug === current) ? current : events[0]?.slug || "");
+    setSelectedTicketTypeId(current => {
+      const selectedEvent = events.find(item => item.slug === selectedTicketEventSlug) || events[0];
+      return selectedEvent?.ticket_types.some(item => item.id === current)
+        ? current
+        : selectedEvent?.ticket_types[0]?.id || "";
+    });
+    setTicketingError("");
+  }, [fetchPublic, selectedTicketEventSlug, slug]);
+
+  const createVisitorSession = useCallback(async (existingVisitorToken?: string): Promise<VisitorSession> => {
+    const started = await fetchPublic(
+      `/assistant/public/${encodeURIComponent(slug)}/conversations`,
+      {
+        method: "POST",
+        body: JSON.stringify(existingVisitorToken ? { visitor_token: existingVisitorToken } : {}),
+      },
+    );
     const session = {
       conversation_id: String(started.conversation_id || ""),
-      visitor_token: String(started.visitor_token || ""),
+      visitor_token: String(started.visitor_token || existingVisitorToken || ""),
     };
     if (!session.conversation_id || !session.visitor_token) {
       throw new PublicApiError("Impossible de démarrer cette conversation.", 503);
     }
-    try { window.localStorage.setItem(storageKey, JSON.stringify(session)); } catch { /* session valable dans l'onglet */ }
     return session;
-  }, [fetchPublic, slug, storageKey]);
+  }, [fetchPublic, slug]);
+
+  const listVisitorConversations = useCallback(async (visitorToken: string): Promise<ConversationSummary[]> => {
+    const payload = await fetchPublic(
+      `/assistant/public/${encodeURIComponent(slug)}/conversations`,
+      { headers: { "x-oria-visitor-token": visitorToken } },
+    );
+    return Array.isArray(payload.conversations) ? payload.conversations as ConversationSummary[] : [];
+  }, [fetchPublic, slug]);
+
+  const persistVisitorIdentity = useCallback((
+    visitorToken: string,
+    activeConversationId: string,
+    list: ConversationSummary[],
+  ) => {
+    setConversationList(list);
+    const value: VisitorIdentityStore = {
+      visitor_token: visitorToken,
+      active_conversation_id: activeConversationId,
+      conversations: list,
+    };
+    try { window.localStorage.setItem(storageKey, JSON.stringify(value)); } catch { /* session valable dans l'onglet */ }
+  }, [storageKey]);
 
   useEffect(() => {
     let active = true;
@@ -150,22 +315,65 @@ export default function PublicAssistantPage() {
         const publicAssistant = info.assistant as PublicAssistant;
         if (!publicAssistant?.name) throw new PublicApiError("Cet assistant n'est pas disponible publiquement.", 404);
         setAssistant(publicAssistant);
+        setVisitorPushNotice("");
 
-        let session: VisitorSession | null = null;
+        let storedToken = "";
+        let activeConversationId = "";
         try {
           const stored = window.localStorage.getItem(storageKey);
-          if (stored) session = JSON.parse(stored) as VisitorSession;
-        } catch { session = null; }
+          if (stored) {
+            const parsed = JSON.parse(stored) as Partial<VisitorIdentityStore & VisitorSession>;
+            storedToken = String(parsed.visitor_token || "");
+            activeConversationId = String(parsed.active_conversation_id || parsed.conversation_id || "");
+          }
+        } catch {
+          storedToken = "";
+          activeConversationId = "";
+        }
 
-        if (session?.conversation_id && session?.visitor_token) {
+        let session: VisitorSession | null = null;
+        if (storedToken) {
           try {
-            await loadMessages(session);
+            let list = await listVisitorConversations(storedToken);
+            if (!active) return;
+            let activeId = list.some(item => item.conversation_id === activeConversationId)
+              ? activeConversationId
+              : list[0]?.conversation_id || "";
+
+            // Compatibility: older browser storage held one conversation only.
+            if (!activeId && activeConversationId) {
+              const legacySession = { conversation_id: activeConversationId, visitor_token: storedToken };
+              try {
+                await loadMessages(legacySession);
+                list = [{ conversation_id: activeConversationId, created_at: new Date().toISOString() }];
+                activeId = activeConversationId;
+                session = legacySession;
+              } catch {
+                session = null;
+              }
+            }
+
+            if (activeId && !session) {
+              session = { conversation_id: activeId, visitor_token: storedToken };
+              await loadMessages(session);
+            }
+            if (session) {
+              persistVisitorIdentity(storedToken, session.conversation_id, list);
+            } else {
+              session = await createVisitorSession(storedToken);
+              list = [{ conversation_id: session.conversation_id, created_at: new Date().toISOString() }, ...list];
+              persistVisitorIdentity(storedToken, session.conversation_id, list);
+              if (active) setMessages([]);
+            }
           } catch {
             session = null;
           }
         }
+
         if (!session) {
           session = await createVisitorSession();
+          const list = [{ conversation_id: session.conversation_id, created_at: new Date().toISOString() }];
+          persistVisitorIdentity(session.visitor_token, session.conversation_id, list);
           if (active) setMessages([]);
         }
         if (active) setVisitor(session);
@@ -177,11 +385,308 @@ export default function PublicAssistantPage() {
     }
     if (slug) void initialize();
     return () => { active = false; };
-  }, [createVisitorSession, fetchPublic, loadMessages, slug, storageKey]);
+  }, [createVisitorSession, fetchPublic, listVisitorConversations, loadMessages, persistVisitorIdentity, slug, storageKey]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, sending]);
+
+  // Refresh the active transcript while the visitor keeps the shop open so a
+  // merchant's newly published ticket or receipt appears without a reload.
+  useEffect(() => {
+    if (!visitor || loading) return;
+    const refresh = () => {
+      if (document.visibilityState === "visible") {
+        void loadMessages(visitor).catch(() => { /* keep the current transcript during transient outages */ });
+      }
+    };
+    const interval = window.setInterval(refresh, 25_000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [visitor, loading, loadMessages]);
+
+  useEffect(() => {
+    if (!assistant?.ticketing_enabled || !visitor || loading) return;
+    let active = true;
+    const refresh = () => {
+      if (document.visibilityState !== "visible") return;
+      void loadTicketingData(visitor)
+        .catch((err) => {
+          if (active) setTicketingError(err instanceof PublicApiError ? err.message : "La billetterie est momentanément indisponible.");
+        })
+        .finally(() => { if (active) setTicketingLoading(false); });
+    };
+    // Start the first fetch from a scheduled callback rather than synchronously
+    // from the effect; this keeps the subscription effect render-neutral.
+    const initialRefresh = window.setTimeout(refresh, 0);
+    const interval = window.setInterval(refresh, 20_000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      active = false;
+      window.clearTimeout(initialRefresh);
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [assistant?.ticketing_enabled, visitor, loading, loadTicketingData]);
+
+  const selectedTicketEvent = ticketEvents.find(item => item.slug === selectedTicketEventSlug) || ticketEvents[0] || null;
+  const selectedTicketType = selectedTicketEvent?.ticket_types.find(item => item.id === selectedTicketTypeId)
+    || selectedTicketEvent?.ticket_types[0] || null;
+
+  const createAssistantTicketOrder = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!visitor || !selectedTicketEvent || !selectedTicketType || creatingTicketOrder) return;
+    setCreatingTicketOrder(true);
+    setTicketingError("");
+    setTicketingNotice("");
+    const orderInput = {
+      ticket_type_id: selectedTicketType.id,
+      quantity: ticketQuantity,
+      buyer_name: ticketBuyerName.trim(),
+      buyer_phone: ticketBuyerPhone.trim(),
+      buyer_email: ticketBuyerEmail.trim() || null,
+      payment_method: ticketPaymentMethod,
+    };
+    const fingerprint = JSON.stringify(orderInput);
+    if (!ticketOrderRequestRef.current || ticketOrderRequestRef.current.fingerprint !== fingerprint) {
+      ticketOrderRequestRef.current = { fingerprint, requestId: crypto.randomUUID() };
+    }
+    try {
+      const created = await fetchPublic(
+        `/assistant/public/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(visitor.conversation_id)}/ticket-orders`,
+        {
+          method: "POST",
+          headers: { "x-oria-visitor-token": visitor.visitor_token },
+          body: JSON.stringify({ ...orderInput, request_id: ticketOrderRequestRef.current.requestId }),
+        },
+      );
+      setTicketingNotice("Votre commande est enregistrée. Suivez les instructions de paiement ci-dessous ; le marchand doit confirmer l'encaissement avant l'émission des billets.");
+      setTicketBuyerName("");
+      setTicketBuyerPhone("");
+      setTicketBuyerEmail("");
+      await loadTicketingData(visitor);
+      if (!created.order) throw new PublicApiError("La commande n'a pas pu être récupérée.", 503);
+      ticketOrderRequestRef.current = null;
+    } catch (err) {
+      setTicketingError(err instanceof PublicApiError ? err.message : "La commande n'a pas pu être enregistrée. Vérifiez votre connexion puis réessayez.");
+    } finally {
+      setCreatingTicketOrder(false);
+    }
+  };
+
+  const submitAssistantTicketPayment = async (order: AssistantTicketOrder) => {
+    const reference = (paymentReferenceDrafts[order.order_id] || "").trim();
+    if (!visitor || !reference || submittingPaymentOrderId) return;
+    setSubmittingPaymentOrderId(order.order_id);
+    setTicketingError("");
+    setTicketingNotice("");
+    try {
+      await fetchPublic(
+        `/assistant/public/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(visitor.conversation_id)}/ticket-orders/${encodeURIComponent(order.order_id)}/payment`,
+        {
+          method: "POST",
+          headers: { "x-oria-visitor-token": visitor.visitor_token },
+          body: JSON.stringify({ payment_reference: reference, payer_phone: null }),
+        },
+      );
+      setPaymentReferenceDrafts(current => ({ ...current, [order.order_id]: "" }));
+      setTicketingNotice("Référence transmise. Le marchand doit vérifier le paiement dans son compte Airtel Money ou Moov Money. Aucun billet ne sera émis avant sa validation.");
+      await loadTicketingData(visitor);
+    } catch (err) {
+      setTicketingError(err instanceof PublicApiError ? err.message : "La référence n'a pas pu être transmise. Réessayez.");
+    } finally {
+      setSubmittingPaymentOrderId(null);
+    }
+  };
+
+  const enableVisitorPush = async () => {
+    if (!assistant?.visitor_push_public_key || !visitor || visitorPushBusy) return;
+    setVisitorPushBusy(true);
+    setVisitorPushNotice("");
+    try {
+      if (!("Notification" in window) || !("serviceWorker" in navigator)) {
+        throw new Error("Les notifications navigateur ne sont pas prises en charge sur cet appareil.");
+      }
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") throw new Error("Autorisez les notifications dans votre navigateur pour recevoir les réponses de l'entreprise.");
+      const registration = await navigator.serviceWorker.register("/oria-assistant-push-sw.js");
+      const ready = await navigator.serviceWorker.ready;
+      const existing = await ready.pushManager.getSubscription();
+      const subscription = existing || await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: decodeVapidPublicKey(assistant.visitor_push_public_key),
+      });
+      const json = subscription.toJSON();
+      const endpoint = subscription.endpoint;
+      const p256dh = json.keys?.p256dh || "";
+      const auth = json.keys?.auth || "";
+      if (!endpoint || !p256dh || !auth) throw new Error("Le navigateur n'a pas fourni une inscription Push complète.");
+      await fetchPublic(
+        `/assistant/public/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(visitor.conversation_id)}/push-subscriptions`,
+        {
+          method: "POST",
+          headers: { "x-oria-visitor-token": visitor.visitor_token },
+          body: JSON.stringify({ endpoint, keys: { p256dh, auth } }),
+        },
+      );
+      setVisitorPushEnabled(true);
+      setVisitorPushNotice("Notifications activées : vous serez averti lorsqu'un membre de l'entreprise vous répondra ou qu'un document sera prêt.");
+    } catch (err) {
+      setVisitorPushNotice(err instanceof Error ? err.message : "Impossible d'activer les notifications.");
+    } finally {
+      setVisitorPushBusy(false);
+    }
+  };
+
+  const createIdentityRecoveryCode = async () => {
+    if (!visitor || !assistant?.ticketing_enabled || identityRecoveryBusy) return;
+    setIdentityRecoveryBusy(true);
+    setIdentityRecoveryError("");
+    setIdentityRecoveryNotice("");
+    setIdentityRecoveryBundle("");
+    setIdentityRecoveryCopied(false);
+    try {
+      const payload = await fetchPublic(
+        `/assistant/public/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(visitor.conversation_id)}/identity/recovery/start`,
+        {
+          method: "POST",
+          headers: { "x-oria-visitor-token": visitor.visitor_token },
+        },
+      );
+      const challengeId = String(payload.challenge_id || "");
+      const recoveryCode = String(payload.recovery_code || "");
+      if (!challengeId || !recoveryCode) throw new Error("Le code de récupération n'a pas pu être créé.");
+      setIdentityRecoveryBundle(`${challengeId}.${recoveryCode}`);
+      setIdentityRecoveryExpiresAt(String(payload.expires_at || ""));
+      setIdentityRecoveryMode("created");
+      setIdentityRecoveryNotice("Ce code permet de retrouver cette fiche depuis un autre appareil. Conservez-le maintenant : il ne sera plus affiché après fermeture de cette fenêtre.");
+    } catch (err) {
+      setIdentityRecoveryError(err instanceof PublicApiError ? err.message : err instanceof Error ? err.message : "Impossible de créer le code de récupération.");
+    } finally {
+      setIdentityRecoveryBusy(false);
+    }
+  };
+
+  const copyIdentityRecoveryCode = async () => {
+    if (!identityRecoveryBundle) return;
+    try {
+      await navigator.clipboard.writeText(identityRecoveryBundle);
+      setIdentityRecoveryCopied(true);
+      setIdentityRecoveryNotice("Code copié. Conservez-le dans un endroit privé.");
+    } catch {
+      setIdentityRecoveryError("La copie automatique est indisponible. Sélectionnez et copiez le code manuellement.");
+    }
+  };
+
+  const completeIdentityRecovery = async (session: VisitorSession) => {
+    const conversations = await listVisitorConversations(session.visitor_token);
+    const previousConversation = conversations.find(item => item.conversation_id !== session.conversation_id);
+    const restoredSession = previousConversation
+      ? { ...session, conversation_id: previousConversation.conversation_id }
+      : session;
+    await loadMessages(restoredSession);
+    setVisitor(restoredSession);
+    persistVisitorIdentity(restoredSession.visitor_token, restoredSession.conversation_id, conversations);
+    setIdentityRecoveryMode("idle");
+    setIdentityRecoveryInput("");
+    setIdentityRecoveryEmailCode("");
+    setIdentityRecoveryEmailChallengeId("");
+    setIdentityRecoveryNotice(
+      previousConversation
+        ? "Votre fiche et vos anciennes conversations ont été retrouvées. La discussion précédente la plus récente est rouverte."
+        : "Votre fiche client a été retrouvée. ORIA pourra désormais utiliser votre contexte commercial précédent dans cette boutique.",
+    );
+  };
+
+  const verifyIdentityRecoveryCode = async () => {
+    if (!visitor || identityRecoveryBusy) return;
+    const [challengeId = "", recoveryCode = ""] = identityRecoveryInput.trim().split(".");
+    if (!challengeId || !recoveryCode || identityRecoveryInput.trim().split(".").length !== 2) {
+      setIdentityRecoveryError("Collez le code complet au format affiché sur votre appareil déjà reconnu.");
+      return;
+    }
+    setIdentityRecoveryBusy(true);
+    setIdentityRecoveryError("");
+    setIdentityRecoveryNotice("");
+    try {
+      await fetchPublic(
+        `/assistant/public/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(visitor.conversation_id)}/identity/recovery/verify`,
+        {
+          method: "POST",
+          headers: { "x-oria-visitor-token": visitor.visitor_token },
+          body: JSON.stringify({ challenge_id: challengeId, recovery_code: recoveryCode }),
+        },
+      );
+      await completeIdentityRecovery(visitor);
+    } catch (err) {
+      setIdentityRecoveryError(err instanceof PublicApiError ? err.message : err instanceof Error ? err.message : "Impossible de vérifier ce code.");
+    } finally {
+      setIdentityRecoveryBusy(false);
+    }
+  };
+
+  const startEmailIdentityRecovery = async () => {
+    if (!visitor || identityRecoveryBusy) return;
+    const email = identityRecoveryEmailInput.trim().toLowerCase();
+    if (!email) {
+      setIdentityRecoveryError("Saisissez l'adresse e-mail utilisée lors de vos précédentes discussions.");
+      return;
+    }
+    setIdentityRecoveryBusy(true);
+    setIdentityRecoveryError("");
+    setIdentityRecoveryNotice("");
+    setIdentityRecoveryEmailChallengeId("");
+    setIdentityRecoveryEmailCode("");
+    try {
+      const payload = await fetchPublic(
+        `/assistant/public/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(visitor.conversation_id)}/identity/recovery/email/start`,
+        {
+          method: "POST",
+          headers: { "x-oria-visitor-token": visitor.visitor_token },
+          body: JSON.stringify({ email }),
+        },
+      );
+      const challengeId = String(payload.challenge_id || "");
+      if (!challengeId) throw new Error("La demande de récupération n'a pas pu être initialisée.");
+      setIdentityRecoveryEmailChallengeId(challengeId);
+      setIdentityRecoveryEmailInput(email);
+      setIdentityRecoveryNotice(String(payload.message || "Si cette adresse correspond à une fiche client, un code vient d'être envoyé."));
+    } catch (err) {
+      setIdentityRecoveryError(err instanceof PublicApiError ? err.message : err instanceof Error ? err.message : "Impossible d'envoyer le code de vérification.");
+    } finally {
+      setIdentityRecoveryBusy(false);
+    }
+  };
+
+  const verifyEmailIdentityRecovery = async () => {
+    if (!visitor || identityRecoveryBusy || !identityRecoveryEmailChallengeId) return;
+    const code = identityRecoveryEmailCode.trim();
+    if (!/^\\d{8}$/.test(code)) {
+      setIdentityRecoveryError("Saisissez le code à 8 chiffres reçu par e-mail.");
+      return;
+    }
+    setIdentityRecoveryBusy(true);
+    setIdentityRecoveryError("");
+    setIdentityRecoveryNotice("");
+    try {
+      await fetchPublic(
+        `/assistant/public/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(visitor.conversation_id)}/identity/recovery/email/verify`,
+        {
+          method: "POST",
+          headers: { "x-oria-visitor-token": visitor.visitor_token },
+          body: JSON.stringify({ challenge_id: identityRecoveryEmailChallengeId, code }),
+        },
+      );
+      await completeIdentityRecovery(visitor);
+    } catch (err) {
+      setIdentityRecoveryError(err instanceof PublicApiError ? err.message : err instanceof Error ? err.message : "Impossible de vérifier ce code.");
+    } finally {
+      setIdentityRecoveryBusy(false);
+    }
+  };
 
   const sendMessage = async (rawText: string) => {
     const text = rawText.trim();
@@ -206,12 +711,20 @@ export default function PublicAssistantPage() {
         },
       );
       pendingRequestRef.current = null;
-      setMessages((current) => [
-        ...current.map((item) => item.id === optimisticId ? { ...item, id: `user-${crypto.randomUUID()}` } : item),
-        { id: `answer-${crypto.randomUUID()}`, role: "assistant", content: String(payload.message || "") },
-      ]);
+      setMessages((current) => current.map((item) => item.id === optimisticId
+        ? { ...item, id: `user-${crypto.randomUUID()}`, sender_type: "visitor" }
+        : item));
       setPendingRequest(payload.request_confirmation && typeof payload.request_confirmation === "object"
         ? payload.request_confirmation as PendingRequest : null);
+      if (payload.human_takeover_active === true || payload.owner_reply_pending === true) {
+        setHumanTakeoverActive(true);
+        await loadMessages(visitor);
+      } else {
+        setMessages((current) => [
+          ...current,
+          { id: `answer-${crypto.randomUUID()}`, role: "assistant", sender_type: "assistant", content: String(payload.message || "") },
+        ]);
+      }
     } catch (err) {
       setMessages((current) => current.filter((item) => item.id !== optimisticId));
       setDraft(text);
@@ -228,6 +741,55 @@ export default function PublicAssistantPage() {
   const submit = (event: FormEvent) => {
     event.preventDefault();
     void sendMessage(draft);
+  };
+
+  const copyMessage = async (message: Message) => {
+    try {
+      await navigator.clipboard.writeText(message.content);
+      setCopiedMessageId(message.id);
+      window.setTimeout(() => {
+        setCopiedMessageId((current) => current === message.id ? null : current);
+      }, 1800);
+    } catch {
+      setError("La copie du message n'a pas pu être effectuée. Vérifiez les autorisations de votre navigateur.");
+    }
+  };
+
+  const openDocument = async (attachment: PublicAttachment, download = false) => {
+    if (!visitor) return;
+    const openedWindow = download ? null : window.open("about:blank", "_blank");
+    try {
+      const response = await fetch(
+        `${API_URL}/assistant/public/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(visitor.conversation_id)}/documents/${encodeURIComponent(attachment.id)}?download=${download ? "true" : "false"}`,
+        { headers: { "x-oria-visitor-token": visitor.visitor_token }, cache: "no-store" },
+      );
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        throw new PublicApiError(typeof payload.detail === "string" ? payload.detail : "Le document ne peut pas être ouvert.", response.status);
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      if (download) {
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = attachment.file_name || "document.pdf";
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+      } else if (openedWindow) {
+        openedWindow.location.replace(url);
+      } else {
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.target = "_blank";
+        anchor.rel = "noopener noreferrer";
+        anchor.click();
+      }
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (err) {
+      openedWindow?.close();
+      setError(userFacingError(err));
+    }
   };
 
   const confirmPendingRequest = async () => {
@@ -291,7 +853,12 @@ export default function PublicAssistantPage() {
     setRestarting(true);
     setError("");
     try {
-      const session = await createVisitorSession();
+      const session = await createVisitorSession(visitor?.visitor_token);
+      const list = [
+        { conversation_id: session.conversation_id, created_at: new Date().toISOString() },
+        ...conversationList.filter(item => item.conversation_id !== session.conversation_id),
+      ];
+      persistVisitorIdentity(session.visitor_token, session.conversation_id, list);
       pendingRequestRef.current = null;
       setVisitor(session);
       setMessages([]);
@@ -302,6 +869,25 @@ export default function PublicAssistantPage() {
       setError(userFacingError(err));
     } finally {
       setRestarting(false);
+    }
+  };
+
+  const switchConversation = async (conversationId: string) => {
+    if (!visitor || !conversationId || visitor.conversation_id === conversationId || sending) return;
+    setLoading(true);
+    setError("");
+    const nextSession = { conversation_id: conversationId, visitor_token: visitor.visitor_token };
+    try {
+      await loadMessages(nextSession);
+      setVisitor(nextSession);
+      persistVisitorIdentity(visitor.visitor_token, conversationId, conversationList);
+      pendingRequestRef.current = null;
+      setDraft("");
+      if (inputRef.current) inputRef.current.style.height = "auto";
+    } catch (err) {
+      setError(userFacingError(err));
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -329,6 +915,10 @@ export default function PublicAssistantPage() {
         .oria-app-shell { width: 100%; height: 100dvh; min-height: 100svh; display: flex; align-items: stretch; justify-content: stretch; padding: 0; overflow: hidden; }
         .oria-chat-card { width: 100%; height: 100dvh; min-height: 100svh; display: flex; flex-direction: column; overflow: hidden; background: #fff; border: 0; border-radius: 0; box-shadow: none; }
         .oria-business-header { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px clamp(20px, 4vw, 64px); border-bottom: 1px solid #e9e9e7; background: rgba(255,255,255,.98); flex-shrink: 0; }
+        .oria-business-banner { position: relative; display: flex; align-items: flex-end; flex-shrink: 0; width: 100%; height: clamp(112px, 20vh, 190px); overflow: hidden; background-color: #242424; background-position: center; background-size: cover; }
+        .oria-business-banner::before { position: absolute; inset: 0; content: ""; background: linear-gradient(90deg, rgba(0,0,0,.56), rgba(0,0,0,.08) 78%), linear-gradient(0deg, rgba(0,0,0,.24), transparent 65%); }
+        .oria-business-banner-copy { position: relative; z-index: 1; max-width: 100%; padding: 18px clamp(20px, 5vw, 72px); color: #fff; font-size: clamp(18px, 3vw, 28px); font-weight: 760; letter-spacing: -.035em; text-shadow: 0 1px 12px rgba(0,0,0,.25); overflow-wrap: anywhere; }
+        @media (max-width: 640px) { .oria-business-banner { height: 116px; } .oria-business-banner-copy { padding: 14px 20px; } }
         .oria-business-identity { display: flex; align-items: center; gap: 14px; min-width: 0; }
         .oria-avatar { flex: 0 0 48px; width: 48px; height: 48px; display: grid; place-items: center; border-radius: 16px; background: #171717; color: #fff; font-size: 14px; font-weight: 750; letter-spacing: -.04em; }
         .oria-identity-copy { min-width: 0; }
@@ -431,11 +1021,36 @@ export default function PublicAssistantPage() {
                 <span className="oria-status-dot" />
                 <span className="oria-status-label">Assistant disponible</span>
               </div>
-              <button className="oria-icon-button" type="button" onClick={() => void restartConversation()} disabled={!visitor || restarting || sending} aria-label="Recommencer la conversation" title="Recommencer">
-                {restarting ? <LoaderCircle size={15} className="animate-spin" /> : <RefreshCw size={15} />}
+              <select
+                value={visitor?.conversation_id || ""}
+                onChange={event => void switchConversation(event.target.value)}
+                disabled={!visitor || restarting || sending}
+                aria-label="Choisir une conversation précédente"
+                title="Historique des conversations"
+                className="max-w-[138px] rounded-xl border border-neutral-200 bg-white px-2 py-2 text-[11px] text-neutral-700 outline-none sm:max-w-[190px] sm:px-3"
+              >
+                {conversationList.map((item, index) => (
+                  <option key={item.conversation_id} value={item.conversation_id}>
+                    Discussion {conversationList.length - index} · {item.created_at ? new Date(item.created_at).toLocaleDateString("fr-GA") : "Historique"}
+                  </option>
+                ))}
+              </select>
+              <button className="oria-icon-button" type="button" onClick={() => void restartConversation()} disabled={!visitor || restarting || sending} aria-label="Nouvelle conversation" title="Nouvelle conversation">
+                {restarting ? <LoaderCircle size={15} className="animate-spin" /> : <Plus size={15} />}
               </button>
             </div>
           </header>
+
+          {assistant?.banner_url && (
+            <div
+              className="oria-business-banner"
+              role="img"
+              aria-label={`Bannière de ${name}`}
+              style={{ backgroundImage: `url("${assistant.banner_url}")` }}
+            >
+              <div className="oria-business-banner-copy">{name}</div>
+            </div>
+          )}
 
           <section className="oria-conversation" ref={conversationRef} aria-live="polite">
             {loading ? (
@@ -448,6 +1063,170 @@ export default function PublicAssistantPage() {
               </div>
             ) : assistant ? (
               <>
+                {assistant.ticketing_enabled && (
+                  <section className="mx-auto mb-8 w-full max-w-5xl rounded-3xl border border-neutral-200 bg-white p-4 shadow-sm sm:p-6" aria-label="Événements et billetterie">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <span className="grid size-11 place-items-center rounded-2xl bg-neutral-950 text-white"><Ticket size={19} /></span>
+                        <div>
+                          <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-neutral-500">Boutique officielle</p>
+                          <h2 className="text-base font-bold tracking-tight text-neutral-950">Événements & billets</h2>
+                        </div>
+                      </div>
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200 px-3 py-1.5 text-[10px] font-semibold text-neutral-600">
+                        <span className="size-1.5 rounded-full bg-neutral-900" /> Paiement vérifié par le marchand
+                      </span>
+                    </div>
+
+                    {ticketingLoading && ticketEvents.length === 0 ? (
+                      <div className="mt-5 flex items-center gap-2 text-xs text-neutral-500"><LoaderCircle size={15} className="animate-spin" /> Chargement des événements…</div>
+                    ) : ticketEvents.length === 0 ? (
+                      <div className="mt-5 rounded-2xl bg-neutral-50 p-4 text-sm text-neutral-600">
+                        Aucun événement publié n&apos;est actuellement disponible à la vente.
+                      </div>
+                    ) : (
+                      <>
+                        <div className="mt-5 grid gap-3 md:grid-cols-2">
+                          {ticketEvents.map(eventItem => (
+                            <button
+                              key={eventItem.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedTicketEventSlug(eventItem.slug);
+                                setSelectedTicketTypeId(eventItem.ticket_types[0]?.id || "");
+                              }}
+                              aria-pressed={selectedTicketEvent?.slug === eventItem.slug}
+                              className={`rounded-2xl border p-4 text-left transition ${selectedTicketEvent?.slug === eventItem.slug ? "border-neutral-950 bg-neutral-50 shadow-sm" : "border-neutral-200 hover:border-neutral-400"}`}
+                            >
+                              <div className="flex items-start justify-between gap-3">
+                                <h3 className="text-sm font-bold text-neutral-950">{eventItem.title}</h3>
+                                <span className="shrink-0 rounded-full bg-neutral-100 px-2 py-1 text-[9px] font-semibold text-neutral-600">{eventItem.ticket_types.length} catégorie{eventItem.ticket_types.length > 1 ? "s" : ""}</span>
+                              </div>
+                              <p className="mt-2 flex items-center gap-1.5 text-[11px] text-neutral-600"><CalendarDays size={13} /> {new Date(eventItem.starts_at).toLocaleString("fr-GA", { dateStyle: "medium", timeStyle: "short" })}</p>
+                              <p className="mt-1 flex items-center gap-1.5 text-[11px] text-neutral-600"><MapPin size={13} /> {eventItem.venue}</p>
+                              {eventItem.description && <p className="mt-2 line-clamp-2 text-xs leading-5 text-neutral-500">{eventItem.description}</p>}
+                            </button>
+                          ))}
+                        </div>
+
+                        {selectedTicketEvent && (
+                          <form onSubmit={createAssistantTicketOrder} className="mt-5 rounded-2xl border border-neutral-200 p-4 sm:p-5">
+                            <div className="mb-4 flex items-center gap-2 text-sm font-bold text-neutral-950"><Ticket size={16} /> Commander des billets</div>
+                            <div className="grid gap-3 sm:grid-cols-2">
+                              <label className="grid gap-1.5 text-[11px] font-semibold text-neutral-700">
+                                Événement
+                                <select value={selectedTicketEvent.slug} onChange={event => {
+                                  const nextEvent = ticketEvents.find(item => item.slug === event.target.value);
+                                  setSelectedTicketEventSlug(event.target.value);
+                                  setSelectedTicketTypeId(nextEvent?.ticket_types[0]?.id || "");
+                                }} className="h-11 rounded-xl border border-neutral-200 bg-white px-3 text-sm outline-none focus:border-neutral-500">
+                                  {ticketEvents.map(eventItem => <option key={eventItem.id} value={eventItem.slug}>{eventItem.title}</option>)}
+                                </select>
+                              </label>
+                              <label className="grid gap-1.5 text-[11px] font-semibold text-neutral-700">
+                                Catégorie de billet
+                                <select value={selectedTicketType?.id || ""} onChange={event => setSelectedTicketTypeId(event.target.value)} className="h-11 rounded-xl border border-neutral-200 bg-white px-3 text-sm outline-none focus:border-neutral-500" required>
+                                  {selectedTicketEvent.ticket_types.map(ticketType => <option key={ticketType.id} value={ticketType.id} disabled={ticketType.available < 1}>{ticketType.name} · {new Intl.NumberFormat("fr-GA").format(ticketType.unit_price)} {selectedTicketEvent.currency} · {ticketType.available} dispo.</option>)}
+                                </select>
+                              </label>
+                              <label className="grid gap-1.5 text-[11px] font-semibold text-neutral-700">
+                                Quantité
+                                <input type="number" min={1} max={Math.min(8, selectedTicketType?.available || 1)} value={ticketQuantity} onChange={event => setTicketQuantity(Math.max(1, Math.min(8, Number(event.target.value) || 1)))} className="h-11 rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-neutral-500" />
+                              </label>
+                              <label className="grid gap-1.5 text-[11px] font-semibold text-neutral-700">
+                                Moyen de paiement
+                                <select value={ticketPaymentMethod} onChange={event => setTicketPaymentMethod(event.target.value as "airtel_money" | "moov_money")} className="h-11 rounded-xl border border-neutral-200 bg-white px-3 text-sm outline-none focus:border-neutral-500">
+                                  <option value="airtel_money">Airtel Money</option>
+                                  <option value="moov_money">Moov Money</option>
+                                </select>
+                              </label>
+                              <label className="grid gap-1.5 text-[11px] font-semibold text-neutral-700">
+                                Nom complet
+                                <input value={ticketBuyerName} onChange={event => setTicketBuyerName(event.target.value)} maxLength={160} required autoComplete="name" placeholder="Ex. Jean Moussavou" className="h-11 rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-neutral-500" />
+                              </label>
+                              <label className="grid gap-1.5 text-[11px] font-semibold text-neutral-700">
+                                Téléphone avec indicatif
+                                <input value={ticketBuyerPhone} onChange={event => setTicketBuyerPhone(event.target.value)} minLength={9} maxLength={16} required autoComplete="tel" placeholder="+241 06 00 00 00" className="h-11 rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-neutral-500" />
+                              </label>
+                              <label className="grid gap-1.5 text-[11px] font-semibold text-neutral-700 sm:col-span-2">
+                                E-mail (facultatif)
+                                <input type="email" value={ticketBuyerEmail} onChange={event => setTicketBuyerEmail(event.target.value)} maxLength={320} autoComplete="email" placeholder="vous@exemple.com" className="h-11 rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-neutral-500" />
+                              </label>
+                            </div>
+                            {selectedTicketType && (
+                              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-neutral-50 p-3">
+                                <div>
+                                  <p className="text-[10px] font-medium text-neutral-500">Total estimé</p>
+                                  <p className="text-lg font-bold text-neutral-950">{new Intl.NumberFormat("fr-GA").format(selectedTicketType.unit_price * ticketQuantity)} {selectedTicketEvent.currency}</p>
+                                </div>
+                                <p className="text-[10px] text-neutral-500">{selectedTicketType.available} place{selectedTicketType.available > 1 ? "s" : ""} disponible{selectedTicketType.available > 1 ? "s" : ""}</p>
+                              </div>
+                            )}
+                            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                              <p className="max-w-lg text-[10px] leading-4 text-neutral-500">La commande réserve temporairement vos places. Le montant est calculé par ORIA à partir du tarif officiel.</p>
+                              <button type="submit" disabled={!visitor || creatingTicketOrder || !selectedTicketType || selectedTicketType.available < 1 || !ticketBuyerName.trim() || !ticketBuyerPhone.trim()} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-neutral-950 px-5 text-xs font-bold text-white transition hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-40">
+                                {creatingTicketOrder ? <LoaderCircle size={14} className="animate-spin" /> : <Wallet size={14} />}
+                                {creatingTicketOrder ? "Création…" : "Commander"}
+                              </button>
+                            </div>
+                            <div className="mt-4 rounded-xl border border-neutral-200 p-3 text-[11px] leading-5 text-neutral-600">
+                              <strong className="text-neutral-900">Paiement :</strong>
+                              {ticketPaymentMethod === "airtel_money" ? selectedTicketEvent.airtel_money_number ? ` Airtel Money au ${selectedTicketEvent.airtel_money_number}.` : " Airtel Money n'est pas configuré pour cet événement." : selectedTicketEvent.moov_money_number ? ` Moov Money au ${selectedTicketEvent.moov_money_number}.` : " Moov Money n'est pas configuré pour cet événement."}
+                              {selectedTicketEvent.payment_instructions && <p className="mt-1 whitespace-pre-wrap">{selectedTicketEvent.payment_instructions}</p>}
+                            </div>
+                          </form>
+                        )}
+                      </>
+                    )}
+
+                    {ticketOrders.length > 0 && (
+                      <div className="mt-6">
+                        <h3 className="mb-3 text-xs font-bold uppercase tracking-[0.14em] text-neutral-500">Mes commandes de billets</h3>
+                        <div className="grid gap-3">
+                          {ticketOrders.map(order => (
+                            <div key={order.order_id} className="rounded-2xl border border-neutral-200 p-4">
+                              <div className="flex flex-wrap items-start justify-between gap-3">
+                                <div>
+                                  <p className="text-sm font-bold text-neutral-950">{order.event_title}</p>
+                                  <p className="mt-1 text-[11px] text-neutral-600">{order.ticket_type_name} · {order.quantity} billet{order.quantity > 1 ? "s" : ""} · Réf. {order.reference}</p>
+                                </div>
+                                <div className="text-right">
+                                  <p className="text-sm font-bold text-neutral-950">{new Intl.NumberFormat("fr-GA").format(order.total_amount)} {order.currency}</p>
+                                  <p className="mt-1 text-[10px] font-semibold text-neutral-600">{order.payment_status === "paid" ? "Paiement validé" : order.payment_status === "payment_submitted" ? "Référence transmise · vérification en cours" : order.payment_status === "rejected" ? "Paiement refusé" : order.payment_status === "expired" ? "Réservation expirée" : order.payment_status === "cancelled" ? "Commande annulée" : "En attente de paiement"}</p>
+                                </div>
+                              </div>
+                              {(order.payment_status === "pending_payment" || order.payment_status === "rejected") && (
+                                <div className="mt-3 rounded-xl bg-neutral-50 p-3 text-[11px] leading-5 text-neutral-600">
+                                  <strong className="text-neutral-900">À régler :</strong>{" "}
+                                  {order.payment_method === "airtel_money" ? "Airtel Money · " + (order.airtel_money_number || "numéro non configuré") : "Moov Money · " + (order.moov_money_number || "numéro non configuré")}
+                                  {order.payment_instructions && <p className="mt-1 whitespace-pre-wrap">{order.payment_instructions}</p>}
+                                </div>
+                              )}
+                              {order.payment_status === "paid" && !order.document && <p className="mt-3 rounded-xl bg-neutral-50 p-3 text-[11px] leading-5 text-neutral-600">Paiement confirmé. La livraison du PDF dans cette conversation est en cours de synchronisation ; actualisez dans quelques instants.</p>}
+                              {order.document && <p className="mt-3 text-[11px] text-neutral-600">Le PDF du billet est disponible dans l&apos;historique de cette conversation, ci-dessous ou plus haut.</p>}
+                              {(order.payment_status === "pending_payment" || order.payment_status === "rejected") && (
+                                <form onSubmit={event => { event.preventDefault(); void submitAssistantTicketPayment(order); }} className="mt-3 rounded-xl bg-neutral-50 p-3">
+                                  <p className="text-[11px] font-semibold text-neutral-800">Après votre transfert {order.payment_method === "airtel_money" ? "Airtel Money" : "Moov Money"}, saisissez la référence de transaction.</p>
+                                  <input value={paymentReferenceDrafts[order.order_id] || ""} onChange={event => setPaymentReferenceDrafts(current => ({ ...current, [order.order_id]: event.target.value }))} minLength={3} maxLength={120} required placeholder="Référence de paiement" className="mt-2 h-10 w-full rounded-xl border border-neutral-200 bg-white px-3 text-xs outline-none focus:border-neutral-500" />
+                                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                                    <p className="text-[10px] text-neutral-500">Le marchand doit contrôler l&apos;encaissement. La saisie de la référence ne confirme pas le paiement.</p>
+                                    <button type="submit" disabled={submittingPaymentOrderId === order.order_id || !paymentReferenceDrafts[order.order_id]?.trim()} className="inline-flex h-9 items-center gap-2 rounded-lg bg-neutral-950 px-3 text-[10px] font-semibold text-white disabled:opacity-40">
+                                      {submittingPaymentOrderId === order.order_id && <LoaderCircle size={12} className="animate-spin" />}
+                                      Envoyer la référence
+                                    </button>
+                                  </div>
+                                </form>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {ticketingNotice && <p className="mt-4 rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-[11px] leading-5 text-neutral-700" role="status">{ticketingNotice}</p>}
+                    {ticketingError && <p className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-[11px] leading-5 text-red-800" role="alert">{ticketingError}</p>}
+                    <p className="mt-4 text-[10px] leading-4 text-neutral-500">Les billets avec QR code sont générés uniquement après vérification manuelle du paiement par le marchand. La commande et les places sont gérées par ORIA Commerce.</p>
+                  </section>
+                )}
                 {messages.length === 0 && (
                   <>
                     <div className="oria-welcome-block">
@@ -477,8 +1256,33 @@ export default function PublicAssistantPage() {
                     <div key={message.id} className={`oria-message-row ${message.role === "user" ? "user" : ""}`}>
                       {message.role !== "user" && <div className="oria-mini-avatar" aria-hidden="true">{initials}</div>}
                       <div className="oria-message-content">
-                        <div className="oria-message-meta">{message.role === "user" ? "Vous · à l'instant" : `${assistant.name} · à l'instant`}</div>
+                        <div className="oria-message-meta">{message.role === "user" || message.sender_type === "visitor" ? "Vous · à l'instant" : message.sender_type === "owner" ? "Équipe · à l'instant" : `${assistant.name} · à l'instant`}</div>
                         <div className="oria-bubble oria-bubble-markdown"><OriaRichMessage content={message.content} language="fr" /></div>
+                        {message.attachments?.map(attachment => (
+                          <div key={attachment.id} className="mt-2 rounded-xl border border-neutral-200 bg-white p-3 text-neutral-900 shadow-sm">
+                            <div className="flex items-center gap-2">
+                              <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-red-50 text-red-700"><FileText size={18} /></span>
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-xs font-semibold">{attachment.title}</p>
+                                <p className="mt-0.5 truncate text-[10px] text-neutral-500">{attachment.file_name} · PDF</p>
+                              </div>
+                            </div>
+                            <div className="mt-3 flex flex-wrap gap-2">
+                              <button type="button" onClick={() => void openDocument(attachment)} className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-2 text-[11px] font-semibold hover:bg-neutral-50">
+                                <Eye size={13} /> Consulter
+                              </button>
+                              <button type="button" onClick={() => void openDocument(attachment, true)} className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-900 px-3 py-2 text-[11px] font-semibold text-white hover:bg-neutral-700">
+                                <Download size={13} /> Télécharger
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                        <div className="mt-1 flex justify-end">
+                          <button type="button" onClick={() => void copyMessage(message)} className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-900" aria-label={copiedMessageId === message.id ? "Message copié" : "Copier le message"} title="Copier le message">
+                            {copiedMessageId === message.id ? <Check size={12} /> : <Copy size={12} />}
+                            {copiedMessageId === message.id ? "Copié" : "Copier"}
+                          </button>
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -494,6 +1298,7 @@ export default function PublicAssistantPage() {
                         {Object.entries(pendingRequest.details || {}).map(([key, value]) => <p key={key}><strong>{key} :</strong> {value}</p>)}
                       </div>
                       <p className="mt-3 text-xs leading-5 text-neutral-600">En cliquant sur le bouton ci-dessous, vous autorisez la communication de ces informations à l&apos;entreprise afin qu&apos;elle puisse vous recontacter. ORIA ne réalise pas l&apos;opération demandée.</p>
+                      <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950"><strong>Important :</strong> {assistant.ticketing_enabled ? "Cette demande de recontact ne constitue pas une commande de billet et ne réserve aucune place. Pour acheter vos billets, utilisez la billetterie de cette page. Le paiement d'une commande de billets doit être vérifié par le marchand avant l'émission des QR codes." : "Votre ticket ou votre reçu ne sera pas généré ni livré automatiquement. Le marchand doit d'abord vérifier et valider votre demande ou votre paiement. Vous serez informé dans cette boutique dès que le document sera publié et prêt à être consulté ou téléchargé."}</p>
                       <div className="mt-4 flex flex-wrap gap-2">
                         <button type="button" onClick={() => void confirmPendingRequest()} disabled={confirmingRequest} className="rounded-xl bg-neutral-900 px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-50">{confirmingRequest ? "Traitement…" : "Transmettre"}</button>
                         <button type="button" onClick={() => void cancelPendingRequest()} disabled={confirmingRequest} className="rounded-xl border border-neutral-300 px-4 py-2.5 text-xs font-semibold text-neutral-700 disabled:opacity-50">Ne pas transmettre</button>
@@ -519,6 +1324,175 @@ export default function PublicAssistantPage() {
             <>
               {error && <div className="oria-error" role="alert">{error}</div>}
               <div className="oria-composer-wrap">
+                {assistant.ticketing_enabled && visitor && (
+                  <section className="mx-auto mb-3 w-full max-w-[1100px] rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-3" aria-label="Récupération de la fiche client">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-semibold text-neutral-800">Retrouver ma fiche sur un autre appareil</p>
+                        <p className="mt-0.5 text-[10px] leading-4 text-neutral-500">Créez un code depuis un appareil déjà reconnu, puis saisissez-le ici sur le nouvel appareil.</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIdentityRecoveryOpen(value => !value);
+                          setIdentityRecoveryError("");
+                          setIdentityRecoveryNotice("");
+                        }}
+                        className="shrink-0 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-[10px] font-semibold text-neutral-700 hover:bg-neutral-100"
+                      >
+                        {identityRecoveryOpen ? "Fermer" : "Récupérer ma fiche"}
+                      </button>
+                    </div>
+                    {identityRecoveryOpen && (
+                      <div className="mt-3 border-t border-neutral-200 pt-3">
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void createIdentityRecoveryCode()}
+                            disabled={identityRecoveryBusy}
+                            className="rounded-lg bg-neutral-950 px-3 py-2 text-[10px] font-semibold text-white disabled:opacity-50"
+                          >
+                            {identityRecoveryBusy && identityRecoveryMode !== "verify" ? "Création…" : "Créer un code sur cet appareil"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIdentityRecoveryMode("verify");
+                              setIdentityRecoveryError("");
+                              setIdentityRecoveryNotice("");
+                            }}
+                            disabled={identityRecoveryBusy}
+                            className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-[10px] font-semibold text-neutral-700 disabled:opacity-50"
+                          >
+                            J&apos;ai déjà un code
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIdentityRecoveryMode("email");
+                              setIdentityRecoveryError("");
+                              setIdentityRecoveryNotice("");
+                              setIdentityRecoveryEmailChallengeId("");
+                              setIdentityRecoveryEmailCode("");
+                            }}
+                            disabled={identityRecoveryBusy}
+                            className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-[10px] font-semibold text-neutral-700 disabled:opacity-50"
+                          >
+                            J&apos;ai perdu mon ancien appareil
+                          </button>
+                        </div>
+                        {identityRecoveryMode === "created" && identityRecoveryBundle && (
+                          <div className="mt-3 rounded-lg border border-neutral-200 bg-white p-3">
+                            <p className="text-[10px] leading-4 text-neutral-600">Votre code de récupération (valable 15 minutes) :</p>
+                            <p className="mt-2 break-all rounded-lg bg-neutral-100 p-3 font-mono text-[11px] font-semibold text-neutral-950">{identityRecoveryBundle}</p>
+                            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                              <p className="text-[10px] text-neutral-500">{identityRecoveryExpiresAt ? `Expire le ${new Date(identityRecoveryExpiresAt).toLocaleString("fr-GA")}` : "Code temporaire"}</p>
+                              <button type="button" onClick={() => void copyIdentityRecoveryCode()} className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-2 text-[10px] font-semibold text-neutral-700 hover:bg-neutral-50">
+                                {identityRecoveryCopied ? <Check size={12} /> : <Copy size={12} />}
+                                {identityRecoveryCopied ? "Copié" : "Copier le code"}
+                              </button>
+                            </div>
+                            <p className="mt-2 text-[10px] leading-4 text-amber-800">Ne partagez ce code avec personne. Toute personne qui le possède peut tenter de rattacher une session à cette fiche jusqu&apos;à son expiration.</p>
+                          </div>
+                        )}
+                        {identityRecoveryMode === "verify" && (
+                          <form
+                            onSubmit={event => { event.preventDefault(); void verifyIdentityRecoveryCode(); }}
+                            className="mt-3 flex flex-col gap-2 sm:flex-row"
+                          >
+                            <input
+                              value={identityRecoveryInput}
+                              onChange={event => setIdentityRecoveryInput(event.target.value)}
+                              maxLength={180}
+                              autoComplete="off"
+                              spellCheck={false}
+                              placeholder="Collez votre code complet ici"
+                              aria-label="Code complet de récupération"
+                              className="h-10 min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-3 text-[11px] outline-none focus:border-neutral-500"
+                            />
+                            <button type="submit" disabled={identityRecoveryBusy || !identityRecoveryInput.trim()} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-neutral-950 px-4 text-[10px] font-semibold text-white disabled:opacity-50">
+                              {identityRecoveryBusy ? <LoaderCircle size={12} className="animate-spin" /> : null}
+                              Vérifier et retrouver ma fiche
+                            </button>
+                          </form>
+                        )}
+                        {identityRecoveryMode === "email" && (
+                          <div className="mt-3 rounded-lg border border-neutral-200 bg-white p-3">
+                            {!identityRecoveryEmailChallengeId ? (
+                              <form onSubmit={event => { event.preventDefault(); void startEmailIdentityRecovery(); }} className="flex flex-col gap-2 sm:flex-row">
+                                <input
+                                  type="email"
+                                  value={identityRecoveryEmailInput}
+                                  onChange={event => setIdentityRecoveryEmailInput(event.target.value)}
+                                  maxLength={254}
+                                  autoComplete="email"
+                                  required
+                                  placeholder="Adresse e-mail utilisée auparavant"
+                                  aria-label="Adresse e-mail de récupération"
+                                  className="h-10 min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-3 text-[11px] outline-none focus:border-neutral-500"
+                                />
+                                <button type="submit" disabled={identityRecoveryBusy || !identityRecoveryEmailInput.trim()} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-neutral-950 px-4 text-[10px] font-semibold text-white disabled:opacity-50">
+                                  {identityRecoveryBusy ? <LoaderCircle size={12} className="animate-spin" /> : null}
+                                  Envoyer un code
+                                </button>
+                              </form>
+                            ) : (
+                              <form onSubmit={event => { event.preventDefault(); void verifyEmailIdentityRecovery(); }} className="flex flex-col gap-2 sm:flex-row">
+                                <input
+                                  inputMode="numeric"
+                                  type="text"
+                                  value={identityRecoveryEmailCode}
+                                  onChange={event => setIdentityRecoveryEmailCode(event.target.value.replace(/[^0-9]/g, "").slice(0, 8))}
+                                  maxLength={8}
+                                  autoComplete="one-time-code"
+                                  required
+                                  placeholder="Code reçu par e-mail · 8 chiffres"
+                                  aria-label="Code de récupération reçu par e-mail"
+                                  className="h-10 min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-3 font-mono text-[12px] tracking-[0.2em] outline-none focus:border-neutral-500"
+                                />
+                                <button type="submit" disabled={identityRecoveryBusy || identityRecoveryEmailCode.length !== 8} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-neutral-950 px-4 text-[10px] font-semibold text-white disabled:opacity-50">
+                                  {identityRecoveryBusy ? <LoaderCircle size={12} className="animate-spin" /> : null}
+                                  Vérifier le code
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setIdentityRecoveryEmailChallengeId("");
+                                    setIdentityRecoveryEmailCode("");
+                                    setIdentityRecoveryNotice("");
+                                    setIdentityRecoveryError("");
+                                  }}
+                                  disabled={identityRecoveryBusy}
+                                  className="h-10 rounded-lg border border-neutral-200 px-3 text-[10px] font-semibold text-neutral-700 disabled:opacity-50"
+                                >
+                                  Changer d&apos;adresse
+                                </button>
+                              </form>
+                            )}
+                            <p className="mt-2 text-[10px] leading-4 text-neutral-500">Un code ne sera envoyé que si cette adresse figure déjà dans votre fiche client. Il expire après 10 minutes. Vérifiez aussi vos courriers indésirables.</p>
+                          </div>
+                        )}
+                        {identityRecoveryNotice && <p className="mt-2 text-[10px] leading-4 text-neutral-600" role="status">{identityRecoveryNotice}</p>}
+                        {identityRecoveryError && <p className="mt-2 text-[10px] leading-4 text-red-700" role="alert">{identityRecoveryError}</p>}
+                      </div>
+                    )}
+                  </section>
+                )}
+                {assistant.visitor_push_public_key && visitor && (
+                  <div className="mx-auto mb-2 flex max-w-[1100px] flex-wrap items-center justify-between gap-2">
+                    <p className="text-[11px] leading-5 text-neutral-500">
+                      {visitorPushNotice || "Recevez une notification lorsque l'entreprise vous répond ou met un document à disposition."}
+                    </p>
+                    <button type="button" onClick={() => void enableVisitorPush()} disabled={visitorPushBusy || visitorPushEnabled} className="shrink-0 rounded-lg border border-neutral-200 px-3 py-2 text-[11px] font-semibold text-neutral-700 transition hover:bg-neutral-50 disabled:opacity-50">
+                      {visitorPushBusy ? "Activation…" : visitorPushEnabled ? "Notifications activées" : "Activer les notifications"}
+                    </button>
+                  </div>
+                )}
+                {humanTakeoverActive && (
+                  <div className="mb-2 rounded-xl border border-border bg-surface-secondary px-3 py-2 text-xs leading-5 text-muted">
+                    Un membre de l&apos;équipe a pris la main. Vous pouvez continuer à écrire ici ; vos messages lui seront transmis directement.
+                  </div>
+                )}
                 <form className="oria-composer" onSubmit={submit}>
                   <textarea
                     ref={inputRef}
@@ -529,7 +1503,7 @@ export default function PublicAssistantPage() {
                       event.currentTarget.style.height = `${Math.min(event.currentTarget.scrollHeight, 130)}px`;
                     }}
                     onKeyDown={(event) => {
-                      if (event.key === "Enter" && !event.shiftKey) {
+                      if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
                         event.preventDefault();
                         event.currentTarget.form?.requestSubmit();
                       }
@@ -545,8 +1519,8 @@ export default function PublicAssistantPage() {
                   </button>
                 </form>
                 <div className="oria-composer-hint">
-                  <span>{pendingRequest ? "Confirmez ou annulez la demande ci-dessus." : "Entrée pour envoyer · Maj + Entrée pour une nouvelle ligne"}</span>
-                  <span className="oria-privacy"><LockKeyhole size={11} /> Session temporaire</span>
+                  <span>{pendingRequest ? "Confirmez ou annulez la demande ci-dessus." : "Entrée pour revenir à la ligne · Ctrl + Entrée pour envoyer"}</span>
+                  <span className="oria-privacy"><LockKeyhole size={11} /> Historique privé de cette boutique</span>
                 </div>
               </div>
               <footer className="oria-footer">

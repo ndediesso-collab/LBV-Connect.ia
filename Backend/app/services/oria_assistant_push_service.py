@@ -229,6 +229,135 @@ def dispatch_batch(db: Any, batch_size: int = 20) -> dict[str, int]:
         except Exception:
             logger.exception("ORIA Assistant Push finalization failed; lease will expire")
 
+    try:
+        dispatch_customer_notifications_batch(db, batch_size=20)
+    except Exception:
+        # C6 notifications are additive and must never block the existing Assistant Push queue.
+        logger.exception("ORIA Assistant C6 notifications could not be dispatched")
+
+    return outcome
+
+
+def dispatch_customer_notifications_batch(db: Any, batch_size: int = 20) -> dict[str, int]:
+    """Deliver C6 owner/client notifications through the existing VAPID configuration."""
+    if not worker_ready():
+        return {"claimed": 0, "sent": 0, "retry": 0, "skipped": 0, "failed": 0, "disabled": 1}
+
+    from pywebpush import webpush, WebPushException
+
+    claimed = _rpc_data(db, "oria_assistant_customer_notifications_claim_v1", {
+        "p_limit": max(1, min(int(batch_size), 50)),
+    }).get("events", [])
+    if not isinstance(claimed, list):
+        claimed = []
+    outcome = {"claimed": len(claimed), "sent": 0, "retry": 0, "skipped": 0, "failed": 0}
+
+    for event in claimed:
+        if not isinstance(event, dict):
+            continue
+        event_id = str(event.get("id") or "")
+        lease_token = str(event.get("lease_token") or "")
+        recipient_type = str(event.get("recipient_type") or "")
+        decision = "retry"
+        error = "customer_push_delivery_unknown"
+        retry_after = _retry_iso(int(event.get("attempt_count") or 1))
+        devices: list[dict[str, Any]] = []
+        transient_error = False
+        permanent_error = False
+        delivered = 0
+        try:
+            if recipient_type == "owner":
+                owner = str(event.get("owner_user_id") or "")
+                prefs = (db.table("oria_assistant_push_preferences")
+                         .select("owner_user_id")
+                         .eq("owner_user_id", owner)
+                         .eq("push_enabled", True)
+                         .limit(1).execute().data or [])
+                if prefs:
+                    devices = (db.table("oria_collab_push_devices_p16")
+                               .select("id,endpoint,p256dh,auth_key")
+                               .eq("user_id", owner).execute().data or [])
+            elif recipient_type == "visitor":
+                devices = (db.table("oria_assistant_visitor_push_subscriptions")
+                           .select("id,endpoint,p256dh,auth_key")
+                           .eq("assistant_id", str(event.get("assistant_id") or ""))
+                           .eq("conversation_id", str(event.get("conversation_id") or ""))
+                           .eq("visitor_token_sha256", str(event.get("visitor_token_sha256") or ""))
+                           .execute().data or [])
+            else:
+                decision, error = "failed", "unknown_notification_recipient"
+                devices = []
+
+            if not devices and decision == "retry":
+                decision, error = "skipped", "no_enabled_push_subscription"
+
+            for device in devices:
+                try:
+                    payload = {
+                        "title": str(event.get("title") or "ORIA Assistant")[:100],
+                        "body": str(event.get("body") or "Une notification ORIA vous attend.")[:220],
+                        "url": str(event.get("url") or "/assistant/inbox"),
+                        "tag": str(event.get("tag") or "oria-assistant-message")[:110],
+                    }
+                    webpush(
+                        subscription_info={
+                            "endpoint": device["endpoint"],
+                            "keys": {"p256dh": device["p256dh"], "auth": device["auth_key"]},
+                        },
+                        data=json.dumps(payload, ensure_ascii=False),
+                        vapid_private_key=os.environ["ORIA_COLLAB_VAPID_PRIVATE_KEY"],
+                        vapid_claims={"sub": os.environ["ORIA_COLLAB_VAPID_SUBJECT"]},
+                        ttl=600,
+                    )
+                    delivered += 1
+                except WebPushException as exc:
+                    status = getattr(getattr(exc, "response", None), "status_code", None)
+                    if status in (404, 410):
+                        try:
+                            table = (
+                                "oria_assistant_visitor_push_subscriptions"
+                                if recipient_type == "visitor"
+                                else "oria_collab_push_devices_p16"
+                            )
+                            db.table(table).delete().eq("id", device["id"]).execute()
+                        except Exception:
+                            logger.exception("ORIA Assistant C6 expired push subscription cleanup failed")
+                        permanent_error = True
+                        error = f"webpush_{status}"
+                    elif status in (400, 401, 403):
+                        permanent_error = True
+                        error = f"webpush_{status}"
+                    else:
+                        transient_error = True
+                        error = f"webpush_{status or 'failed'}"
+                except Exception as exc:
+                    transient_error = True
+                    error = type(exc).__name__[:100]
+                    logger.exception("ORIA Assistant C6 push delivery failed")
+
+            if delivered:
+                decision, error = "sent", ""
+            elif transient_error:
+                decision = "retry"
+            elif permanent_error:
+                decision = "failed"
+        except Exception as exc:
+            decision, error = "retry", type(exc).__name__[:100]
+            logger.exception("ORIA Assistant C6 notification batch item failed")
+
+        try:
+            final = _rpc_data(db, "oria_assistant_customer_notifications_finish_v1", {
+                "p_event_id": event_id,
+                "p_lease_token": lease_token,
+                "p_outcome": decision,
+                "p_error": error[:180] if error else None,
+                "p_retry_after": retry_after if decision == "retry" else None,
+            })
+            if final.get("success"):
+                outcome[decision] += 1
+        except Exception:
+            logger.exception("ORIA Assistant C6 notification finalization failed; lease will expire")
+
     return outcome
 
 

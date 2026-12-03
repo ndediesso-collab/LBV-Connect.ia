@@ -12,6 +12,10 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.supabase import supabase
+from app.services.oria_commerce_assistant_documents_service import (
+    AssistantDocumentError,
+    OriaCommerceAssistantDocumentsService,
+)
 from app.services.oria_commerce_service import (
     CommerceAuthenticationError,
     CommerceError,
@@ -30,6 +34,7 @@ logger = logging.getLogger("oria.commerce.ticketing")
 router = APIRouter(prefix="/commerce", tags=["ORIA Commerce Ticketing"])
 public_router = APIRouter(prefix="/public/commerce", tags=["ORIA Public Ticketing"])
 ticketing_service = OriaCommerceTicketingService(supabase)
+assistant_documents_service = OriaCommerceAssistantDocumentsService(supabase)
 
 
 def authenticated_user(
@@ -83,6 +88,27 @@ def _deliver_ticket_to_whatsapp(user_id: str, event_id: str, order_id: str) -> d
         # turn that successful owner action into an HTTP 500 or undo the tickets.
         logger.exception("Unexpected WhatsApp ticket delivery error (order_id=%s)", order_id)
         return {"status": "failed", "detail": "Le paiement est confirmé, mais la livraison WhatsApp a échoué."}
+
+
+def _deliver_ticket_to_assistant(user_id: str, event_id: str, order_id: str) -> dict:
+    """Generate the C3 QR PDF and publish it privately in the buyer's Assistant chat."""
+    try:
+        payload = ticketing_service.get_order_for_manager(user_id, event_id, order_id)
+        order = payload.get("order") or {}
+        if order.get("payment_status") != "paid" or order.get("source") != "assistant":
+            return {"status": "not_ready", "detail": "Cette commande n'est pas une commande Assistant payée."}
+        return assistant_documents_service.publish_ticket_order_pdf(
+            user_id, event_id, order_id, payload,
+        )
+    except AssistantDocumentError as exc:
+        logger.warning("Assistant ticket publication failed (order_id=%s, status=%s)", order_id, exc.status_code)
+        return {"status": "failed", "detail": exc.detail}
+    except CommerceError as exc:
+        logger.warning("Assistant ticket order lookup failed (order_id=%s, status=%s)", order_id, exc.status_code)
+        return {"status": "failed", "detail": "Impossible de récupérer les billets C3 pour cette commande."}
+    except Exception:
+        logger.exception("Unexpected Assistant ticket publication error (order_id=%s)", order_id)
+        return {"status": "failed", "detail": "Le paiement est confirmé, mais la livraison dans la boutique a échoué."}
 
 
 class EventBody(BaseModel):
@@ -250,14 +276,20 @@ def validate_order_payment(
         body.payment_reference, body.note,
     )
     result = {"order": order}
-    result["delivery"] = (
-        {"status": "already_paid", "detail": "La commande était déjà payée ; aucun nouvel envoi automatique n'a été lancé."}
-        if was_paid else _deliver_ticket_to_whatsapp(user_id, str(event_id), str(order_id))
-    )
-    result["whatsapp_url"] = ticketing_service.whatsapp_confirmation_url(
-        order.get("buyer_phone", ""), order.get("event_title", "votre événement"),
-        order.get("reference", ""), int(order.get("total_amount", 0)), order.get("currency", "XAF"),
-    )
+    source = str((previous.get("order") or {}).get("source") or order.get("source") or "")
+    if source == "assistant":
+        # Idempotent publication allows recovery after a transient Storage issue
+        # without sending a duplicate PDF or generating a second set of QR codes.
+        result["delivery"] = _deliver_ticket_to_assistant(user_id, str(event_id), str(order_id))
+    else:
+        result["delivery"] = (
+            {"status": "already_paid", "detail": "La commande était déjà payée ; aucun nouvel envoi automatique n'a été lancé."}
+            if was_paid else _deliver_ticket_to_whatsapp(user_id, str(event_id), str(order_id))
+        )
+        result["whatsapp_url"] = ticketing_service.whatsapp_confirmation_url(
+            order.get("buyer_phone", ""), order.get("event_title", "votre événement"),
+            order.get("reference", ""), int(order.get("total_amount", 0)), order.get("currency", "XAF"),
+        )
     return result
 
 
@@ -269,9 +301,15 @@ def retry_ticket_delivery(
 ):
     """Explicit retry if Meta temporarily rejected the initial document delivery."""
     payload = _run(ticketing_service.get_order_for_manager, user_id, str(event_id), str(order_id))
-    if (payload.get("order") or {}).get("payment_status") != "paid":
+    order = payload.get("order") or {}
+    if order.get("payment_status") != "paid":
         raise HTTPException(409, "Le billet ne peut être envoyé qu'après validation du paiement.")
-    return {"delivery": _deliver_ticket_to_whatsapp(user_id, str(event_id), str(order_id))}
+    delivery = (
+        _deliver_ticket_to_assistant(user_id, str(event_id), str(order_id))
+        if order.get("source") == "assistant"
+        else _deliver_ticket_to_whatsapp(user_id, str(event_id), str(order_id))
+    )
+    return {"delivery": delivery}
 
 
 @router.post("/events/{event_id}/orders/{order_id}/reject-payment")

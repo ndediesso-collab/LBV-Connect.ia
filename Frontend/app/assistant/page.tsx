@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { Archive, BellRing, Bot, Check, Copy, ExternalLink, LoaderCircle, Plus, RotateCcw, RotateCw, Save, Smartphone } from "lucide-react";
+import { Archive, BellRing, Bot, Check, Copy, ExternalLink, ImagePlus, LoaderCircle, Plus, RotateCcw, RotateCw, Save, Smartphone, Trash2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
@@ -13,6 +13,7 @@ type Assistant = {
   instructions: string;
   welcome_message: string;
   business_name: string | null;
+  commerce_business_id?: string | null;
   business_email: string | null;
   business_phone: string | null;
   whatsapp_number: string | null;
@@ -22,8 +23,19 @@ type Assistant = {
   is_public: boolean;
   created_at: string;
   archived_at?: string | null;
+  banner_url?: string | null;
 };
+type CommerceBusiness = {
+  id: string;
+  name: string;
+  currency: string;
+  country_code: string;
+  owner_user_id?: string;
+  member_role?: string;
+};
+
 type Editor = Pick<Assistant, "name" | "description" | "instructions" | "welcome_message" | "is_public"> & {
+  commerce_business_id: string;
   business_name: string;
   business_email: string;
   business_phone: string;
@@ -45,6 +57,7 @@ const emptyEditor: Editor = {
   description: "",
   instructions: "Tu es un assistant utile, précis et professionnel. Tu aides les utilisateurs dans le domaine que je t'ai confié.",
   welcome_message: "Bonjour ! Comment puis-je vous aider ?",
+  commerce_business_id: "",
   business_name: "",
   business_email: "",
   business_phone: "",
@@ -56,6 +69,8 @@ const emptyEditor: Editor = {
 export default function AssistantWorkspacePage() {
   const supabase = useMemo(() => createClient(), []);
   const [assistants, setAssistants] = useState<Assistant[]>([]);
+  const [commerceBusinesses, setCommerceBusinesses] = useState<CommerceBusiness[]>([]);
+  const [commerceBusinessError, setCommerceBusinessError] = useState("");
   const [archivedAssistants, setArchivedAssistants] = useState<Assistant[]>([]);
   const [archivedLoading, setArchivedLoading] = useState(false);
   const [archiveError, setArchiveError] = useState("");
@@ -71,12 +86,16 @@ export default function AssistantWorkspacePage() {
   const [pushBusy, setPushBusy] = useState(false);
   const [pushNotice, setPushNotice] = useState("");
   const [pushError, setPushError] = useState("");
+  const [bannerBusy, setBannerBusy] = useState(false);
+  const [bannerError, setBannerError] = useState("");
+  const [bannerNotice, setBannerNotice] = useState("");
 
   const api = useCallback(async (path: string, init: RequestInit = {}) => {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session?.user?.id || !session.access_token) throw new Error("Session ORIA expirée. Reconnecte-toi.");
     const headers = new Headers(init.headers);
-    headers.set("Content-Type", "application/json");
+    const isBinaryBody = typeof Blob !== "undefined" && init.body instanceof Blob;
+    if (init.body && !isBinaryBody && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
     headers.set("user-id", session.user.id);
     headers.set("authorization", `Bearer ${session.access_token}`);
     let response: Response;
@@ -104,6 +123,13 @@ export default function AssistantWorkspacePage() {
 
   useEffect(() => {
     let active = true;
+    void api("/commerce/businesses")
+      .then(payload => {
+        if (active) setCommerceBusinesses(Array.isArray(payload.businesses) ? payload.businesses as CommerceBusiness[] : []);
+      })
+      .catch(err => {
+        if (active) setCommerceBusinessError(err instanceof Error ? err.message : "Impossible de charger les entreprises Commerce.");
+      });
 
     void api("/assistant/assistants")
       .then(payload => {
@@ -128,6 +154,8 @@ export default function AssistantWorkspacePage() {
 
   const beginCreate = () => {
     setSelected(null);
+    setBannerError("");
+    setBannerNotice("");
     setEditor(emptyEditor);
     setCreating(true);
     setNotice("");
@@ -136,12 +164,15 @@ export default function AssistantWorkspacePage() {
 
   const openAssistant = (assistant: Assistant) => {
     setSelected(assistant);
+    setBannerError("");
+    setBannerNotice("");
     setCreating(false);
     setEditor({
       name: assistant.name,
       description: assistant.description || "",
       instructions: assistant.instructions,
       welcome_message: assistant.welcome_message,
+      commerce_business_id: assistant.commerce_business_id || "",
       business_name: assistant.business_name || "",
       business_email: assistant.business_email || "",
       business_phone: assistant.business_phone || "",
@@ -159,9 +190,13 @@ export default function AssistantWorkspacePage() {
     setError("");
     setNotice("");
     try {
+      const editorPayload = {
+        ...editor,
+        commerce_business_id: editor.commerce_business_id || null,
+      };
       const payload = creating
-        ? await api("/assistant/assistants", { method: "POST", body: JSON.stringify(editor) })
-        : await api(`/assistant/assistants/${selected?.id}`, { method: "PATCH", body: JSON.stringify(editor) });
+        ? await api("/assistant/assistants", { method: "POST", body: JSON.stringify(editorPayload) })
+        : await api(`/assistant/assistants/${selected?.id}`, { method: "PATCH", body: JSON.stringify(editorPayload) });
       const assistant = payload.assistant as Assistant;
       setSelected(assistant);
       setCreating(false);
@@ -170,6 +205,7 @@ export default function AssistantWorkspacePage() {
         description: assistant.description || "",
         instructions: assistant.instructions,
         welcome_message: assistant.welcome_message,
+        commerce_business_id: assistant.commerce_business_id || "",
         business_name: assistant.business_name || "",
         business_email: assistant.business_email || "",
         business_phone: assistant.business_phone || "",
@@ -184,6 +220,59 @@ export default function AssistantWorkspacePage() {
       setError(err instanceof Error ? err.message : "Enregistrement impossible.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const uploadBanner = async (file: File) => {
+    if (!selected) {
+      setBannerError("Enregistre d'abord l'assistant avant d'ajouter une bannière.");
+      return;
+    }
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setBannerError("Choisis une image JPG, PNG ou WebP.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setBannerError("L'image ne doit pas dépasser 5 Mo.");
+      return;
+    }
+
+    setBannerBusy(true);
+    setBannerError("");
+    setBannerNotice("");
+    try {
+      const payload = await api(`/assistant/assistants/${selected.id}/banner`, {
+        method: "PUT",
+        headers: { "Content-Type": file.type },
+        body: file,
+      });
+      const updated = { ...selected, banner_url: String(payload.banner_url || "") || null };
+      setSelected(updated);
+      setAssistants(current => current.map(item => item.id === updated.id ? updated : item));
+      setBannerNotice("La bannière publique a été mise à jour.");
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Impossible d'enregistrer la bannière.");
+    } finally {
+      setBannerBusy(false);
+    }
+  };
+
+  const removeBanner = async () => {
+    if (!selected?.banner_url) return;
+    if (!window.confirm("Retirer l'image de bannière de cette page publique ?")) return;
+    setBannerBusy(true);
+    setBannerError("");
+    setBannerNotice("");
+    try {
+      await api(`/assistant/assistants/${selected.id}/banner`, { method: "DELETE" });
+      const updated = { ...selected, banner_url: null };
+      setSelected(updated);
+      setAssistants(current => current.map(item => item.id === updated.id ? updated : item));
+      setBannerNotice("La bannière a été supprimée.");
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Impossible de supprimer la bannière.");
+    } finally {
+      setBannerBusy(false);
     }
   };
 
@@ -359,7 +448,7 @@ export default function AssistantWorkspacePage() {
           <div className="flex items-center gap-2">
             <Link href="/assistant/bilan-commercial" className="rounded-full border border-border px-4 py-2 text-sm font-semibold transition hover:bg-surface-secondary">Bilan commercial</Link>
             <Link href="/commerce" className="rounded-full border border-border px-4 py-2 text-sm font-semibold transition hover:bg-surface-secondary">ORIA Commerce</Link>
-            <Link href="/assistant/demandes" className="rounded-full border border-border px-4 py-2 text-sm font-semibold transition hover:bg-surface-secondary">Demandes reçues</Link>
+            <Link href="/commerce/demandes" className="rounded-full border border-border px-4 py-2 text-sm font-semibold transition hover:bg-surface-secondary">Demandes reçues</Link>
             <Link href="/chat" className="rounded-full border border-border px-4 py-2 text-sm font-medium transition hover:bg-surface-secondary">Retour au Chat</Link>
           </div>
         </div>
@@ -372,6 +461,9 @@ export default function AssistantWorkspacePage() {
             <h1 className="mt-2 text-2xl font-semibold tracking-tight">Mes assistants</h1>
             <p className="mt-2 text-sm leading-6 text-muted">Crée un assistant spécialisé, définis son comportement et partage-le avec un lien public.</p>
           </div>
+          <Link href="/assistant/inbox" className="flex items-center justify-between rounded-xl border border-border bg-surface px-4 py-3 text-sm font-semibold transition hover:bg-surface-secondary">
+            <span>Boîte de réception</span><span className="text-xs text-muted">Conversations clients →</span>
+          </Link>
           <section className="rounded-2xl border border-border bg-surface p-4" aria-label="Notifications Push ORIA Assistant">
             <div className="flex items-center gap-2">
               <span className="grid size-9 place-items-center rounded-xl bg-surface-secondary"><BellRing size={18} /></span>
@@ -383,9 +475,9 @@ export default function AssistantWorkspacePage() {
             <p className="mt-3 text-xs leading-5 text-muted">
               {pushStatus.push_enabled && pushStatus.device_count > 0
                 ? `${pushStatus.device_count} appareil(s) enregistré(s) pour ce compte.`
-                : "Enregistre cet appareil pour recevoir les alertes ORIA, même lorsque le site n'est pas ouvert."}
+                : "Enregistre cet appareil pour recevoir les alertes ORIA, même lorsque le site n’est pas ouvert."}
             </p>
-            {!pushStatus.ready && <p className="mt-2 text-xs leading-5 text-amber-700">Le service Push du serveur doit être activé pour terminer l'inscription.</p>}
+            {!pushStatus.ready && <p className="mt-2 text-xs leading-5 text-amber-700">Le service Push du serveur doit être activé pour terminer l&apos;inscription.</p>}
             {pushError && <p role="alert" className="mt-2 text-xs leading-5 text-red-600">{pushError}</p>}
             {pushNotice && <p role="status" className="mt-2 text-xs leading-5 text-emerald-700">{pushNotice}</p>}
             <div className="mt-3 flex flex-wrap gap-2">
@@ -501,11 +593,84 @@ export default function AssistantWorkspacePage() {
                 </label>
                 <div className="rounded-2xl border border-border p-4 sm:p-5">
                   <div>
+                    <h3 className="text-sm font-semibold">Rattachement à ORIA Commerce</h3>
+                    <p className="mt-1 text-xs leading-5 text-muted">Associe cette boutique à l’entreprise Commerce qui recevra les demandes et les fiches clients de ses visiteurs. Une demande confirmée restera unique : elle sera simplement reliée à sa fiche client dans Commerce.</p>
+                  </div>
+                  <label className="mt-4 grid gap-2 text-sm font-medium">Entreprise Commerce
+                    <select
+                      value={editor.commerce_business_id}
+                      onChange={event => setEditor(value => ({ ...value, commerce_business_id: event.target.value }))}
+                      className="w-full rounded-xl border border-border bg-background px-4 py-3 font-normal outline-none focus:border-foreground"
+                    >
+                      <option value="">Ne pas associer pour le moment</option>
+                      {commerceBusinesses.map(business => (
+                        <option key={business.id} value={business.id}>{business.name} · {business.currency}</option>
+                      ))}
+                    </select>
+                    {commerceBusinessError && <span className="text-xs font-normal leading-5 text-amber-700">{commerceBusinessError}</span>}
+                    {commerceBusinesses.length === 0 && !commerceBusinessError && <span className="text-xs font-normal leading-5 text-muted">Aucune entreprise Commerce trouvée. Crée d’abord ton entreprise dans ORIA Commerce.</span>}
+                  </label>
+                  <div className="mt-3">
+                    <Link href="/commerce" className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary">Ouvrir ORIA Commerce <ExternalLink size={12} /></Link>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-border p-4 sm:p-5">
+                  <div className="flex items-start gap-3">
+                    <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-surface-secondary"><ImagePlus size={18} /></span>
+                    <div>
+                      <h3 className="text-sm font-semibold">Bannière de la page publique</h3>
+                      <p className="mt-1 text-xs leading-5 text-muted">Ajoute une image horizontale qui apparaîtra en haut de la page de ton assistant. Elle est indépendante de ton activité et peut être changée à tout moment.</p>
+                    </div>
+                  </div>
+                  {selected ? (
+                    <>
+                      <div
+                        className="mt-4 h-32 overflow-hidden rounded-xl border border-border bg-surface-secondary bg-cover bg-center"
+                        style={selected.banner_url ? { backgroundImage: `linear-gradient(90deg, rgba(0,0,0,.34), rgba(0,0,0,.04)), url("${selected.banner_url}")` } : undefined}
+                        role="img"
+                        aria-label={selected.banner_url ? `Aperçu de la bannière de ${selected.name}` : "Aucune bannière configurée"}
+                      >
+                        {!selected.banner_url && <div className="grid h-full place-items-center text-xs text-muted">Aucune image configurée</div>}
+                      </div>
+                      <div className="mt-4 flex flex-wrap items-center gap-3">
+                        <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background has-[:disabled]:cursor-wait has-[:disabled]:opacity-50">
+                          {bannerBusy ? <LoaderCircle size={14} className="animate-spin" /> : <ImagePlus size={14} />}
+                          {selected.banner_url ? "Remplacer l'image" : "Ajouter une image"}
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            className="sr-only"
+                            disabled={bannerBusy}
+                            onChange={event => {
+                              const file = event.currentTarget.files?.[0];
+                              if (file) void uploadBanner(file);
+                              event.currentTarget.value = "";
+                            }}
+                          />
+                        </label>
+                        {selected.banner_url && (
+                          <button type="button" onClick={() => void removeBanner()} disabled={bannerBusy} className="inline-flex items-center gap-2 rounded-xl border border-border px-4 py-2.5 text-xs font-semibold hover:bg-surface-secondary disabled:opacity-50">
+                            <Trash2 size={14} /> Supprimer
+                          </button>
+                        )}
+                        <span className="text-[11px] text-muted">JPG, PNG ou WebP · 5 Mo maximum</span>
+                      </div>
+                    </>
+                  ) : (
+                    <p className="mt-4 rounded-xl bg-surface-secondary p-3 text-xs leading-5 text-muted">Enregistre d&apos;abord l&apos;assistant. Tu pourras ensuite ajouter ou remplacer sa bannière ici.</p>
+                  )}
+                  {bannerError && <p role="alert" className="mt-3 text-xs leading-5 text-red-600">{bannerError}</p>}
+                  {bannerNotice && <p role="status" className="mt-3 text-xs leading-5 text-emerald-700">{bannerNotice}</p>}
+                </div>
+
+                <div className="rounded-2xl border border-border p-4 sm:p-5">
+                  <div>
                     <h3 className="text-sm font-semibold">Coordonnées officielles de l&apos;entreprise</h3>
                     <p className="mt-1 text-xs leading-5 text-muted">Ces coordonnées peuvent être communiquées aux visiteurs. Elles sont propres à cet assistant.</p>
                   </div>
                   <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                    <label className="grid gap-2 text-sm font-medium sm:col-span-2">Nom de l'entreprise
+                    <label className="grid gap-2 text-sm font-medium sm:col-span-2">Nom de l&apos;entreprise
                       <input type="text" maxLength={120} value={editor.business_name} onChange={e => setEditor(v => ({ ...v, business_name: e.target.value }))} placeholder="Ex. Société Exemple" className="w-full rounded-xl border border-border bg-background px-4 py-3 font-normal outline-none focus:border-foreground" />
                       <span className="text-xs font-normal leading-5 text-muted">Renseigne le nom officiel ou commercial de l’organisation. Il permet d’identifier clairement l’entreprise dans les informations communiquées et le suivi interne.</span>
                     </label>
@@ -561,6 +726,17 @@ export default function AssistantWorkspacePage() {
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                     <p className="max-w-2xl text-xs leading-5 text-muted">Le lien reste identique même après modification du nom ou des instructions. Le renouveler invalide immédiatement l&apos;ancien lien.</p>
                     <button type="button" disabled={saving} onClick={() => void regeneratePublicLink()} className="inline-flex items-center gap-2 rounded-xl border border-violet-200 bg-white/70 px-3 py-2.5 text-xs font-semibold text-violet-800 transition hover:bg-white disabled:opacity-50 dark:border-border dark:bg-surface dark:text-foreground"><RotateCw size={14}/> Changer le lien</button>
+                  </div>
+                  <div className="mt-5 rounded-2xl border border-border bg-surface-secondary p-4">
+                    <p className="text-sm font-semibold">Réorienter vos clients depuis WhatsApp</p>
+                    <p className="mt-1 text-xs leading-5 text-muted">Copiez ce message et placez-le vous-même dans votre profil, votre message d&apos;accueil ou vos réponses WhatsApp Business. ORIA ne se connecte pas à WhatsApp et n&apos;envoie aucun message automatiquement.</p>
+                    <div className="mt-3 rounded-xl border border-border bg-background p-3 text-xs leading-6">
+                      Bonjour et bienvenue ! Pour poser vos questions, découvrir nos services et retrouver vos échanges, poursuivez votre discussion avec notre assistant ORIA ici : {getPublicUrl(selected)}
+                    </div>
+                    <button type="button" onClick={() => {
+                      const message = `Bonjour et bienvenue ! Pour poser vos questions, découvrir nos services et retrouver vos échanges, poursuivez votre discussion avec notre assistant ORIA ici : ${getPublicUrl(selected)}`;
+                      void navigator.clipboard.writeText(message).then(() => setNotice("Message de réorientation copié. Tu peux maintenant le coller dans WhatsApp Business.")).catch(() => setError("La copie n'a pas pu être effectuée."));
+                    }} className="mt-3 inline-flex items-center gap-2 rounded-xl border border-border bg-background px-3 py-2.5 text-xs font-semibold hover:bg-surface-secondary"><Copy size={14}/> Copier le message WhatsApp</button>
                   </div>
                 </div>
               )}

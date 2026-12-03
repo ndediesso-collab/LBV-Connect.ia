@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.supabase import supabase
@@ -11,9 +11,13 @@ from app.services.oria_commerce_service import (
     CommerceAuthenticationError, CommerceError, OriaCommerceService,
     verify_supabase_access_token,
 )
+from app.services.oria_commerce_assistant_documents_service import (
+    AssistantDocumentError, MAX_PDF_BYTES, OriaCommerceAssistantDocumentsService,
+)
 
 router = APIRouter(prefix="/commerce", tags=["ORIA Commerce"])
 commerce_service = OriaCommerceService(supabase)
+assistant_documents_service = OriaCommerceAssistantDocumentsService(supabase)
 
 
 def authenticated_user(authorization: str | None = Header(default=None, alias="authorization")) -> str:
@@ -78,6 +82,76 @@ def get_business_context(business_id: str, user_id: str = Depends(authenticated_
 @router.get("/businesses/{business_id}/members")
 def list_members(business_id: str, user_id: str = Depends(authenticated_user)):
     return {"members": _run(commerce_service.list_members, user_id, business_id)}
+
+
+@router.get("/businesses/{business_id}/assistant-requests")
+def list_business_assistant_requests(
+    business_id: str,
+    status: str | None = Query(default=None),
+    q: str | None = Query(default=None, max_length=120),
+    assistant_id: str | None = Query(default=None),
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=100000),
+    user_id: str = Depends(authenticated_user),
+):
+    """Commerce inbox over existing Assistant request rows; never creates a second request."""
+    requests = _run(
+        commerce_service.list_assistant_requests,
+        user_id,
+        business_id,
+        status=status,
+        limit=limit,
+        offset=offset,
+        search=q,
+        assistant_id=assistant_id,
+    )
+    return {"requests": requests, "limit": limit, "offset": offset}
+
+
+@router.post("/businesses/{business_id}/assistant-requests/{request_id}/validate")
+def validate_business_assistant_request(
+    business_id: str,
+    request_id: str,
+    user_id: str = Depends(authenticated_user),
+):
+    try:
+        validation = assistant_documents_service.validate_request(user_id, business_id, request_id)
+    except AssistantDocumentError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
+    return {"success": True, "validation": validation}
+
+
+@router.post("/businesses/{business_id}/assistant-requests/{request_id}/documents", status_code=201)
+async def publish_business_assistant_pdf(
+    business_id: str,
+    request_id: str,
+    request: Request,
+    document_type: Literal["ticket", "receipt", "other"] = Query(...),
+    title: str = Query(..., min_length=1, max_length=160),
+    file_name: str = Query(..., min_length=1, max_length=180),
+    user_id: str = Depends(authenticated_user),
+):
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type != "application/pdf":
+        raise HTTPException(415, "Seuls les fichiers PDF sont acceptés.")
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > MAX_PDF_BYTES:
+            raise HTTPException(413, "Le PDF ne peut pas dépasser 15 Mo.")
+        chunks.append(chunk)
+    pdf_bytes = b"".join(chunks)
+    try:
+        document = assistant_documents_service.publish_pdf(
+            user_id, business_id, request_id,
+            document_type=document_type, title=title,
+            file_name=file_name, pdf_bytes=pdf_bytes,
+        )
+    except AssistantDocumentError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
+    return {"success": True, "document": document}
+
 
 
 @router.post("/businesses/{business_id}/invitations", status_code=201)

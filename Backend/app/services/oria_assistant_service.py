@@ -17,6 +17,15 @@ from app.core.supabase import supabase
 from app.repositories.supabase_credit_repository import SupabaseCreditRepository
 from app.services.oria_assistant_request_protocol import extract_request_draft
 from app.services.oria_assistant_push_service import enqueue_credit_threshold_notifications
+from app.services.oria_assistant_banner_service import public_banner_url
+from app.services.oria_assistant_customer_service import (
+    customer_context_instructions,
+    ensure_visitor_customer,
+    get_visitor_customer_context,
+    previous_customer_history,
+    record_visitor_turn,
+    record_visitor_message_during_takeover,
+)
 
 from app.services.oria_assistant_provider_adapter import (
     ASSISTANT_HISTORY_LIMIT,
@@ -68,7 +77,11 @@ def _assistant_public_url(slug: str) -> str:
 
 def _with_public_url(assistant: dict[str, Any]) -> dict[str, Any]:
     """Expose the Supabase-persisted slug as a canonical URL to the frontend."""
-    return {**assistant, "public_url": _assistant_public_url(str(assistant["slug"]))}
+    return {
+        **assistant,
+        "public_url": _assistant_public_url(str(assistant["slug"])),
+        "banner_url": public_banner_url(supabase, assistant.get("banner_storage_path")),
+    }
 
 
 def _new_assistant_slug(name: str) -> str:
@@ -128,7 +141,7 @@ def _pack_wallet(owner_user_id: str):
 def list_owner_assistants(owner_user_id: str) -> list[dict[str, Any]]:
     response = (
         supabase.table("oria_assistants").select(
-            "id,name,description,instructions,welcome_message,business_name,business_email,business_phone,whatsapp_number,collection_instructions,slug,is_public,timezone,created_at,updated_at,archived_at"
+            "id,name,description,instructions,welcome_message,business_name,business_email,business_phone,whatsapp_number,collection_instructions,commerce_business_id,slug,is_public,timezone,created_at,updated_at,archived_at,banner_storage_path"
         ).eq("owner_user_id", owner_user_id).is_("archived_at", "null").order("created_at", desc=True).execute()
     )
     return [_with_public_url(item) for item in _rows(response.data)]
@@ -137,7 +150,7 @@ def list_owner_assistants(owner_user_id: str) -> list[dict[str, Any]]:
 def list_owner_archived_assistants(owner_user_id: str) -> list[dict[str, Any]]:
     response = (
         supabase.table("oria_assistants").select(
-            "id,name,description,instructions,welcome_message,business_name,business_email,business_phone,whatsapp_number,collection_instructions,slug,is_public,timezone,created_at,updated_at,archived_at"
+            "id,name,description,instructions,welcome_message,business_name,business_email,business_phone,whatsapp_number,collection_instructions,slug,is_public,timezone,created_at,updated_at,archived_at,banner_storage_path"
         ).eq("owner_user_id", owner_user_id).not_.is_("archived_at", "null")
         .order("created_at", desc=True).execute()
     )
@@ -163,10 +176,21 @@ def create_owner_assistant(owner_user_id: str, payload: Mapping[str, Any]) -> di
     clean_instructions = str(payload["instructions"]).strip()
     if len(clean_name) < 2 or not 10 <= len(clean_instructions) <= 12000:
         raise HTTPException(422, "Le nom ou les instructions de l'assistant ne sont pas valides.")
+    commerce_business_id = payload.get("commerce_business_id")
+    if commerce_business_id:
+        from app.services.oria_commerce_service import CommerceError, OriaCommerceService
+        try:
+            context = OriaCommerceService(supabase).get_context(owner_user_id, str(commerce_business_id))
+        except CommerceError as exc:
+            raise HTTPException(exc.status_code, exc.detail) from exc
+        if str(context.get("owner_user_id") or "") != str(owner_user_id):
+            raise HTTPException(403, "Seul le propriétaire de l'entreprise Commerce peut l'associer à cet assistant.")
+
     data = {
         "id": assistant_id,
         "owner_user_id": owner_user_id,
         "name": clean_name,
+        "commerce_business_id": str(commerce_business_id) if commerce_business_id else None,
         "description": str(payload.get("description") or "").strip(),
         "instructions": clean_instructions,
         "welcome_message": str(payload.get("welcome_message") or "Bonjour ! Comment puis-je vous aider ?").strip(),
@@ -193,10 +217,24 @@ def update_owner_assistant(owner_user_id: str, assistant_id: str, payload: Mappi
     allowed = {
         "name", "description", "instructions", "welcome_message", "is_public",
         "business_name", "business_email", "business_phone", "whatsapp_number", "collection_instructions", "timezone",
+        "commerce_business_id",
     }
     data = {key: value for key, value in payload.items() if key in allowed}
     if not data:
         raise HTTPException(400, "Aucune modification valide.")
+    if "commerce_business_id" in data:
+        commerce_business_id = data["commerce_business_id"]
+        if commerce_business_id:
+            from app.services.oria_commerce_service import CommerceError, OriaCommerceService
+            try:
+                context = OriaCommerceService(supabase).get_context(owner_user_id, str(commerce_business_id))
+            except CommerceError as exc:
+                raise HTTPException(exc.status_code, exc.detail) from exc
+            if str(context.get("owner_user_id") or "") != str(owner_user_id):
+                raise HTTPException(403, "Seul le propriétaire de l'entreprise Commerce peut l'associer à cet assistant.")
+            data["commerce_business_id"] = str(commerce_business_id)
+        else:
+            data["commerce_business_id"] = None
     data.update(_clean_assistant_contact_fields(data))
     for key in ("name", "description", "instructions", "welcome_message"):
         if key in data and isinstance(data[key], str):
@@ -313,13 +351,13 @@ def delete_owner_assistant(owner_user_id: str, assistant_id: str) -> None:
 def get_public_assistant(slug: str) -> dict[str, Any]:
     response = (
         supabase.table("oria_assistants").select(
-            "id,name,description,welcome_message,slug,is_public,owner_user_id"
+            "id,name,description,welcome_message,slug,is_public,owner_user_id,commerce_business_id,banner_storage_path"
         ).eq("slug", slug).eq("is_public", True).is_("archived_at", "null").limit(1).execute()
     )
     item = _first(response.data)
     if item is None:
         raise HTTPException(404, "Cet assistant n'est pas disponible publiquement.")
-    return item
+    return _with_public_url(item)
 
 
 def get_public_assistant_for_generation(slug: str) -> dict[str, Any]:
@@ -350,7 +388,30 @@ def start_visitor_conversation(
     }).select("id").execute()
     if _first(response.data) is None:
         raise HTTPException(500, "Impossible de démarrer cette conversation.")
+    try:
+        ensure_visitor_customer(assistant, conversation_id, visitor_token)
+    except Exception:
+        # CRM enrichment is additive: a transient Commerce failure must not prevent a public conversation.
+        logger.exception("ORIA Assistant conversation started but provisional CRM profile creation failed")
     return {"conversation_id": conversation_id, "visitor_token": visitor_token}
+
+
+def list_visitor_conversations(assistant_id: str, visitor_token: str) -> list[dict[str, str]]:
+    """List only conversations created with this visitor secret for this one assistant."""
+    if not visitor_token or len(visitor_token) < 32 or len(visitor_token) > 256:
+        raise HTTPException(401, "Session visiteur invalide.")
+    token_hash = hashlib.sha256(visitor_token.encode("utf-8")).hexdigest()
+    response = (
+        supabase.table("oria_assistant_conversations").select("id,created_at")
+        .eq("assistant_id", assistant_id)
+        .eq("visitor_token_hash", token_hash)
+        .order("created_at", desc=True)
+        .limit(100).execute()
+    )
+    return [
+        {"conversation_id": str(row["id"]), "created_at": str(row.get("created_at") or "")}
+        for row in _rows(response.data)
+    ]
 
 
 def _visitor_conversation(assistant_id: str, conversation_id: str, visitor_token: str) -> dict[str, Any]:
@@ -366,6 +427,14 @@ def _visitor_conversation(assistant_id: str, conversation_id: str, visitor_token
     if item is None:
         raise HTTPException(403, "Cette conversation n'appartient pas à cette session visiteur.")
     return item
+
+
+def visitor_conversation_status(assistant_id: str, conversation_id: str, visitor_token: str) -> dict[str, Any]:
+    conversation = _visitor_conversation(assistant_id, conversation_id, visitor_token)
+    return {
+        "human_takeover_active": bool(conversation.get("human_takeover_active")),
+        "commerce_customer_id": conversation.get("commerce_customer_id"),
+    }
 
 
 def visitor_pending_request(assistant_id: str, conversation_id: str, visitor_token: str) -> dict[str, Any] | None:
@@ -387,11 +456,67 @@ def visitor_messages(assistant_id: str, conversation_id: str, visitor_token: str
     for run in _rows(settled_runs.data):
         _complete_saved_run(run)
     response = (
-        supabase.table("oria_assistant_messages").select("id,role,content,created_at")
+        supabase.table("oria_assistant_messages").select("id,role,sender_type,content,created_at")
         .eq("conversation_id", conversation_id).order("created_at", desc=True)
         .limit(100).execute()
     )
-    return list(reversed(_rows(response.data)))
+    messages = list(reversed(_rows(response.data)))
+
+    # Document publication is a merchant action, not an AI run. Reconstruct
+    # its notification from the private documents table only after
+    # _visitor_conversation has validated this exact visitor secret.
+    try:
+        documents_response = supabase.rpc(
+            "oria_commerce_assistant_documents_list_for_visitor_v1",
+            {
+                "p_assistant_id": assistant_id,
+                "p_conversation_id": conversation_id,
+                "p_visitor_token_sha256": hashlib.sha256(visitor_token.encode("utf-8")).hexdigest(),
+            },
+        ).execute()
+        for document in _rows(documents_response.data):
+            document_type = str(document.get("document_type") or "other")
+            if document_type == "ticket" and document.get("ticket_order_id"):
+                content = (
+                    "Votre paiement a été validé par le marchand et vos billets électroniques sont prêts. "
+                    "Ils sont disponibles dans cette boutique : vous pouvez les consulter ou les télécharger ci-dessous."
+                )
+            elif document_type == "ticket":
+                content = (
+                    "Votre ticket est prêt. Le marchand a validé votre demande et vient de publier "
+                    "votre document dans cette boutique. Vous pouvez le consulter ou le télécharger ci-dessous."
+                )
+            elif document_type == "receipt":
+                content = (
+                    "Votre reçu est prêt. Le marchand a validé votre demande et vient de publier "
+                    "votre document dans cette boutique. Vous pouvez le consulter ou le télécharger ci-dessous."
+                )
+            else:
+                content = (
+                    "Votre document est prêt. Le marchand a validé votre demande et vient de le publier "
+                    "dans cette boutique. Vous pouvez le consulter ou le télécharger ci-dessous."
+                )
+            messages.append({
+                "id": f"document-{document['id']}",
+                "role": "assistant",
+                "sender_type": "assistant",
+                "content": content,
+                "created_at": document.get("published_at"),
+                "attachments": [{
+                    "id": str(document["id"]),
+                    "document_type": document_type,
+                    "title": document.get("title") or "Document",
+                    "file_name": document.get("file_name") or "document.pdf",
+                    "content_type": document.get("content_type") or "application/pdf",
+                    "published_at": document.get("published_at"),
+                }],
+            })
+    except Exception:
+        # The chat history remains readable even if the private document
+        # projection is temporarily unavailable.
+        logger.exception("ORIA Assistant messages loaded but delivered-document projection failed")
+
+    return sorted(messages, key=lambda item: str(item.get("created_at") or ""))
 
 
 def _get_run(request_id: str) -> dict[str, Any] | None:
@@ -437,6 +562,7 @@ def _complete_saved_run(run: Mapping[str, Any]) -> dict[str, Any]:
                     "owner_user_id": run["owner_user_id"],
                     "run_id": run["id"],
                     "role": "assistant",
+                    "sender_type": "assistant",
                     "content": answer,
                 }).execute()
             except Exception:
@@ -465,6 +591,10 @@ def send_visitor_message(
 ) -> dict[str, Any]:
     conversation = _visitor_conversation(str(assistant["id"]), conversation_id, visitor_token)
     clean_message = message.strip()
+    if conversation.get("human_takeover_active") is True:
+        return record_visitor_message_during_takeover(
+            assistant, conversation_id, visitor_token, clean_message,
+        )
     if not clean_message or len(clean_message) > ASSISTANT_MAX_MESSAGE_CHARS:
         raise HTTPException(422, f"Le message doit contenir entre 1 et {ASSISTANT_MAX_MESSAGE_CHARS} caractères.")
     try:
@@ -529,16 +659,29 @@ def send_visitor_message(
     }:
         raise HTTPException(403, "Le modèle Assistant ORIA n'est pas autorisé pour ce pack.")
 
+    customer_context = None
+    try:
+        # Also lazily attach conversations created before the CRM layer was enabled.
+        ensure_visitor_customer(assistant, conversation_id, visitor_token)
+        customer_context = get_visitor_customer_context(assistant, conversation_id, visitor_token)
+    except Exception:
+        # The Assistant remains usable even if the optional CRM read is temporarily unavailable.
+        logger.exception("ORIA Assistant could not load the customer's CRM memory")
+
     history_response = (
         supabase.table("oria_assistant_messages").select("role,content")
         .eq("conversation_id", conversation_id).order("created_at", desc=True)
         .limit(ASSISTANT_HISTORY_LIMIT).execute()
     )
     history_rows = list(reversed(_rows(history_response.data)))
-    history = [
+    current_history = [
         {"role": row["role"], "content": row["content"]}
         for row in history_rows if row.get("role") in {"user", "assistant"}
     ]
+    history = [
+        *previous_customer_history(customer_context),
+        *current_history,
+    ][-ASSISTANT_HISTORY_LIMIT:]
     system_instructions = build_owner_instructions(
         name=str(assistant["name"]),
         description=str(assistant.get("description") or ""),
@@ -548,6 +691,8 @@ def send_visitor_message(
         whatsapp_number=str(assistant.get("whatsapp_number") or ""),
         collection_instructions=str(assistant.get("collection_instructions") or ""),
     )
+    # Customer memory is appended as data context; owner-written preconfiguration is never edited.
+    system_instructions += customer_context_instructions(customer_context)
     trusted_phone = str(trusted_visitor_phone or "").strip()
     if trusted_phone and re.fullmatch(r"\+[1-9][0-9]{7,14}", trusted_phone):
         system_instructions += (
@@ -630,6 +775,7 @@ def send_visitor_message(
             "owner_user_id": owner_user_id,
             "run_id": run_id,
             "role": "user",
+            "sender_type": "visitor",
             "content": clean_message,
         }).execute()
     except Exception as exc:
@@ -755,6 +901,7 @@ def send_visitor_message(
             "owner_user_id": owner_user_id,
             "run_id": run_id,
             "role": "assistant",
+            "sender_type": "assistant",
             "content": result["message"],
         }).execute()
         _update_run(run_id, {"status": "completed"})
@@ -763,6 +910,20 @@ def send_visitor_message(
         # regenerate: reconciliation can restore the visible transcript.
         _update_run(run_id, {"status": "settled_pending_persist", "error_code": "assistant_message_persist_failed"})
         raise HTTPException(503, "Réponse réglée mais transcript en cours de synchronisation. Ne renvoie pas le même message.") from exc
+
+    try:
+        record_visitor_turn(
+            assistant=assistant,
+            conversation_id=conversation_id,
+            visitor_token=visitor_token,
+            run_id=run_id,
+            visitor_message=clean_message,
+            assistant_message=str(result.get("message") or ""),
+            request_draft=request_draft,
+        )
+    except Exception:
+        # CRM capture runs after the paid answer is safely stored and must never duplicate or block it.
+        logger.exception("ORIA Assistant answer persisted but CRM customer enrichment failed")
 
     return {
         "success": True,

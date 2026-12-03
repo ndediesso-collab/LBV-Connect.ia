@@ -2,16 +2,30 @@
 from __future__ import annotations
 
 import logging
+import os
+from io import BytesIO
 from datetime import date
 from decimal import Decimal
 from typing import Literal
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ConfigDict
 
 from app.core.supabase import supabase
+from app.services.oria_assistant_banner_service import (
+    MAX_BANNER_BYTES,
+    AssistantBannerError,
+    OriaAssistantBannerService,
+)
+from app.services.oria_commerce_service import CommerceError
+from app.services.oria_commerce_ticketing_service import OriaCommerceTicketingService
+from app.services.oria_commerce_assistant_documents_service import (
+    AssistantDocumentError,
+    OriaCommerceAssistantDocumentsService,
+)
 from app.services.oria_assistant_service import (
     archive_owner_assistant,
     create_owner_assistant,
@@ -21,6 +35,7 @@ from app.services.oria_assistant_service import (
     restore_owner_assistant,
     get_public_assistant,
     get_public_assistant_for_generation,
+    list_visitor_conversations,
     list_owner_assistants,
     regenerate_owner_assistant_link,
     send_visitor_message,
@@ -28,6 +43,21 @@ from app.services.oria_assistant_service import (
     update_owner_assistant,
     visitor_messages,
     visitor_pending_request,
+    visitor_conversation_status,
+)
+from app.services.oria_assistant_customer_service import (
+    get_owner_conversation,
+    link_ticket_order_customer,
+    list_owner_conversations,
+    register_visitor_push_subscription,
+    send_owner_message,
+    set_owner_takeover,
+)
+from app.services.oria_assistant_identity_service import (
+    create_recovery_challenge,
+    start_email_recovery,
+    verify_email_recovery,
+    verify_recovery_challenge,
 )
 from app.services.oria_assistant_requests_service import (
     cancel_visitor_request_draft,
@@ -54,6 +84,16 @@ from app.services.oria_assistant_commercial_service import (
 
 router = APIRouter(prefix="/assistant", tags=["ORIA Assistant"])
 logger = logging.getLogger("oria_assistant.public")
+assistant_documents_service = OriaCommerceAssistantDocumentsService(supabase)
+assistant_ticketing_service = OriaCommerceTicketingService(supabase)
+assistant_banner_service = OriaAssistantBannerService(supabase)
+
+
+def _assistant_ticketing_run(call, *args, **kwargs):
+    try:
+        return call(*args, **kwargs)
+    except CommerceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
 class AssistantCreatePayload(BaseModel):
@@ -67,6 +107,7 @@ class AssistantCreatePayload(BaseModel):
     whatsapp_number: str = Field(default="", max_length=40)
     collection_instructions: str = Field(default="", max_length=8000)
     timezone: str = Field(default="Africa/Libreville", min_length=1, max_length=80)
+    commerce_business_id: UUID | None = None
     is_public: bool = False
 
 
@@ -82,7 +123,13 @@ class AssistantUpdatePayload(BaseModel):
     whatsapp_number: str | None = Field(default=None, max_length=40)
     collection_instructions: str | None = Field(default=None, max_length=8000)
     timezone: str | None = Field(default=None, min_length=1, max_length=80)
+    commerce_business_id: UUID | None = None
     is_public: bool | None = None
+
+
+class VisitorConversationStartPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    visitor_token: str | None = Field(default=None, min_length=32, max_length=256)
 
 
 class VisitorMessagePayload(BaseModel):
@@ -92,6 +139,61 @@ class VisitorMessagePayload(BaseModel):
 
 class VisitorRequestConfirmationPayload(BaseModel):
     draft_id: UUID
+
+
+class AssistantOwnerMessagePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    message: str = Field(min_length=1, max_length=6000)
+
+
+class AssistantOwnerTakeoverPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    active: bool
+
+
+class VisitorPushSubscriptionKeys(BaseModel):
+    p256dh: str = Field(min_length=40, max_length=300)
+    auth: str = Field(min_length=10, max_length=300)
+
+
+class VisitorPushSubscriptionPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    endpoint: str = Field(min_length=20, max_length=2048, pattern=r"^https://")
+    keys: VisitorPushSubscriptionKeys
+
+
+class VisitorIdentityRecoveryVerifyPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    challenge_id: UUID
+    recovery_code: str = Field(min_length=12, max_length=20)
+
+
+class VisitorIdentityEmailRecoveryStartPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str = Field(min_length=6, max_length=254)
+
+
+class VisitorIdentityEmailRecoveryVerifyPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    challenge_id: UUID
+    code: str = Field(min_length=8, max_length=8, pattern=r"^[0-9]{8}$")
+
+
+class AssistantTicketOrderPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    request_id: UUID
+    ticket_type_id: UUID
+    quantity: int = Field(ge=1, le=8)
+    buyer_name: str = Field(min_length=1, max_length=160)
+    buyer_phone: str = Field(min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
+    buyer_email: str | None = Field(default=None, max_length=320)
+    payment_method: Literal["airtel_money", "moov_money"]
+
+
+class AssistantTicketPaymentPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    payment_reference: str = Field(min_length=3, max_length=120)
+    payer_phone: str | None = Field(default=None, min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
 
 
 class AssistantRequestAccessCodePayload(BaseModel):
@@ -199,10 +301,53 @@ def owner_update_assistant(
     owner_user_id: str = Depends(_owner_headers),
 ):
     values = payload.model_dump(exclude_unset=True)
-    if any(value is None for value in values.values()):
+    if any(value is None and key != "commerce_business_id" for key, value in values.items()):
         raise HTTPException(422, "Les champs transmis ne peuvent pas être nuls.")
     assistant = update_owner_assistant(owner_user_id, str(assistant_id), values)
     return {"success": True, "assistant": assistant}
+
+
+@router.put("/assistants/{assistant_id}/banner")
+async def owner_upload_assistant_banner(
+    assistant_id: UUID,
+    request: Request,
+    owner_user_id: str = Depends(_owner_headers),
+):
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > MAX_BANNER_BYTES:
+                raise HTTPException(413, "L'image dépasse la limite de 5 Mo.")
+        except ValueError:
+            raise HTTPException(400, "Taille de fichier invalide.") from None
+
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > MAX_BANNER_BYTES:
+            raise HTTPException(413, "L'image dépasse la limite de 5 Mo.")
+        chunks.append(chunk)
+    try:
+        result = assistant_banner_service.upload_banner(
+            owner_user_id, str(assistant_id), b"".join(chunks), content_type,
+        )
+    except AssistantBannerError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
+    return {"success": True, **result}
+
+
+@router.delete("/assistants/{assistant_id}/banner")
+def owner_delete_assistant_banner(
+    assistant_id: UUID,
+    owner_user_id: str = Depends(_owner_headers),
+):
+    try:
+        result = assistant_banner_service.delete_banner(owner_user_id, str(assistant_id))
+    except AssistantBannerError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
+    return {"success": True, **result}
 
 
 @router.post("/assistants/{assistant_id}/regenerate-link")
@@ -259,6 +404,47 @@ def owner_search_assistant_requests(
         offset=offset,
     )
     return {"success": True, **page}
+
+
+@router.get("/inbox/conversations")
+def owner_list_assistant_conversations(
+    assistant_id: UUID | None = Query(default=None),
+    limit: int = Query(default=30, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=1000000),
+    owner_user_id: str = Depends(_owner_headers),
+):
+    return list_owner_conversations(
+        owner_user_id,
+        assistant_id=str(assistant_id) if assistant_id else None,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/inbox/conversations/{conversation_id}")
+def owner_get_assistant_conversation(
+    conversation_id: UUID,
+    owner_user_id: str = Depends(_owner_headers),
+):
+    return get_owner_conversation(owner_user_id, str(conversation_id))
+
+
+@router.post("/inbox/conversations/{conversation_id}/messages", status_code=201)
+def owner_send_assistant_message(
+    conversation_id: UUID,
+    payload: AssistantOwnerMessagePayload,
+    owner_user_id: str = Depends(_owner_headers),
+):
+    return send_owner_message(owner_user_id, str(conversation_id), payload.message)
+
+
+@router.patch("/inbox/conversations/{conversation_id}/takeover")
+def owner_set_assistant_takeover(
+    conversation_id: UUID,
+    payload: AssistantOwnerTakeoverPayload,
+    owner_user_id: str = Depends(_owner_headers),
+):
+    return set_owner_takeover(owner_user_id, str(conversation_id), payload.active)
 
 
 @router.get("/requests/{request_id}")
@@ -399,14 +585,98 @@ def public_assistant_info(slug: str):
             "description": assistant.get("description") or "",
             "welcome_message": assistant.get("welcome_message") or "Bonjour ! Comment puis-je vous aider ?",
             "slug": assistant["slug"],
+            "ticketing_enabled": bool(assistant.get("commerce_business_id")),
+            "banner_url": assistant.get("banner_url"),
+            "visitor_push_public_key": os.getenv("ORIA_COLLAB_VAPID_PUBLIC_KEY", "").strip() or None,
         },
     }
 
 
 @router.post("/public/{slug}/conversations", status_code=201)
-def public_start_conversation(slug: str):
+def public_start_conversation(
+    slug: str,
+    payload: VisitorConversationStartPayload | None = None,
+):
     assistant = get_public_assistant(slug)
-    return {"success": True, **start_visitor_conversation(assistant)}
+    return {"success": True, **start_visitor_conversation(
+        assistant, visitor_token=payload.visitor_token if payload else None,
+    )}
+
+
+@router.get("/public/{slug}/conversations")
+def public_list_conversations(
+    slug: str,
+    visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
+):
+    assistant = get_public_assistant(slug)
+    return {
+        "success": True,
+        "conversations": list_visitor_conversations(str(assistant["id"]), visitor_token or ""),
+    }
+
+
+@router.post("/public/{slug}/conversations/{conversation_id}/identity/recovery/start")
+def public_start_identity_recovery(
+    slug: str,
+    conversation_id: UUID,
+    visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
+):
+    assistant = get_public_assistant(slug)
+    return create_recovery_challenge(
+        assistant=assistant,
+        conversation_id=str(conversation_id),
+        visitor_token=visitor_token or "",
+    )
+
+
+@router.post("/public/{slug}/conversations/{conversation_id}/identity/recovery/verify")
+def public_verify_identity_recovery(
+    slug: str,
+    conversation_id: UUID,
+    payload: VisitorIdentityRecoveryVerifyPayload,
+    visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
+):
+    assistant = get_public_assistant(slug)
+    return verify_recovery_challenge(
+        assistant=assistant,
+        conversation_id=str(conversation_id),
+        visitor_token=visitor_token or "",
+        challenge_id=str(payload.challenge_id),
+        recovery_code=payload.recovery_code,
+    )
+
+
+@router.post("/public/{slug}/conversations/{conversation_id}/identity/recovery/email/start")
+def public_start_identity_email_recovery(
+    slug: str,
+    conversation_id: UUID,
+    payload: VisitorIdentityEmailRecoveryStartPayload,
+    visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
+):
+    assistant = get_public_assistant(slug)
+    return start_email_recovery(
+        assistant=assistant,
+        conversation_id=str(conversation_id),
+        visitor_token=visitor_token or "",
+        email=payload.email,
+    )
+
+
+@router.post("/public/{slug}/conversations/{conversation_id}/identity/recovery/email/verify")
+def public_verify_identity_email_recovery(
+    slug: str,
+    conversation_id: UUID,
+    payload: VisitorIdentityEmailRecoveryVerifyPayload,
+    visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
+):
+    assistant = get_public_assistant(slug)
+    return verify_email_recovery(
+        assistant=assistant,
+        conversation_id=str(conversation_id),
+        visitor_token=visitor_token or "",
+        challenge_id=str(payload.challenge_id),
+        code=payload.code,
+    )
 
 
 @router.get("/public/{slug}/conversations/{conversation_id}/messages")
@@ -418,7 +688,146 @@ def public_get_messages(
     assistant = get_public_assistant(slug)
     messages = visitor_messages(str(assistant["id"]), str(conversation_id), visitor_token or "")
     pending_request = visitor_pending_request(str(assistant["id"]), str(conversation_id), visitor_token or "")
-    return {"success": True, "messages": messages, "pending_request": pending_request}
+    conversation_status = visitor_conversation_status(
+        str(assistant["id"]), str(conversation_id), visitor_token or "",
+    )
+    return {
+        "success": True,
+        "messages": messages,
+        "pending_request": pending_request,
+        **conversation_status,
+    }
+
+
+@router.post("/public/{slug}/conversations/{conversation_id}/push-subscriptions")
+def public_register_visitor_push_subscription(
+    slug: str,
+    conversation_id: UUID,
+    payload: VisitorPushSubscriptionPayload,
+    visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
+):
+    assistant = get_public_assistant(slug)
+    if not os.getenv("ORIA_COLLAB_VAPID_PUBLIC_KEY", "").strip():
+        raise HTTPException(503, "Les notifications navigateur ne sont pas encore activées sur ce service.")
+    try:
+        result = register_visitor_push_subscription(
+            assistant, str(conversation_id), visitor_token or "",
+            payload.endpoint, payload.keys.p256dh, payload.keys.auth,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("ORIA Assistant visitor push registration failed")
+        raise HTTPException(503, "Impossible d'activer les notifications pour cette conversation.") from exc
+    return {"success": True, **result}
+
+
+@router.get("/public/{slug}/ticketing/events")
+def public_assistant_ticket_events(slug: str):
+    assistant = get_public_assistant(slug)
+    if not assistant.get("commerce_business_id"):
+        return {"success": True, "events": []}
+    events = _assistant_ticketing_run(
+        assistant_ticketing_service.list_public_events_for_assistant, slug,
+    )
+    return {"success": True, "events": events}
+
+
+@router.post("/public/{slug}/conversations/{conversation_id}/ticket-orders", status_code=201)
+def public_assistant_create_ticket_order(
+    slug: str,
+    conversation_id: UUID,
+    payload: AssistantTicketOrderPayload,
+    visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
+):
+    assistant = get_public_assistant(slug)
+    if not assistant.get("commerce_business_id"):
+        raise HTTPException(404, "La billetterie n'est pas activée pour cet assistant.")
+    result = _assistant_ticketing_run(
+        assistant_ticketing_service.create_assistant_order,
+        slug,
+        str(assistant["id"]),
+        str(conversation_id),
+        visitor_token or "",
+        str(payload.request_id),
+        payload.model_dump(),
+    )
+    order = result.get("order") if isinstance(result, dict) else None
+    if isinstance(order, dict) and order.get("id"):
+        link_ticket_order_customer(
+            str(assistant["id"]), str(conversation_id), visitor_token or "", str(order["id"]),
+        )
+    return {"success": True, **result}
+
+
+@router.get("/public/{slug}/conversations/{conversation_id}/ticket-orders")
+def public_assistant_list_ticket_orders(
+    slug: str,
+    conversation_id: UUID,
+    visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
+):
+    assistant = get_public_assistant(slug)
+    if not assistant.get("commerce_business_id"):
+        raise HTTPException(404, "La billetterie n'est pas activée pour cet assistant.")
+    orders = _assistant_ticketing_run(
+        assistant_ticketing_service.list_assistant_orders,
+        str(assistant["id"]), str(conversation_id), visitor_token or "",
+    )
+    return {"success": True, "orders": orders}
+
+
+@router.post("/public/{slug}/conversations/{conversation_id}/ticket-orders/{order_id}/payment")
+def public_assistant_submit_ticket_payment(
+    slug: str,
+    conversation_id: UUID,
+    order_id: UUID,
+    payload: AssistantTicketPaymentPayload,
+    visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
+):
+    assistant = get_public_assistant(slug)
+    if not assistant.get("commerce_business_id"):
+        raise HTTPException(404, "La billetterie n'est pas activée pour cet assistant.")
+    order = _assistant_ticketing_run(
+        assistant_ticketing_service.submit_assistant_order_payment,
+        str(assistant["id"]),
+        str(conversation_id),
+        visitor_token or "",
+        str(order_id),
+        payload.payment_reference,
+        payload.payer_phone,
+    )
+    return {
+        "success": True,
+        "order": order,
+        "message": "Référence transmise. Le marchand doit vérifier le paiement dans son compte Airtel Money ou Moov Money avant toute émission de billet.",
+    }
+
+
+@router.get("/public/{slug}/conversations/{conversation_id}/documents/{document_id}")
+def public_get_document(
+    slug: str,
+    conversation_id: UUID,
+    document_id: UUID,
+    download: bool = Query(default=False),
+    visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
+):
+    assistant = get_public_assistant(slug)
+    try:
+        pdf_bytes, file_name = assistant_documents_service.get_public_pdf(
+            str(assistant["id"]), str(conversation_id), str(document_id), visitor_token or "",
+        )
+    except AssistantDocumentError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
+    disposition = "attachment" if download else "inline"
+    return StreamingResponse(
+        BytesIO(pdf_bytes),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'{disposition}; filename="{file_name}"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.post("/public/{slug}/conversations/{conversation_id}/requests/confirm")
