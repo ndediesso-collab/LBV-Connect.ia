@@ -217,7 +217,9 @@ begin
                last_attempt_at = now(),
                consumed_at = case when attempts + 1 >= 5 then now() else consumed_at end
          where id = v_challenge.id;
-        raise exception 'Recovery verification failed' using errcode = 'P0002';
+        -- Return normally so the attempt counter is committed. Raising here would
+        -- roll back the UPDATE with the surrounding RPC transaction.
+        return jsonb_build_object('success', false);
     end if;
 
     select * into v_customer
