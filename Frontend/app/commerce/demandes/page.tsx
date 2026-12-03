@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { ArrowLeft, Bot, LoaderCircle, Mail, RefreshCw, Search, UserRound } from "lucide-react";
+import { Bot, LoaderCircle, Mail, RefreshCw, Search, UserRound } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
@@ -48,13 +48,6 @@ function emailLabel(status?: string): string {
   return "Pas d'e-mail configuré";
 }
 
-function emailLabel(status?: string): string {
-  if (status === "sent") return "E-mail envoyé";
-  if (status === "pending" || status === "retry" || status === "sending") return "E-mail en attente";
-  if (status === "failed") return "Échec e-mail";
-  return "Pas d'e-mail configuré";
-}
-
 function dateLabel(value?: string) {
   if (!value) return "Date indisponible";
   const date = new Date(value);
@@ -84,9 +77,6 @@ export default function CommerceAssistantRequestsPage() {
   const [documentType, setDocumentType] = useState<"ticket" | "receipt" | "other">("ticket");
   const [documentTitle, setDocumentTitle] = useState("");
   const [documentFile, setDocumentFile] = useState<File | null>(null);
-  const [accessCodeInput, setAccessCodeInput] = useState("");
-  const [savingAccessCode, setSavingAccessCode] = useState(false);
-  const [validatingEntry, setValidatingEntry] = useState(false);
   const [accessCodeInput, setAccessCodeInput] = useState("");
   const [savingAccessCode, setSavingAccessCode] = useState(false);
   const [validatingEntry, setValidatingEntry] = useState(false);
@@ -208,44 +198,6 @@ export default function CommerceAssistantRequestsPage() {
       setError(err instanceof Error ? err.message : "Impossible de modifier le statut.");
     } finally {
       setSaving(false);
-    }
-  };
-
-  const saveAccessCode = async () => {
-    if (!selected || savingAccessCode || selected.access_validated_at) return;
-    setSavingAccessCode(true);
-    setError("");
-    try {
-      const payload = await api<{ request: RequestRow }>(`/assistant/requests/${encodeURIComponent(selected.id)}/access-code`, {
-        method: "PATCH",
-        body: JSON.stringify({ access_code: accessCodeInput }),
-      });
-      const updated = { ...selected, ...payload.request };
-      setSelected(updated);
-      setAccessCodeInput(String(updated.access_code || ""));
-      setRows(current => current.map(item => item.id === updated.id ? { ...item, ...updated } : item));
-      await loadRequests();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Enregistrement du code impossible.");
-    } finally {
-      setSavingAccessCode(false);
-    }
-  };
-
-  const validateEntry = async () => {
-    if (!selected?.access_code || selected.access_validated_at || validatingEntry) return;
-    setValidatingEntry(true);
-    setError("");
-    try {
-      const payload = await api<{ request: RequestRow }>(`/assistant/requests/${encodeURIComponent(selected.id)}/entry/validate`, { method: "POST" });
-      const updated = { ...selected, ...payload.request };
-      setSelected(updated);
-      setRows(current => current.map(item => item.id === updated.id ? { ...item, ...updated } : item));
-      await loadRequests();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Validation de l'entrée impossible.");
-    } finally {
-      setValidatingEntry(false);
     }
   };
 
@@ -419,9 +371,7 @@ export default function CommerceAssistantRequestsPage() {
                       <p className="mt-2 line-clamp-2 text-xs leading-5 text-muted">{row.summary}</p>
                       {row.access_code && <p className="mt-2 text-xs font-semibold tracking-wide text-foreground">Code : {row.access_code}{row.access_validated_at ? " · Entrée validée" : " · Non utilisé"}</p>}
                       {row.email_delivery && <p className="mt-2 text-[10px] text-muted">{emailLabel(row.email_delivery.status)} · {row.email_delivery.attempt_count || 0} tentative(s)</p>}
-                      {row.access_code && <p className="mt-2 text-xs font-semibold tracking-wide text-foreground">Code : {row.access_code}{row.access_validated_at ? " · Entrée validée" : " · Non utilisé"}</p>}
                       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[10px] text-muted"><span>{row.assistant_name || "Assistant ORIA"}</span><span>{dateLabel(row.created_at)}</span></div>
-                      {row.email_delivery && <p className="mt-2 text-[10px] text-muted">{emailLabel(row.email_delivery.status)} · {row.email_delivery.attempt_count || 0} tentative(s)</p>}
                       {row.commerce_customer_name && <p className="mt-2 flex items-center gap-1.5 text-[11px] text-muted"><UserRound size={12} /> Fiche client : {row.commerce_customer_name}</p>}
                     </button>
                   ))}
@@ -447,6 +397,8 @@ export default function CommerceAssistantRequestsPage() {
                       </select>
                     </label>
                   </div>
+
+
                   {selected.assistant_name?.toLocaleLowerCase("fr").includes("after school party") && <section className="mt-5 rounded-xl border border-border p-4">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div>
@@ -458,7 +410,15 @@ export default function CommerceAssistantRequestsPage() {
                         : <span className="rounded-full border border-border px-2.5 py-1 text-xs font-medium text-muted">En attente</span>}
                     </div>
                     <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-                      <input value={accessCodeInput} onChange={event => setAccessCodeInput(event.target.value.toUpperCase())} disabled={Boolean(selected.access_validated_at) || savingAccessCode} maxLength={32} placeholder="Saisir le code unique (4 à 32 caractères)" aria-label="Code d’accès unique" className="min-w-0 flex-1 rounded-xl border border-border bg-background px-3 py-2.5 text-sm font-semibold tracking-wider text-foreground outline-none placeholder:font-normal placeholder:tracking-normal" />
+                      <input
+                        value={accessCodeInput}
+                        onChange={event => setAccessCodeInput(event.target.value.toUpperCase())}
+                        disabled={Boolean(selected.access_validated_at) || savingAccessCode}
+                        maxLength={32}
+                        placeholder="Saisir le code unique (4 à 32 caractères)"
+                        aria-label="Code d’accès unique"
+                        className="min-w-0 flex-1 rounded-xl border border-border bg-background px-3 py-2.5 text-sm font-semibold tracking-wider text-foreground outline-none placeholder:font-normal placeholder:tracking-normal"
+                      />
                       <button type="button" onClick={() => void saveAccessCode()} disabled={savingAccessCode || Boolean(selected.access_validated_at) || accessCodeInput.trim().length < 4} className="inline-flex items-center justify-center gap-2 rounded-xl border border-border px-4 py-2.5 text-xs font-semibold hover:bg-surface-secondary disabled:cursor-not-allowed disabled:opacity-50">
                         {savingAccessCode ? <LoaderCircle size={14} className="animate-spin" /> : null} Enregistrer le code
                       </button>
@@ -474,6 +434,54 @@ export default function CommerceAssistantRequestsPage() {
                     <p className="mt-2 text-[11px] leading-5 text-muted">La validation est définitive : un code déjà utilisé ne pourra pas être validé une seconde fois.</p>
                   </section>}
 
+                  <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-xl border border-border p-3"><p className="text-[11px] text-muted">Nom du client</p><p className="mt-1 text-sm font-semibold">{selected.customer_name}</p></div>
+                    <div className="rounded-xl border border-border p-3"><p className="text-[11px] text-muted">Téléphone</p><a href={`tel:${selected.customer_phone}`} className="mt-1 block text-sm font-semibold underline">{selected.customer_phone}</a></div>
+                    {selected.customer_email && <div className="rounded-xl border border-border p-3 sm:col-span-2"><p className="text-[11px] text-muted">E-mail</p><p className="mt-1 text-sm font-semibold">{selected.customer_email}</p></div>}
+                    {selected.commerce_customer_name && <div className="rounded-xl border border-border p-3 sm:col-span-2"><p className="text-[11px] text-muted">Fiche client Commerce</p><p className="mt-1 text-sm font-semibold">{selected.commerce_customer_name}</p><p className="mt-1 text-[10px] text-muted">Cette demande est rattachée à cette fiche client unique.</p></div>}
+                  </div>
+                  <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl bg-surface-secondary p-3 text-xs"><Mail size={15} /><span className="font-medium">{emailLabel(selected.email_delivery?.status)}</span>{selected.email_delivery?.attempt_count ? <span className="text-muted">· {selected.email_delivery.attempt_count} tentative(s)</span> : null}</div>
+                  <div className="mt-4 rounded-xl border border-border p-4"><p className="text-xs font-semibold">Résumé</p><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-muted">{selected.summary}</p></div>
+                  {selected.customer_details && Object.keys(selected.customer_details).length > 0 && <div className="mt-4 rounded-xl border border-border p-4"><p className="text-xs font-semibold">Informations complémentaires</p><dl className="mt-3 grid gap-3 sm:grid-cols-2">{Object.entries(selected.customer_details).map(([key, value]) => <div key={key}><dt className="text-[11px] text-muted">{key}</dt><dd className="mt-0.5 whitespace-pre-wrap text-sm font-medium">{String(value)}</dd></div>)}</dl></div>}
+                  <div className="mt-5 rounded-xl border border-border bg-surface-secondary p-4">
+                    {!selected.merchant_validated_at ? (
+                      <>
+                        <p className="text-sm font-semibold">Validation manuelle obligatoire</p>
+                        <p className="mt-1 text-xs leading-5 text-muted">Le ticket ou le reçu ne sera pas livré automatiquement. Vérifie d’abord la demande et, si nécessaire, le paiement. La publication du PDF sera activée uniquement après ta validation.</p>
+                        <button type="button" onClick={() => void validateRequest()} disabled={saving || selected.status === "cancelled"} className="mt-3 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-50">{saving ? "Validation…" : "J’ai vérifié : valider manuellement"}</button>
+                      </>
+                    ) : (
+                      <>
+                        <p className="text-sm font-semibold text-emerald-700">Demande validée manuellement</p>
+                        <p className="mt-1 text-xs text-muted">Validation enregistrée le {dateLabel(selected.merchant_validated_at)}. Tu peux maintenant livrer le PDF dans la conversation du client.</p>
+                        <form onSubmit={publishDocument} className="mt-4 grid gap-3">
+                          <label className="grid gap-1.5 text-xs font-medium text-muted">Type de document
+                            <select value={documentType} onChange={event => setDocumentType(event.target.value as "ticket" | "receipt" | "other")} className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground">
+                              <option value="ticket">Ticket</option><option value="receipt">Reçu</option><option value="other">Autre document</option>
+                            </select>
+                          </label>
+                          <label className="grid gap-1.5 text-xs font-medium text-muted">Titre affiché au client
+                            <input required maxLength={160} value={documentTitle} onChange={event => setDocumentTitle(event.target.value)} className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground" placeholder="Ex. Ticket de réservation" />
+                          </label>
+                          <label className="grid gap-1.5 text-xs font-medium text-muted">Fichier PDF
+                            <input required type="file" accept="application/pdf,.pdf" onChange={event => setDocumentFile(event.target.files?.[0] || null)} className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground file:mr-3 file:rounded-lg file:border-0 file:bg-surface-secondary file:px-3 file:py-2 file:text-xs file:font-semibold" />
+                            <span className="text-[11px] font-normal">PDF uniquement · 15 Mo maximum. Le document sera ajouté dans la conversation de ce client.</span>
+                          </label>
+                          <button disabled={saving || !documentFile || !documentTitle.trim()} type="submit" className="inline-flex items-center justify-center gap-2 rounded-xl bg-foreground px-4 py-3 text-xs font-semibold text-background disabled:opacity-50">{saving ? "Publication…" : "Publier le PDF dans la boutique"}</button>
+                        </form>
+                      </>
+                    )}
+                  </div>
+                  <div className="mt-5"><h3 className="text-sm font-semibold">Historique de la conversation</h3><div className="mt-3 max-h-[360px] space-y-3 overflow-y-auto rounded-xl border border-border bg-background p-3">{(selected.messages || []).length === 0 ? <p className="p-3 text-xs text-muted">Aucun message disponible.</p> : selected.messages?.map(message => <div key={message.id} className={`max-w-[92%] rounded-xl p-3 text-xs leading-5 ${message.role === "user" ? "ml-auto bg-foreground text-background" : "bg-surface-secondary text-foreground"}`}><p className="mb-1 text-[10px] font-semibold opacity-60">{message.role === "user" ? "Client" : selected.assistant_name}</p><p className="whitespace-pre-wrap">{message.content}</p></div>)}</div></div>
+                  <p className="mt-4 text-[11px] leading-5 text-muted">La notification de demande existante est conservée. Les statuts visibles ici sont les mêmes que dans l’espace Assistant.</p>
+                </div>}
+            </section>
+          </div>
+        )}
+      </div>
+    </main>
+  );
+}
                   {selected.assistant_name?.toLocaleLowerCase("fr").includes("after school party") && <section className="mt-5 rounded-xl border border-border p-4">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div>
