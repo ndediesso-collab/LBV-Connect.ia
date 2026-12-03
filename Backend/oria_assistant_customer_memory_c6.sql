@@ -399,4 +399,317 @@ comment on column public.oria_assistant_conversations.human_takeover_active is
 comment on column public.oria_assistant_messages.sender_type is
     'Distinguishes visitor, AI, owner and system messages while preserving the existing user/assistant role contract.';
 
+
+create or replace function public.oria_commerce_assistant_customer_context_get_v1(
+    p_user_id uuid,
+    p_assistant_id uuid,
+    p_business_id uuid,
+    p_conversation_id uuid,
+    p_visitor_token_sha256 text
+) returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+    v_conversation public.oria_assistant_conversations%rowtype;
+    v_customer public.oria_commerce_customers%rowtype;
+    v_memory public.oria_commerce_assistant_customer_memory%rowtype;
+    v_recent jsonb;
+begin
+    select * into v_conversation
+      from public.oria_assistant_conversations c
+     where c.id = p_conversation_id and c.assistant_id = p_assistant_id
+       and c.owner_user_id = p_user_id and c.visitor_token_hash = p_visitor_token_sha256
+       and c.commerce_business_id = p_business_id and c.commerce_customer_id is not null;
+    if not found then return null; end if;
+
+    select * into v_customer
+      from public.oria_commerce_customers c
+     where c.id = v_conversation.commerce_customer_id and c.business_id = p_business_id;
+    if not found then return null; end if;
+
+    select * into v_memory
+      from public.oria_commerce_assistant_customer_memory m
+     where m.business_id = p_business_id and m.assistant_id = p_assistant_id
+       and m.customer_id = v_customer.id;
+
+    select coalesce(jsonb_agg(
+               jsonb_build_object('role', recent.role, 'sender_type', recent.sender_type,
+                                  'content', recent.content, 'created_at', recent.created_at)
+               order by recent.created_at
+           ), '[]'::jsonb)
+      into v_recent
+      from (
+          select m.role, m.sender_type, m.content, m.created_at
+            from public.oria_assistant_messages m
+            join public.oria_assistant_conversations c on c.id = m.conversation_id
+           where c.assistant_id = p_assistant_id
+             and c.commerce_business_id = p_business_id
+             and c.commerce_customer_id = v_customer.id
+             and c.id <> p_conversation_id
+             and m.role in ('user', 'assistant')
+           order by m.created_at desc
+           limit 12
+      ) recent;
+
+    return jsonb_build_object(
+        'customer_id', v_customer.id,
+        'display_name', v_customer.display_name,
+        'attributes', coalesce(v_memory.attributes, '{}'::jsonb),
+        'memory_summary', v_memory.memory_summary,
+        'recent_messages', v_recent
+    );
+end;
+$function$;
+
+create or replace function public.oria_commerce_assistant_owner_inbox_list_v1(
+    p_user_id uuid,
+    p_assistant_id uuid default null,
+    p_limit integer default 30,
+    p_offset integer default 0
+) returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+    v_rows jsonb;
+begin
+    if p_user_id is null or p_limit < 1 or p_limit > 100 or p_offset < 0 then
+        raise exception 'Invalid Assistant inbox pagination' using errcode = '22023';
+    end if;
+
+    if p_assistant_id is not null and not exists (
+        select 1 from public.oria_assistants a
+         where a.id = p_assistant_id and a.owner_user_id = p_user_id
+    ) then
+        raise exception 'Assistant not owned by user' using errcode = '42501';
+    end if;
+
+    select coalesce(jsonb_agg(q.payload order by q.created_at desc), '[]'::jsonb)
+      into v_rows
+      from (
+          select c.created_at,
+                 jsonb_build_object(
+                     'conversation_id', c.id,
+                     'assistant_id', c.assistant_id,
+                     'assistant_name', a.name,
+                     'customer_id', c.commerce_customer_id,
+                     'customer_name', coalesce(cu.display_name, 'Visiteur'),
+                     'created_at', c.created_at,
+                     'human_takeover_active', c.human_takeover_active,
+                     'last_message', (
+                         select jsonb_build_object(
+                             'role', m.role, 'sender_type', m.sender_type,
+                             'content', left(m.content, 260), 'created_at', m.created_at
+                         )
+                           from public.oria_assistant_messages m
+                          where m.conversation_id = c.id
+                          order by m.created_at desc
+                          limit 1
+                     )
+                 ) as payload
+            from public.oria_assistant_conversations c
+            join public.oria_assistants a on a.id = c.assistant_id
+            left join public.oria_commerce_customers cu
+              on cu.id = c.commerce_customer_id and cu.business_id = c.commerce_business_id
+           where c.owner_user_id = p_user_id
+             and (p_assistant_id is null or c.assistant_id = p_assistant_id)
+           order by c.created_at desc
+           limit p_limit offset p_offset
+      ) q;
+
+    return jsonb_build_object('success', true, 'conversations', v_rows);
+end;
+$function$;
+
+create or replace function public.oria_commerce_assistant_owner_conversation_get_v1(
+    p_user_id uuid,
+    p_conversation_id uuid
+) returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+    v_conversation public.oria_assistant_conversations%rowtype;
+    v_assistant public.oria_assistants%rowtype;
+    v_customer public.oria_commerce_customers%rowtype;
+    v_messages jsonb;
+begin
+    select * into v_conversation
+      from public.oria_assistant_conversations c
+     where c.id = p_conversation_id and c.owner_user_id = p_user_id;
+    if not found then raise exception 'Assistant conversation not found' using errcode = 'P0002'; end if;
+
+    select * into v_assistant
+      from public.oria_assistants a
+     where a.id = v_conversation.assistant_id and a.owner_user_id = p_user_id;
+    if not found then raise exception 'Assistant conversation is not owned by user' using errcode = '42501'; end if;
+
+    if v_conversation.commerce_customer_id is not null then
+        select * into v_customer
+          from public.oria_commerce_customers cu
+         where cu.id = v_conversation.commerce_customer_id
+           and cu.business_id = v_conversation.commerce_business_id;
+    end if;
+
+    select coalesce(jsonb_agg(
+               jsonb_build_object('id', m.id, 'role', m.role, 'sender_type', m.sender_type,
+                                  'content', m.content, 'created_at', m.created_at)
+               order by m.created_at
+           ), '[]'::jsonb)
+      into v_messages
+      from public.oria_assistant_messages m
+     where m.conversation_id = p_conversation_id;
+
+    return jsonb_build_object(
+        'success', true,
+        'conversation', jsonb_build_object(
+            'conversation_id', v_conversation.id,
+            'assistant_id', v_assistant.id,
+            'assistant_name', v_assistant.name,
+            'customer_id', v_conversation.commerce_customer_id,
+            'customer_name', coalesce(v_customer.display_name, 'Visiteur'),
+            'business_id', v_conversation.commerce_business_id,
+            'human_takeover_active', v_conversation.human_takeover_active,
+            'created_at', v_conversation.created_at
+        ),
+        'messages', v_messages
+    );
+end;
+$function$;
+
+create or replace function public.oria_commerce_assistant_owner_message_send_v1(
+    p_user_id uuid,
+    p_conversation_id uuid,
+    p_content text
+) returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+    v_conversation public.oria_assistant_conversations%rowtype;
+    v_message public.oria_assistant_messages%rowtype;
+begin
+    if p_content is null or char_length(btrim(p_content)) < 1 or char_length(p_content) > 6000 then
+        raise exception 'Invalid owner message content' using errcode = '22023';
+    end if;
+
+    select * into v_conversation
+      from public.oria_assistant_conversations c
+     where c.id = p_conversation_id and c.owner_user_id = p_user_id
+     for update;
+    if not found then raise exception 'Assistant conversation not found' using errcode = 'P0002'; end if;
+
+    if not exists (
+        select 1 from public.oria_assistants a
+         where a.id = v_conversation.assistant_id and a.owner_user_id = p_user_id
+           and a.archived_at is null
+    ) then
+        raise exception 'Assistant conversation is not writable' using errcode = '42501';
+    end if;
+
+    update public.oria_assistant_conversations
+       set human_takeover_active = true,
+           human_takeover_at = now(),
+           human_takeover_by_user_id = p_user_id
+     where id = p_conversation_id;
+
+    insert into public.oria_assistant_messages
+        (conversation_id, owner_user_id, role, sender_type, content)
+    values
+        (p_conversation_id, p_user_id, 'assistant', 'owner', btrim(p_content))
+    returning * into v_message;
+
+    if v_conversation.commerce_customer_id is not null
+       and v_conversation.commerce_business_id is not null then
+        insert into public.oria_commerce_customer_activities
+            (business_id, customer_id, activity_type, channel, direction,
+             subject, content, created_by_user_id)
+        values
+            (v_conversation.commerce_business_id, v_conversation.commerce_customer_id,
+             'message', 'web', 'outbound', 'Message du propriétaire',
+             left(btrim(p_content), 6000), p_user_id);
+        update public.oria_commerce_customers
+           set updated_at = now()
+         where id = v_conversation.commerce_customer_id
+           and business_id = v_conversation.commerce_business_id;
+    end if;
+
+    return jsonb_build_object(
+        'success', true,
+        'message', jsonb_build_object(
+            'id', v_message.id, 'role', v_message.role, 'sender_type', v_message.sender_type,
+            'content', v_message.content, 'created_at', v_message.created_at
+        ),
+        'human_takeover_active', true
+    );
+end;
+$function$;
+
+create or replace function public.oria_commerce_assistant_owner_takeover_set_v1(
+    p_user_id uuid,
+    p_conversation_id uuid,
+    p_active boolean
+) returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+    v_conversation public.oria_assistant_conversations%rowtype;
+begin
+    if p_active is null then
+        raise exception 'Missing takeover state' using errcode = '22023';
+    end if;
+
+    select * into v_conversation
+      from public.oria_assistant_conversations c
+     where c.id = p_conversation_id and c.owner_user_id = p_user_id
+     for update;
+    if not found then raise exception 'Assistant conversation not found' using errcode = 'P0002'; end if;
+
+    if not exists (
+        select 1 from public.oria_assistants a
+         where a.id = v_conversation.assistant_id and a.owner_user_id = p_user_id
+           and a.archived_at is null
+    ) then
+        raise exception 'Assistant conversation is not writable' using errcode = '42501';
+    end if;
+
+    update public.oria_assistant_conversations
+       set human_takeover_active = p_active,
+           human_takeover_at = case when p_active then now() else null end,
+           human_takeover_by_user_id = case when p_active then p_user_id else null end
+     where id = p_conversation_id;
+
+    return jsonb_build_object('success', true, 'human_takeover_active', p_active);
+end;
+$function$;
+
+revoke all on function public.oria_commerce_assistant_customer_context_get_v1(uuid,uuid,uuid,uuid,text)
+    from public, anon, authenticated;
+revoke all on function public.oria_commerce_assistant_owner_inbox_list_v1(uuid,uuid,integer,integer)
+    from public, anon, authenticated;
+revoke all on function public.oria_commerce_assistant_owner_conversation_get_v1(uuid,uuid)
+    from public, anon, authenticated;
+revoke all on function public.oria_commerce_assistant_owner_message_send_v1(uuid,uuid,text)
+    from public, anon, authenticated;
+revoke all on function public.oria_commerce_assistant_owner_takeover_set_v1(uuid,uuid,boolean)
+    from public, anon, authenticated;
+
+grant execute on function public.oria_commerce_assistant_customer_context_get_v1(uuid,uuid,uuid,uuid,text)
+    to service_role;
+grant execute on function public.oria_commerce_assistant_owner_inbox_list_v1(uuid,uuid,integer,integer)
+    to service_role;
+grant execute on function public.oria_commerce_assistant_owner_conversation_get_v1(uuid,uuid)
+    to service_role;
+grant execute on function public.oria_commerce_assistant_owner_message_send_v1(uuid,uuid,text)
+    to service_role;
+grant execute on function public.oria_commerce_assistant_owner_takeover_set_v1(uuid,uuid,boolean)
+    to service_role;
+
 commit;
