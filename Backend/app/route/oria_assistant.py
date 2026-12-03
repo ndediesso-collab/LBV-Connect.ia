@@ -21,6 +21,7 @@ from app.services.oria_assistant_service import (
     restore_owner_assistant,
     get_public_assistant,
     get_public_assistant_for_generation,
+    list_visitor_conversations,
     list_owner_assistants,
     regenerate_owner_assistant_link,
     send_visitor_message,
@@ -85,6 +86,11 @@ class AssistantUpdatePayload(BaseModel):
     timezone: str | None = Field(default=None, min_length=1, max_length=80)
     commerce_business_id: UUID | None = None
     is_public: bool | None = None
+
+
+class VisitorConversationStartPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    visitor_token: str | None = Field(default=None, min_length=32, max_length=256)
 
 
 class VisitorMessagePayload(BaseModel):
@@ -406,9 +412,26 @@ def public_assistant_info(slug: str):
 
 
 @router.post("/public/{slug}/conversations", status_code=201)
-def public_start_conversation(slug: str):
+def public_start_conversation(
+    slug: str,
+    payload: VisitorConversationStartPayload | None = None,
+):
     assistant = get_public_assistant(slug)
-    return {"success": True, **start_visitor_conversation(assistant)}
+    return {"success": True, **start_visitor_conversation(
+        assistant, visitor_token=payload.visitor_token if payload else None,
+    )}
+
+
+@router.get("/public/{slug}/conversations")
+def public_list_conversations(
+    slug: str,
+    visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
+):
+    assistant = get_public_assistant(slug)
+    return {
+        "success": True,
+        "conversations": list_visitor_conversations(str(assistant["id"]), visitor_token or ""),
+    }
 
 
 @router.get("/public/{slug}/conversations/{conversation_id}/messages")
