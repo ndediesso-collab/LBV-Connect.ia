@@ -527,6 +527,8 @@ revoke all on function public.oria_commerce_assistant_ticket_orders_list_v1(uuid
     from public, anon, authenticated;
 revoke all on function public.oria_commerce_assistant_ticket_payment_submit_v1(uuid,uuid,text,uuid,text,text)
     from public, anon, authenticated;
+revoke all on function public.oria_commerce_assistant_documents_list_for_visitor_v1(uuid,uuid,text)
+    from public, anon, authenticated;
 revoke all on function public.oria_commerce_assistant_ticket_document_context_v1(uuid,uuid,uuid)
     from public, anon, authenticated;
 revoke all on function public.oria_commerce_assistant_ticket_document_publish_v1(uuid,uuid,uuid,uuid,text,text,text)
@@ -536,6 +538,7 @@ grant execute on function public.oria_commerce_assistant_public_events_v1(text) 
 grant execute on function public.oria_commerce_assistant_ticket_order_create_v1(text,uuid,uuid,text,uuid,text,uuid,integer,text,text,text,text,text) to service_role;
 grant execute on function public.oria_commerce_assistant_ticket_orders_list_v1(uuid,uuid,text) to service_role;
 grant execute on function public.oria_commerce_assistant_ticket_payment_submit_v1(uuid,uuid,text,uuid,text,text) to service_role;
+grant execute on function public.oria_commerce_assistant_documents_list_for_visitor_v1(uuid,uuid,text) to service_role;
 grant execute on function public.oria_commerce_assistant_ticket_document_context_v1(uuid,uuid,uuid) to service_role;
 grant execute on function public.oria_commerce_assistant_ticket_document_publish_v1(uuid,uuid,uuid,uuid,text,text,text) to service_role;
 
