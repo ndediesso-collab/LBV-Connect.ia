@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { ArrowLeft, Bot, LoaderCircle, RefreshCw, Search, UserRound } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
@@ -20,6 +20,8 @@ type RequestRow = {
   customer_email?: string | null;
   customer_details?: Record<string, unknown> | null;
   status: RequestStatus;
+  merchant_validated_at?: string | null;
+  merchant_validated_by_user_id?: string | null;
   assistant_name?: string;
   commerce_customer_id?: string;
   commerce_customer_name?: string;
@@ -54,6 +56,10 @@ export default function CommerceAssistantRequestsPage() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [documentType, setDocumentType] = useState<"ticket" | "receipt" | "other">("ticket");
+  const [documentTitle, setDocumentTitle] = useState("");
+  const [documentFile, setDocumentFile] = useState<File | null>(null);
 
   const api = useCallback(async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
     const { data: { session } } = await supabase.auth.getSession();
@@ -61,7 +67,11 @@ export default function CommerceAssistantRequestsPage() {
       throw new Error("Session ORIA expirée. Reconnecte-toi pour accéder à Commerce.");
     }
     const headers = new Headers(init.headers);
-    headers.set("Content-Type", "application/json");
+    if (init.body instanceof Blob) {
+      if (!headers.has("Content-Type")) headers.set("Content-Type", "application/pdf");
+    } else if (!headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
     headers.set("user-id", session.user.id);
     headers.set("authorization", `Bearer ${session.access_token}`);
     const response = await fetch(`${API_URL}${path}`, { ...init, headers, cache: "no-store" });
@@ -118,7 +128,10 @@ export default function CommerceAssistantRequestsPage() {
     setError("");
     try {
       const payload = await api<{ request: RequestRow }>(`/assistant/requests/${encodeURIComponent(row.id)}`);
-      setSelected(payload.request);
+      setSelected({ ...row, ...payload.request });
+      setDocumentTitle(`${row.request_type || "Document"} - ${row.customer_name}`.slice(0, 160));
+      setDocumentFile(null);
+      setNotice("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossible de charger le détail.");
     } finally {
@@ -130,6 +143,7 @@ export default function CommerceAssistantRequestsPage() {
     if (!selected || saving) return;
     setSaving(true);
     setError("");
+    setNotice("");
     try {
       const payload = await api<{ request: RequestRow }>(`/assistant/requests/${encodeURIComponent(selected.id)}`, {
         method: "PATCH",
@@ -139,6 +153,56 @@ export default function CommerceAssistantRequestsPage() {
       await loadRequests();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossible de modifier le statut.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const validateRequest = async () => {
+    if (!selected || !businessId || saving) return;
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const payload = await api<{ validation: { merchant_validated_at: string; merchant_validated_by_user_id: string } }>(
+        `/commerce/businesses/${encodeURIComponent(businessId)}/assistant-requests/${encodeURIComponent(selected.id)}/validate`,
+        { method: "POST", body: JSON.stringify({}) },
+      );
+      setSelected(current => current ? {
+        ...current,
+        merchant_validated_at: payload.validation.merchant_validated_at,
+        merchant_validated_by_user_id: payload.validation.merchant_validated_by_user_id,
+      } : current);
+      setNotice("Validation manuelle enregistrée. Tu peux maintenant publier un PDF dans la boutique du client.");
+      await loadRequests();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de valider la demande.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const publishDocument = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!selected || !businessId || !selected.merchant_validated_at || !documentFile || saving) return;
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const params = new URLSearchParams({
+        document_type: documentType,
+        title: documentTitle.trim(),
+        file_name: documentFile.name,
+      });
+      await api(
+        `/commerce/businesses/${encodeURIComponent(businessId)}/assistant-requests/${encodeURIComponent(selected.id)}/documents?${params.toString()}`,
+        { method: "POST", headers: { "Content-Type": "application/pdf" }, body: documentFile },
+      );
+      setDocumentFile(null);
+      setNotice("PDF publié dans la conversation du client. Il recevra une notification dans sa boutique et pourra consulter ou télécharger le document.");
+      await loadRequests();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de publier le PDF.");
     } finally {
       setSaving(false);
     }
@@ -162,6 +226,7 @@ export default function CommerceAssistantRequestsPage() {
       </header>
 
       <div className="mx-auto max-w-7xl px-4 py-7 sm:px-6 lg:py-10">
+        {notice && <p role="status" className="mb-5 rounded-xl border border-border bg-surface-secondary px-4 py-3 text-sm">{notice}</p>}
         <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted">ORIA Commerce · Source unique des demandes</p>
@@ -241,6 +306,35 @@ export default function CommerceAssistantRequestsPage() {
                   </div>
                   <div className="mt-4 rounded-xl border border-border p-4"><p className="text-xs font-semibold">Résumé</p><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-muted">{selected.summary}</p></div>
                   {selected.customer_details && Object.keys(selected.customer_details).length > 0 && <div className="mt-4 rounded-xl border border-border p-4"><p className="text-xs font-semibold">Informations complémentaires</p><dl className="mt-3 grid gap-3 sm:grid-cols-2">{Object.entries(selected.customer_details).map(([key, value]) => <div key={key}><dt className="text-[11px] text-muted">{key}</dt><dd className="mt-0.5 whitespace-pre-wrap text-sm font-medium">{String(value)}</dd></div>)}</dl></div>}
+                  <div className="mt-5 rounded-xl border border-border bg-surface-secondary p-4">
+                    {!selected.merchant_validated_at ? (
+                      <>
+                        <p className="text-sm font-semibold">Validation manuelle obligatoire</p>
+                        <p className="mt-1 text-xs leading-5 text-muted">Le ticket ou le reçu ne sera pas livré automatiquement. Vérifie d’abord la demande et, si nécessaire, le paiement. La publication du PDF sera activée uniquement après ta validation.</p>
+                        <button type="button" onClick={() => void validateRequest()} disabled={saving || selected.status === "cancelled"} className="mt-3 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-50">{saving ? "Validation…" : "J’ai vérifié : valider manuellement"}</button>
+                      </>
+                    ) : (
+                      <>
+                        <p className="text-sm font-semibold text-emerald-700">Demande validée manuellement</p>
+                        <p className="mt-1 text-xs text-muted">Validation enregistrée le {dateLabel(selected.merchant_validated_at)}. Tu peux maintenant livrer le PDF dans la conversation du client.</p>
+                        <form onSubmit={publishDocument} className="mt-4 grid gap-3">
+                          <label className="grid gap-1.5 text-xs font-medium text-muted">Type de document
+                            <select value={documentType} onChange={event => setDocumentType(event.target.value as "ticket" | "receipt" | "other")} className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground">
+                              <option value="ticket">Ticket</option><option value="receipt">Reçu</option><option value="other">Autre document</option>
+                            </select>
+                          </label>
+                          <label className="grid gap-1.5 text-xs font-medium text-muted">Titre affiché au client
+                            <input required maxLength={160} value={documentTitle} onChange={event => setDocumentTitle(event.target.value)} className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground" placeholder="Ex. Ticket de réservation" />
+                          </label>
+                          <label className="grid gap-1.5 text-xs font-medium text-muted">Fichier PDF
+                            <input required type="file" accept="application/pdf,.pdf" onChange={event => setDocumentFile(event.target.files?.[0] || null)} className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground file:mr-3 file:rounded-lg file:border-0 file:bg-surface-secondary file:px-3 file:py-2 file:text-xs file:font-semibold" />
+                            <span className="text-[11px] font-normal">PDF uniquement · 15 Mo maximum. Le document sera ajouté dans la conversation de ce client.</span>
+                          </label>
+                          <button disabled={saving || !documentFile || !documentTitle.trim()} type="submit" className="inline-flex items-center justify-center gap-2 rounded-xl bg-foreground px-4 py-3 text-xs font-semibold text-background disabled:opacity-50">{saving ? "Publication…" : "Publier le PDF dans la boutique"}</button>
+                        </form>
+                      </>
+                    )}
+                  </div>
                   <div className="mt-5"><h3 className="text-sm font-semibold">Historique de la conversation</h3><div className="mt-3 max-h-[360px] space-y-3 overflow-y-auto rounded-xl border border-border bg-background p-3">{(selected.messages || []).length === 0 ? <p className="p-3 text-xs text-muted">Aucun message disponible.</p> : selected.messages?.map(message => <div key={message.id} className={`max-w-[92%] rounded-xl p-3 text-xs leading-5 ${message.role === "user" ? "ml-auto bg-foreground text-background" : "bg-surface-secondary text-foreground"}`}><p className="mb-1 text-[10px] font-semibold opacity-60">{message.role === "user" ? "Client" : selected.assistant_name}</p><p className="whitespace-pre-wrap">{message.content}</p></div>)}</div></div>
                   <p className="mt-4 text-[11px] leading-5 text-muted">La notification de demande existante est conservée. Les statuts visibles ici sont les mêmes que dans l’espace Assistant.</p>
                 </div>}
