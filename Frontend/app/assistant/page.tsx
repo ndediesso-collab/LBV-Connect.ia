@@ -410,7 +410,7 @@ export default function AssistantWorkspacePage() {
             <p className="mt-3 text-xs leading-5 text-muted">
               {pushStatus.push_enabled && pushStatus.device_count > 0
                 ? `${pushStatus.device_count} appareil(s) enregistré(s) pour ce compte.`
-                : "Enregistre cet appareil pour recevoir les alertes ORIA, même lorsque le site n'est pas ouvert."}
+                : "Enregistre cet appareil pour recevoir les alertes ORIA, même lorsque le site n’est pas ouvert."}
             </p>
             {!pushStatus.ready && <p className="mt-2 text-xs leading-5 text-amber-700">Le service Push du serveur doit être activé pour terminer l'inscription.</p>}
             {pushError && <p role="alert" className="mt-2 text-xs leading-5 text-red-600">{pushError}</p>}
@@ -556,7 +556,7 @@ export default function AssistantWorkspacePage() {
                     <p className="mt-1 text-xs leading-5 text-muted">Ces coordonnées peuvent être communiquées aux visiteurs. Elles sont propres à cet assistant.</p>
                   </div>
                   <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                    <label className="grid gap-2 text-sm font-medium sm:col-span-2">Nom de l'entreprise
+                    <label className="grid gap-2 text-sm font-medium sm:col-span-2">Nom de l&apos;entreprise
                       <input type="text" maxLength={120} value={editor.business_name} onChange={e => setEditor(v => ({ ...v, business_name: e.target.value }))} placeholder="Ex. Société Exemple" className="w-full rounded-xl border border-border bg-background px-4 py-3 font-normal outline-none focus:border-foreground" />
                       <span className="text-xs font-normal leading-5 text-muted">Renseigne le nom officiel ou commercial de l’organisation. Il permet d’identifier clairement l’entreprise dans les informations communiquées et le suivi interne.</span>
                     </label>
