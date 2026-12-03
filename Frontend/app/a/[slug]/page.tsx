@@ -5,7 +5,7 @@ import { OriaRichMessage } from "@/components/oria-chat/OriaRichMessage";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
-  ArrowUp, Building2, CarFront, Check, Copy, Hotel, LoaderCircle,
+  ArrowUp, Building2, CarFront, Check, Copy, Download, Eye, FileText, Hotel, LoaderCircle,
   LockKeyhole, MessageCircle, Plus, RefreshCw, Store,
 } from "lucide-react";
 
@@ -17,11 +17,20 @@ type PublicAssistant = {
   welcome_message: string;
   slug: string;
 };
+type PublicAttachment = {
+  id: string;
+  document_type: "ticket" | "receipt" | "other";
+  title: string;
+  file_name: string;
+  content_type: "application/pdf";
+  published_at?: string;
+};
 type Message = {
   id: string;
   role: "user" | "assistant";
   content: string;
   created_at?: string;
+  attachments?: PublicAttachment[];
 };
 type VisitorSession = { conversation_id: string; visitor_token: string };
 type ConversationSummary = { conversation_id: string; created_at: string };
@@ -315,6 +324,43 @@ export default function PublicAssistantPage() {
     }
   };
 
+  const openDocument = async (attachment: PublicAttachment, download = false) => {
+    if (!visitor) return;
+    const openedWindow = download ? null : window.open("about:blank", "_blank");
+    try {
+      const response = await fetch(
+        `${API_URL}/assistant/public/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(visitor.conversation_id)}/documents/${encodeURIComponent(attachment.id)}?download=${download ? "true" : "false"}`,
+        { headers: { "x-oria-visitor-token": visitor.visitor_token }, cache: "no-store" },
+      );
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        throw new PublicApiError(typeof payload.detail === "string" ? payload.detail : "Le document ne peut pas être ouvert.", response.status);
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      if (download) {
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = attachment.file_name || "document.pdf";
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+      } else if (openedWindow) {
+        openedWindow.location.replace(url);
+      } else {
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.target = "_blank";
+        anchor.rel = "noopener noreferrer";
+        anchor.click();
+      }
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (err) {
+      openedWindow?.close();
+      setError(userFacingError(err));
+    }
+  };
+
   const confirmPendingRequest = async () => {
     if (!pendingRequest || !visitor || confirmingRequest) return;
     setConfirmingRequest(true);
@@ -602,6 +648,25 @@ export default function PublicAssistantPage() {
                       <div className="oria-message-content">
                         <div className="oria-message-meta">{message.role === "user" ? "Vous · à l'instant" : `${assistant.name} · à l'instant`}</div>
                         <div className="oria-bubble oria-bubble-markdown"><OriaRichMessage content={message.content} language="fr" /></div>
+                        {message.attachments?.map(attachment => (
+                          <div key={attachment.id} className="mt-2 rounded-xl border border-neutral-200 bg-white p-3 text-neutral-900 shadow-sm">
+                            <div className="flex items-center gap-2">
+                              <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-red-50 text-red-700"><FileText size={18} /></span>
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-xs font-semibold">{attachment.title}</p>
+                                <p className="mt-0.5 truncate text-[10px] text-neutral-500">{attachment.file_name} · PDF</p>
+                              </div>
+                            </div>
+                            <div className="mt-3 flex flex-wrap gap-2">
+                              <button type="button" onClick={() => void openDocument(attachment)} className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-2 text-[11px] font-semibold hover:bg-neutral-50">
+                                <Eye size={13} /> Consulter
+                              </button>
+                              <button type="button" onClick={() => void openDocument(attachment, true)} className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-900 px-3 py-2 text-[11px] font-semibold text-white hover:bg-neutral-700">
+                                <Download size={13} /> Télécharger
+                              </button>
+                            </div>
+                          </div>
+                        ))}
                         <div className="mt-1 flex justify-end">
                           <button type="button" onClick={() => void copyMessage(message)} className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-900" aria-label={copiedMessageId === message.id ? "Message copié" : "Copier le message"} title="Copier le message">
                             {copiedMessageId === message.id ? <Check size={12} /> : <Copy size={12} />}
