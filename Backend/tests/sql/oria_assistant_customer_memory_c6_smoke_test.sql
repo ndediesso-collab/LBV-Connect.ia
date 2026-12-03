@@ -20,6 +20,11 @@ declare
     v_owner_message jsonb;
     v_visitor_message jsonb;
     v_request_link jsonb;
+    v_subscription jsonb;
+    v_notifications jsonb;
+    v_finish jsonb;
+    v_event_id uuid;
+    v_lease_token uuid;
     v_customer_id uuid;
 begin
     insert into auth.users (id, email, email_confirmed_at)
@@ -107,6 +112,15 @@ begin
         raise exception 'C6 owner conversation detail did not return the transcript';
     end if;
 
+    select public.oria_assistant_visitor_push_subscribe_v1(
+        v_assistant, v_conversation, v_token,
+        'https://push.example.test/subscription/c6',
+        repeat('p', 48), repeat('a', 16)
+    ) into v_subscription;
+    if v_subscription->>'subscribed' <> 'true' then
+        raise exception 'C6 visitor push subscription was not saved';
+    end if;
+
     select public.oria_commerce_assistant_owner_message_send_v1(
         v_owner, v_conversation, 'Votre message est bien reçu, Awa.'
     ) into v_owner_message;
@@ -152,6 +166,20 @@ begin
            and i.identity_type in ('email', 'phone')
     ) then
         raise exception 'C6 stored an unverified contact candidate as an identity';
+    end if;
+
+    select public.oria_assistant_customer_notifications_claim_v1(20) into v_notifications;
+    if jsonb_array_length(v_notifications->'events') < 3 then
+        raise exception 'C6 did not enqueue customer identification and conversation notifications: %', v_notifications;
+    end if;
+
+    v_event_id := (v_notifications->'events'->0->>'id')::uuid;
+    v_lease_token := (v_notifications->'events'->0->>'lease_token')::uuid;
+    select public.oria_assistant_customer_notifications_finish_v1(
+        v_event_id, v_lease_token, 'sent', null, null
+    ) into v_finish;
+    if v_finish->>'success' <> 'true' then
+        raise exception 'C6 customer notification lease could not be finalized';
     end if;
 end;
 $c6$;
