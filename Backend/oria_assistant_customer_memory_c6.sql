@@ -989,6 +989,7 @@ create index if not exists oria_assistant_visitor_push_conversation_idx
 
 alter table public.oria_assistant_visitor_push_subscriptions enable row level security;
 revoke all on table public.oria_assistant_visitor_push_subscriptions from public, anon, authenticated, service_role;
+grant select, delete on table public.oria_assistant_visitor_push_subscriptions to service_role;
 
 create table if not exists public.oria_assistant_customer_notification_outbox (
     id uuid primary key default gen_random_uuid(),
@@ -1348,7 +1349,9 @@ declare
     v_assistant public.oria_assistants%rowtype;
 begin
     if new.status <> 'published' then return new; end if;
-    if tg_op = 'UPDATE' and old.status is not distinct from new.status then return new; end if;
+    if tg_op = 'UPDATE' then
+        if old.status is not distinct from new.status then return new; end if;
+    end if;
 
     select * into v_assistant from public.oria_assistants a where a.id = new.assistant_id;
     if not found then return new; end if;
