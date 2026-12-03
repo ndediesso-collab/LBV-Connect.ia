@@ -705,6 +705,61 @@ def _merge_currency_buckets(items: list[dict[str, Any]]) -> dict[str, dict[str, 
     return result
 
 
+def _merge_ticketing_summaries(items: list[dict[str, Any]]) -> dict[str, Any]:
+    count_fields = (
+        "events_linked", "orders_created", "tickets_reserved",
+        "awaiting_payment_orders", "paid_orders", "tickets_paid",
+        "payer_identity_complete_orders", "payer_identity_missing_orders",
+    )
+    totals = {key: sum(int(item.get("ticketing", {}).get(key) or 0) for item in items) for key in count_fields}
+    currencies: dict[str, dict[str, Any]] = {}
+    currency_counts = ("orders_created", "tickets_reserved", "awaiting_payment_orders", "paid_orders", "tickets_paid")
+    currency_amounts = ("collected_total", "pending_total")
+    mutable_currency: dict[str, dict[str, Any]] = defaultdict(lambda: {
+        **{key: 0 for key in currency_counts},
+        **{key: Decimal("0") for key in currency_amounts},
+    })
+    event_map: dict[str, dict[str, Any]] = {}
+    for item in items:
+        for currency, bucket in item.get("ticketing", {}).get("by_currency", {}).items():
+            target = mutable_currency[str(currency).upper()]
+            for key in currency_counts:
+                target[key] += int(bucket.get(key) or 0)
+            for key in currency_amounts:
+                target[key] += _decimal(bucket.get(key))
+        for event in item.get("ticketing", {}).get("by_event", []):
+            key = str(event.get("event_slug") or event.get("event_title") or "event")
+            target = event_map.setdefault(key, {
+                "event_title": str(event.get("event_title") or "Événement"),
+                "event_slug": str(event.get("event_slug") or ""),
+                "currency": str(event.get("currency") or "XAF").upper(),
+                "orders_created": 0, "tickets_reserved": 0, "awaiting_payment_orders": 0,
+                "paid_orders": 0, "tickets_paid": 0, "collected_total": Decimal("0"),
+            })
+            for field in ("orders_created", "tickets_reserved", "awaiting_payment_orders", "paid_orders", "tickets_paid"):
+                target[field] += int(event.get(field) or 0)
+            target["collected_total"] += _decimal(event.get("collected_total"))
+
+    for currency, bucket in mutable_currency.items():
+        currencies[currency] = {
+            **{key: int(bucket[key]) for key in currency_counts},
+            **{key: _money(bucket[key]) for key in currency_amounts},
+        }
+
+    return {
+        **totals,
+        "by_currency": currencies,
+        "by_event": [{
+            **{key: value for key, value in event.items() if key != "collected_total"},
+            "collected_total": _money(event["collected_total"]),
+        } for event in event_map.values()],
+        "revenue_attribution": (
+            "Les recettes sont comptabilisées à la date de confirmation du paiement (paid_at), "
+            "jamais à la simple création de la réservation."
+        ),
+    }
+
+
 def _merge_summaries(items: list[dict[str, Any]], start: date, end: date) -> dict[str, Any]:
     if not items:
         return {
@@ -712,6 +767,7 @@ def _merge_summaries(items: list[dict[str, Any]], start: date, end: date) -> dic
             "activity": {"conversations_initiated": 0, "completed_ai_responses": 0, "messages_exchanged": 0, "visitor_messages": 0, "ai_messages": 0, "technical_confirmations": 0},
             "leads": {"confirmed_requests": 0, "conversations_with_confirmed_request": 0, "conversation_to_request_rate": None, "pipeline": {key: 0 for key in REQUEST_STATUSES}, "contact_quality": _contact_metrics([]), "by_type": [], "themes": [], "open_or_pending_requests": 0},
             "sales": {"tracked_requests": 0, "won_tracked_requests": 0, "untracked_confirmed_requests": 0, "financial_records_in_period": 0, "by_currency": {}, "sales_conversion_rate_tracked_only": None, "conversion_denominator": "Demandes de la période ayant un résultat commercial renseigné au moment du bilan"},
+            "ticketing": _merge_ticketing_summaries([]),
             "usage": {"consumed_credits": 0, "actual_api_cost_xaf": None, "api_cost_available_runs": 0, "api_cost_missing_runs": 0},
             "trends": [], "assistants_included": 0,
         }
@@ -727,13 +783,14 @@ def _merge_summaries(items: list[dict[str, Any]], start: date, end: date) -> dic
     contact_counts["contact_method_rate"] = _rate(contact_counts["with_at_least_one_contact_method"], total_requests)
     type_counter: Counter[str] = Counter()
     theme_counter: Counter[str] = Counter()
-    trend_map: dict[str, dict[str, int]] = defaultdict(lambda: {"conversations": 0, "confirmed_requests": 0})
+    trend_map: dict[str, dict[str, int]] = defaultdict(lambda: {"conversations": 0, "confirmed_requests": 0, "ticket_orders": 0})
     for item in items:
         for row in item["leads"]["by_type"]: type_counter[row["request_type"]] += row["count"]
         for row in item["leads"]["themes"]: theme_counter[row["theme"]] += row["mentions"]
         for row in item["trends"]:
             trend_map[row["date"]]["conversations"] += row["conversations"]
             trend_map[row["date"]]["confirmed_requests"] += row["confirmed_requests"]
+            trend_map[row["date"]]["ticket_orders"] += row.get("ticket_orders", 0)
     completed = sum(item["usage"]["api_cost_available_runs"] for item in items)
     missing = sum(item["usage"]["api_cost_missing_runs"] for item in items)
     cost_sum = sum((_decimal(item["usage"].get("actual_api_cost_xaf")) for item in items), Decimal("0"))
@@ -769,6 +826,7 @@ def _merge_summaries(items: list[dict[str, Any]], start: date, end: date) -> dic
             "sales_conversion_rate_tracked_only": _rate(won, tracked),
             "conversion_denominator": "Demandes de la période ayant un résultat commercial renseigné au moment du bilan",
         },
+        "ticketing": _merge_ticketing_summaries(items),
         "usage": usage,
         "trends": [{"date": day, **trend_map[day]} for day in sorted(trend_map)],
         "assistants_included": len(items),
@@ -784,6 +842,9 @@ def _comparison(current: dict[str, Any], previous: dict[str, Any]) -> dict[str, 
         ("tracked_requests", "sales"),
         ("won_tracked_requests", "sales"),
         ("financial_records_in_period", "sales"),
+        ("orders_created", "ticketing"),
+        ("paid_orders", "ticketing"),
+        ("tickets_paid", "ticketing"),
     )
     result: dict[str, Any] = {"previous_period": previous["period"], "metrics": {}, "financial_by_currency": {}}
     for metric, group in fields:
