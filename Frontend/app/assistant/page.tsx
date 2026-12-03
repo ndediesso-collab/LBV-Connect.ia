@@ -461,6 +461,9 @@ export default function AssistantWorkspacePage() {
             <h1 className="mt-2 text-2xl font-semibold tracking-tight">Mes assistants</h1>
             <p className="mt-2 text-sm leading-6 text-muted">Crée un assistant spécialisé, définis son comportement et partage-le avec un lien public.</p>
           </div>
+          <Link href="/assistant/inbox" className="flex items-center justify-between rounded-xl border border-border bg-surface px-4 py-3 text-sm font-semibold transition hover:bg-surface-secondary">
+            <span>Boîte de réception</span><span className="text-xs text-muted">Conversations clients →</span>
+          </Link>
           <section className="rounded-2xl border border-border bg-surface p-4" aria-label="Notifications Push ORIA Assistant">
             <div className="flex items-center gap-2">
               <span className="grid size-9 place-items-center rounded-xl bg-surface-secondary"><BellRing size={18} /></span>
@@ -723,6 +726,17 @@ export default function AssistantWorkspacePage() {
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                     <p className="max-w-2xl text-xs leading-5 text-muted">Le lien reste identique même après modification du nom ou des instructions. Le renouveler invalide immédiatement l&apos;ancien lien.</p>
                     <button type="button" disabled={saving} onClick={() => void regeneratePublicLink()} className="inline-flex items-center gap-2 rounded-xl border border-violet-200 bg-white/70 px-3 py-2.5 text-xs font-semibold text-violet-800 transition hover:bg-white disabled:opacity-50 dark:border-border dark:bg-surface dark:text-foreground"><RotateCw size={14}/> Changer le lien</button>
+                  </div>
+                  <div className="mt-5 rounded-2xl border border-border bg-surface-secondary p-4">
+                    <p className="text-sm font-semibold">Réorienter vos clients depuis WhatsApp</p>
+                    <p className="mt-1 text-xs leading-5 text-muted">Copiez ce message et placez-le vous-même dans votre profil, votre message d&apos;accueil ou vos réponses WhatsApp Business. ORIA ne se connecte pas à WhatsApp et n&apos;envoie aucun message automatiquement.</p>
+                    <div className="mt-3 rounded-xl border border-border bg-background p-3 text-xs leading-6">
+                      Bonjour et bienvenue ! Pour poser vos questions, découvrir nos services et retrouver vos échanges, poursuivez votre discussion avec notre assistant ORIA ici : {getPublicUrl(selected)}
+                    </div>
+                    <button type="button" onClick={() => {
+                      const message = `Bonjour et bienvenue ! Pour poser vos questions, découvrir nos services et retrouver vos échanges, poursuivez votre discussion avec notre assistant ORIA ici : ${getPublicUrl(selected)}`;
+                      void navigator.clipboard.writeText(message).then(() => setNotice("Message de réorientation copié. Tu peux maintenant le coller dans WhatsApp Business.")).catch(() => setError("La copie n'a pas pu être effectuée."));
+                    }} className="mt-3 inline-flex items-center gap-2 rounded-xl border border-border bg-background px-3 py-2.5 text-xs font-semibold hover:bg-surface-secondary"><Copy size={14}/> Copier le message WhatsApp</button>
                   </div>
                 </div>
               )}

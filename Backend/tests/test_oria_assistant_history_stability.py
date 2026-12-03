@@ -101,7 +101,7 @@ def test_visitor_history_restores_settled_runs_and_returns_chronological_message
 
     assert restored == ["run-settled"]
     assert [row["id"] for row in messages] == ["m1", "m2"]
-    assert db.selects["oria_assistant_messages"] == ["id,role,content,created_at"]
+    assert db.selects["oria_assistant_messages"] == ["id,role,sender_type,content,created_at"]
 
 
 def test_visitor_cannot_read_history_with_another_session_token(monkeypatch):
@@ -194,7 +194,7 @@ def test_public_assistant_endpoint_exposes_only_the_public_allowlist(monkeypatch
 
     result = assistant_routes.public_assistant_info("support-abc")
 
-    assert set(result["assistant"]) == {"name", "description", "welcome_message", "slug", "ticketing_enabled", "banner_url"}
+    assert set(result["assistant"]) == {"name", "description", "welcome_message", "slug", "ticketing_enabled", "banner_url", "visitor_push_public_key"}
     assert result["assistant"]["ticketing_enabled"] is False
     assert result["assistant"]["banner_url"] is None
     assert "owner_user_id" not in result["assistant"]

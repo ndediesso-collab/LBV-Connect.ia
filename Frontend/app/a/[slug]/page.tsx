@@ -18,6 +18,7 @@ type PublicAssistant = {
   slug: string;
   ticketing_enabled?: boolean;
   banner_url?: string | null;
+  visitor_push_public_key?: string | null;
 };
 type PublicTicketType = {
   id: string;
@@ -73,6 +74,7 @@ type PublicAttachment = {
 type Message = {
   id: string;
   role: "user" | "assistant";
+  sender_type?: "visitor" | "assistant" | "owner" | "system";
   content: string;
   created_at?: string;
   attachments?: PublicAttachment[];
@@ -100,6 +102,16 @@ class PublicApiError extends Error {
     super(message);
     this.status = status;
   }
+}
+
+function decodeVapidPublicKey(value: string): ArrayBuffer {
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = normalized + "=".repeat((4 - normalized.length % 4) % 4);
+  const raw = atob(padded);
+  const buffer = new ArrayBuffer(raw.length);
+  const bytes = new Uint8Array(buffer);
+  for (let index = 0; index < raw.length; index += 1) bytes[index] = raw.charCodeAt(index);
+  return buffer;
 }
 
 function initialsFromName(name: string): string {
@@ -141,6 +153,10 @@ export default function PublicAssistantPage() {
   const [assistant, setAssistant] = useState<PublicAssistant | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [pendingRequest, setPendingRequest] = useState<PendingRequest | null>(null);
+  const [humanTakeoverActive, setHumanTakeoverActive] = useState(false);
+  const [visitorPushEnabled, setVisitorPushEnabled] = useState(false);
+  const [visitorPushBusy, setVisitorPushBusy] = useState(false);
+  const [visitorPushNotice, setVisitorPushNotice] = useState("");
   const [confirmingRequest, setConfirmingRequest] = useState(false);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [visitor, setVisitor] = useState<VisitorSession | null>(null);
@@ -211,6 +227,7 @@ export default function PublicAssistantPage() {
       return unchanged ? current : incomingMessages;
     });
     setPendingRequest(payload.pending_request && typeof payload.pending_request === "object" ? payload.pending_request as PendingRequest : null);
+    setHumanTakeoverActive(payload.human_takeover_active === true);
   }, [fetchPublic, slug]);
 
   const loadTicketingData = useCallback(async (session: VisitorSession) => {
@@ -286,6 +303,7 @@ export default function PublicAssistantPage() {
         const publicAssistant = info.assistant as PublicAssistant;
         if (!publicAssistant?.name) throw new PublicApiError("Cet assistant n'est pas disponible publiquement.", 404);
         setAssistant(publicAssistant);
+        setVisitorPushNotice("");
 
         let storedToken = "";
         let activeConversationId = "";
@@ -472,6 +490,45 @@ export default function PublicAssistantPage() {
     }
   };
 
+  const enableVisitorPush = async () => {
+    if (!assistant?.visitor_push_public_key || !visitor || visitorPushBusy) return;
+    setVisitorPushBusy(true);
+    setVisitorPushNotice("");
+    try {
+      if (!("Notification" in window) || !("serviceWorker" in navigator)) {
+        throw new Error("Les notifications navigateur ne sont pas prises en charge sur cet appareil.");
+      }
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") throw new Error("Autorisez les notifications dans votre navigateur pour recevoir les réponses de l'entreprise.");
+      const registration = await navigator.serviceWorker.register("/oria-assistant-push-sw.js");
+      const ready = await navigator.serviceWorker.ready;
+      const existing = await ready.pushManager.getSubscription();
+      const subscription = existing || await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: decodeVapidPublicKey(assistant.visitor_push_public_key),
+      });
+      const json = subscription.toJSON();
+      const endpoint = subscription.endpoint;
+      const p256dh = json.keys?.p256dh || "";
+      const auth = json.keys?.auth || "";
+      if (!endpoint || !p256dh || !auth) throw new Error("Le navigateur n'a pas fourni une inscription Push complète.");
+      await fetchPublic(
+        `/assistant/public/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(visitor.conversation_id)}/push-subscriptions`,
+        {
+          method: "POST",
+          headers: { "x-oria-visitor-token": visitor.visitor_token },
+          body: JSON.stringify({ endpoint, keys: { p256dh, auth } }),
+        },
+      );
+      setVisitorPushEnabled(true);
+      setVisitorPushNotice("Notifications activées : vous serez averti lorsqu'un membre de l'entreprise vous répondra ou qu'un document sera prêt.");
+    } catch (err) {
+      setVisitorPushNotice(err instanceof Error ? err.message : "Impossible d'activer les notifications.");
+    } finally {
+      setVisitorPushBusy(false);
+    }
+  };
+
   const sendMessage = async (rawText: string) => {
     const text = rawText.trim();
     if (!text || !visitor || sending) return;
@@ -495,12 +552,20 @@ export default function PublicAssistantPage() {
         },
       );
       pendingRequestRef.current = null;
-      setMessages((current) => [
-        ...current.map((item) => item.id === optimisticId ? { ...item, id: `user-${crypto.randomUUID()}` } : item),
-        { id: `answer-${crypto.randomUUID()}`, role: "assistant", content: String(payload.message || "") },
-      ]);
+      setMessages((current) => current.map((item) => item.id === optimisticId
+        ? { ...item, id: `user-${crypto.randomUUID()}`, sender_type: "visitor" }
+        : item));
       setPendingRequest(payload.request_confirmation && typeof payload.request_confirmation === "object"
         ? payload.request_confirmation as PendingRequest : null);
+      if (payload.human_takeover_active === true || payload.owner_reply_pending === true) {
+        setHumanTakeoverActive(true);
+        await loadMessages(visitor);
+      } else {
+        setMessages((current) => [
+          ...current,
+          { id: `answer-${crypto.randomUUID()}`, role: "assistant", sender_type: "assistant", content: String(payload.message || "") },
+        ]);
+      }
     } catch (err) {
       setMessages((current) => current.filter((item) => item.id !== optimisticId));
       setDraft(text);
@@ -1032,7 +1097,7 @@ export default function PublicAssistantPage() {
                     <div key={message.id} className={`oria-message-row ${message.role === "user" ? "user" : ""}`}>
                       {message.role !== "user" && <div className="oria-mini-avatar" aria-hidden="true">{initials}</div>}
                       <div className="oria-message-content">
-                        <div className="oria-message-meta">{message.role === "user" ? "Vous · à l'instant" : `${assistant.name} · à l'instant`}</div>
+                        <div className="oria-message-meta">{message.role === "user" || message.sender_type === "visitor" ? "Vous · à l'instant" : message.sender_type === "owner" ? "Équipe · à l'instant" : `${assistant.name} · à l'instant`}</div>
                         <div className="oria-bubble oria-bubble-markdown"><OriaRichMessage content={message.content} language="fr" /></div>
                         {message.attachments?.map(attachment => (
                           <div key={attachment.id} className="mt-2 rounded-xl border border-neutral-200 bg-white p-3 text-neutral-900 shadow-sm">
@@ -1100,6 +1165,21 @@ export default function PublicAssistantPage() {
             <>
               {error && <div className="oria-error" role="alert">{error}</div>}
               <div className="oria-composer-wrap">
+                {assistant.visitor_push_public_key && visitor && (
+                  <div className="mx-auto mb-2 flex max-w-[1100px] flex-wrap items-center justify-between gap-2">
+                    <p className="text-[11px] leading-5 text-neutral-500">
+                      {visitorPushNotice || "Recevez une notification lorsque l'entreprise vous répond ou met un document à disposition."}
+                    </p>
+                    <button type="button" onClick={() => void enableVisitorPush()} disabled={visitorPushBusy || visitorPushEnabled} className="shrink-0 rounded-lg border border-neutral-200 px-3 py-2 text-[11px] font-semibold text-neutral-700 transition hover:bg-neutral-50 disabled:opacity-50">
+                      {visitorPushBusy ? "Activation…" : visitorPushEnabled ? "Notifications activées" : "Activer les notifications"}
+                    </button>
+                  </div>
+                )}
+                {humanTakeoverActive && (
+                  <div className="mb-2 rounded-xl border border-border bg-surface-secondary px-3 py-2 text-xs leading-5 text-muted">
+                    Un membre de l&apos;équipe a pris la main. Vous pouvez continuer à écrire ici ; vos messages lui seront transmis directement.
+                  </div>
+                )}
                 <form className="oria-composer" onSubmit={submit}>
                   <textarea
                     ref={inputRef}

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from io import BytesIO
 from datetime import date
 from decimal import Decimal
@@ -42,6 +43,15 @@ from app.services.oria_assistant_service import (
     update_owner_assistant,
     visitor_messages,
     visitor_pending_request,
+    visitor_conversation_status,
+)
+from app.services.oria_assistant_customer_service import (
+    get_owner_conversation,
+    link_ticket_order_customer,
+    list_owner_conversations,
+    register_visitor_push_subscription,
+    send_owner_message,
+    set_owner_takeover,
 )
 from app.services.oria_assistant_requests_service import (
     cancel_visitor_request_draft,
@@ -123,6 +133,27 @@ class VisitorMessagePayload(BaseModel):
 
 class VisitorRequestConfirmationPayload(BaseModel):
     draft_id: UUID
+
+
+class AssistantOwnerMessagePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    message: str = Field(min_length=1, max_length=6000)
+
+
+class AssistantOwnerTakeoverPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    active: bool
+
+
+class VisitorPushSubscriptionKeys(BaseModel):
+    p256dh: str = Field(min_length=40, max_length=300)
+    auth: str = Field(min_length=10, max_length=300)
+
+
+class VisitorPushSubscriptionPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    endpoint: str = Field(min_length=20, max_length=2048, pattern=r"^https://")
+    keys: VisitorPushSubscriptionKeys
 
 
 class AssistantTicketOrderPayload(BaseModel):
@@ -352,6 +383,47 @@ def owner_search_assistant_requests(
     return {"success": True, **page}
 
 
+@router.get("/inbox/conversations")
+def owner_list_assistant_conversations(
+    assistant_id: UUID | None = Query(default=None),
+    limit: int = Query(default=30, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=1000000),
+    owner_user_id: str = Depends(_owner_headers),
+):
+    return list_owner_conversations(
+        owner_user_id,
+        assistant_id=str(assistant_id) if assistant_id else None,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/inbox/conversations/{conversation_id}")
+def owner_get_assistant_conversation(
+    conversation_id: UUID,
+    owner_user_id: str = Depends(_owner_headers),
+):
+    return get_owner_conversation(owner_user_id, str(conversation_id))
+
+
+@router.post("/inbox/conversations/{conversation_id}/messages", status_code=201)
+def owner_send_assistant_message(
+    conversation_id: UUID,
+    payload: AssistantOwnerMessagePayload,
+    owner_user_id: str = Depends(_owner_headers),
+):
+    return send_owner_message(owner_user_id, str(conversation_id), payload.message)
+
+
+@router.patch("/inbox/conversations/{conversation_id}/takeover")
+def owner_set_assistant_takeover(
+    conversation_id: UUID,
+    payload: AssistantOwnerTakeoverPayload,
+    owner_user_id: str = Depends(_owner_headers),
+):
+    return set_owner_takeover(owner_user_id, str(conversation_id), payload.active)
+
+
 @router.get("/requests/{request_id}")
 def owner_get_assistant_request(request_id: UUID, owner_user_id: str = Depends(_owner_headers)):
     return {"success": True, "request": get_owner_request(owner_user_id, str(request_id))}
@@ -492,6 +564,7 @@ def public_assistant_info(slug: str):
             "slug": assistant["slug"],
             "ticketing_enabled": bool(assistant.get("commerce_business_id")),
             "banner_url": assistant.get("banner_url"),
+            "visitor_push_public_key": os.getenv("ORIA_COLLAB_VAPID_PUBLIC_KEY", "").strip() or None,
         },
     }
 
@@ -528,7 +601,38 @@ def public_get_messages(
     assistant = get_public_assistant(slug)
     messages = visitor_messages(str(assistant["id"]), str(conversation_id), visitor_token or "")
     pending_request = visitor_pending_request(str(assistant["id"]), str(conversation_id), visitor_token or "")
-    return {"success": True, "messages": messages, "pending_request": pending_request}
+    conversation_status = visitor_conversation_status(
+        str(assistant["id"]), str(conversation_id), visitor_token or "",
+    )
+    return {
+        "success": True,
+        "messages": messages,
+        "pending_request": pending_request,
+        **conversation_status,
+    }
+
+
+@router.post("/public/{slug}/conversations/{conversation_id}/push-subscriptions")
+def public_register_visitor_push_subscription(
+    slug: str,
+    conversation_id: UUID,
+    payload: VisitorPushSubscriptionPayload,
+    visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
+):
+    assistant = get_public_assistant(slug)
+    if not os.getenv("ORIA_COLLAB_VAPID_PUBLIC_KEY", "").strip():
+        raise HTTPException(503, "Les notifications navigateur ne sont pas encore activées sur ce service.")
+    try:
+        result = register_visitor_push_subscription(
+            assistant, str(conversation_id), visitor_token or "",
+            payload.endpoint, payload.keys.p256dh, payload.keys.auth,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("ORIA Assistant visitor push registration failed")
+        raise HTTPException(503, "Impossible d'activer les notifications pour cette conversation.") from exc
+    return {"success": True, **result}
 
 
 @router.get("/public/{slug}/ticketing/events")
@@ -561,6 +665,11 @@ def public_assistant_create_ticket_order(
         str(payload.request_id),
         payload.model_dump(),
     )
+    order = result.get("order") if isinstance(result, dict) else None
+    if isinstance(order, dict) and order.get("id"):
+        link_ticket_order_customer(
+            str(assistant["id"]), str(conversation_id), visitor_token or "", str(order["id"]),
+        )
     return {"success": True, **result}
 
 
