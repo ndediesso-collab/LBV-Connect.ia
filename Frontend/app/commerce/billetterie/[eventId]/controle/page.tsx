@@ -29,6 +29,7 @@ export default function TicketCheckinPage() {
   const lastFrameAtRef = useRef(0);
   const lastScannedValueRef = useRef("");
   const lastScannedAtRef = useRef(0);
+  const feedbackUntilRef = useRef(0);
   const [cameraSupported, setCameraSupported] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState("");
@@ -133,6 +134,7 @@ export default function TicketCheckinPage() {
         const now = Date.now();
         if (
           !processingRef.current
+          && now >= feedbackUntilRef.current
           && activeVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
           && now - lastFrameAtRef.current >= 120
         ) {
@@ -204,6 +206,19 @@ export default function TicketCheckinPage() {
     };
   }, []);
 
+  // Keep the feedback visible briefly, then let the still-running scanner continue.
+  // Scanning is paused during this interval so a second QR cannot replace the result.
+  useEffect(() => {
+    if (!result && !error) return;
+    const feedback = result ? 1500 : 2200;
+    feedbackUntilRef.current = Date.now() + feedback;
+    const timeout = window.setTimeout(() => {
+      if (result) setResult(current => current === result ? null : current);
+      if (error) setError(current => current === error ? "" : current);
+    }, feedback);
+    return () => window.clearTimeout(timeout);
+  }, [result, error]);
+
   return (
     <main className="min-h-screen bg-background px-4 py-6 text-foreground sm:px-6">
       <div className="mx-auto max-w-2xl">
@@ -220,28 +235,7 @@ export default function TicketCheckinPage() {
             {!cameraActive && <div className="absolute inset-0 grid place-items-center text-white"><div className="text-center"><ScanLine className="mx-auto" size={42} /><p className="mt-3 text-sm">Caméra inactive</p></div></div>}
             {cameraActive && !result && <div className="pointer-events-none absolute inset-0 grid place-items-center"><div className="h-48 w-48 rounded-3xl border-2 border-white/90 shadow-[0_0_0_999px_rgba(0,0,0,0.25)]" /></div>}
             {scanning && <div className="absolute left-3 top-3 inline-flex items-center gap-2 rounded-full bg-black/70 px-3 py-1.5 text-xs text-white"><LoaderCircle size={13} className="animate-spin" /> Vérification…</div>}
-            {result && (
-              <div
-                role="status"
-                aria-live="polite"
-                className={result.result === "accepted"
-                  ? "absolute bottom-3 left-3 right-3 flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-500 p-4 text-white shadow-xl"
-                  : "absolute bottom-3 left-3 right-3 flex items-center gap-3 rounded-2xl border border-red-200 bg-white/95 p-4 text-red-900 shadow-xl"}
-              >
-                {result.result === "accepted"
-                  ? <CheckCircle2 size={38} strokeWidth={2.5} className="shrink-0" />
-                  : <XCircle size={32} className="shrink-0" />}
-                <div className="min-w-0">
-                  <p className="text-base font-extrabold tracking-tight">
-                    {result.result === "accepted" ? "BILLET VALIDÉ · ENTRÉE AUTORISÉE" :
-                      result.result === "already_used" ? "BILLET DÉJÀ UTILISÉ" :
-                      result.result === "invalidated" ? "BILLET ANNULÉ OU REMBOURSÉ" : "BILLET INTROUVABLE"}
-                  </p>
-                  {result.holder_name && <p className="mt-0.5 truncate text-sm font-semibold">{result.holder_name}</p>}
-                  {result.ticket_code && <p className="mt-0.5 truncate text-[10px] opacity-90">{result.ticket_code}</p>}
-                </div>
-              </div>
-            )}
+
           </div>
           <div className="flex flex-wrap gap-2 p-4">
             {!cameraActive ? (
@@ -267,6 +261,57 @@ export default function TicketCheckinPage() {
         </form>
 
         {error && <div role="alert" className="mt-4 rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-800">{error}</div>}
+
+        {result && (
+          <div
+            role="status"
+            aria-live="assertive"
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 px-5 py-8 backdrop-blur-sm"
+          >
+            <div className="flex w-full max-w-sm flex-col items-center rounded-[2rem] border border-white/20 bg-white px-7 py-9 text-center text-neutral-950 shadow-2xl">
+              <div className={result.result === "accepted"
+                ? "grid h-32 w-32 place-items-center rounded-full bg-emerald-500 text-white shadow-lg"
+                : "grid h-32 w-32 place-items-center rounded-full bg-red-500 text-white shadow-lg"}>
+                {result.result === "accepted"
+                  ? <CheckCircle2 size={78} strokeWidth={2.5} />
+                  : <XCircle size={78} strokeWidth={2.5} />}
+              </div>
+              <p className={result.result === "accepted"
+                ? "mt-7 text-xl font-black tracking-tight text-emerald-700"
+                : "mt-7 text-xl font-black tracking-tight text-red-700"}>
+                {result.result === "accepted" ? "BILLET VALIDÉ" :
+                  result.result === "already_used" ? "BILLET DÉJÀ UTILISÉ" :
+                  result.result === "invalidated" ? "BILLET ANNULÉ" : "BILLET INTROUVABLE"}
+              </p>
+              <p className="mt-2 text-sm font-semibold text-neutral-700">
+                {result.result === "accepted" ? "ENTRÉE AUTORISÉE" :
+                  result.result === "already_used" ? "Ce billet a déjà été présenté." :
+                  result.result === "invalidated" ? "Ce billet ne peut pas être accepté." :
+                  "Aucun billet correspondant n'a été trouvé."}
+              </p>
+              {result.holder_name && <p className="mt-4 max-w-full truncate text-base font-bold">{result.holder_name}</p>}
+              {result.ticket_code && <p className="mt-1 text-xs text-neutral-500">{result.ticket_code}</p>}
+              <p className="mt-7 text-[11px] font-medium text-neutral-500">Le scanner reprend automatiquement…</p>
+            </div>
+          </div>
+        )}
+
+        {error && (
+          <div
+            role="alert"
+            aria-live="assertive"
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 px-5 py-8 backdrop-blur-sm"
+          >
+            <div className="flex w-full max-w-sm flex-col items-center rounded-[2rem] border border-white/20 bg-white px-7 py-9 text-center text-neutral-950 shadow-2xl">
+              <div className="grid h-28 w-28 place-items-center rounded-full bg-amber-100 text-amber-600">
+                <XCircle size={68} strokeWidth={2.5} />
+              </div>
+              <p className="mt-7 text-xl font-black tracking-tight text-amber-700">VÉRIFICATION IMPOSSIBLE</p>
+              <p className="mt-3 text-sm leading-6 text-neutral-700">{error}</p>
+              <p className="mt-7 text-[11px] font-medium text-neutral-500">Nouvelle tentative automatique après ce message.</p>
+            </div>
+          </div>
+        )}
 
         <p className="mt-5 text-center text-[11px] text-muted">Une connexion Internet est nécessaire pour confirmer chaque entrée en temps réel.</p>
       </div>
