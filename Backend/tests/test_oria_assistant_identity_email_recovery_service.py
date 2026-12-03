@@ -48,13 +48,11 @@ class TestOriaAssistantEmailIdentityRecovery(unittest.TestCase):
     @patch.object(service, "ensure_visitor_customer")
     @patch.object(service, "_run_rpc")
     @patch("app.services.oria_assistant_email_worker.worker_ready", return_value=True)
-    @patch("app.services.oria_assistant_email_worker._configuration", return_value=("api-key", "assistant@example.test", "ORIA Assistant"))
-    @patch.object(service.requests, "post")
+    @patch("app.services.oria_assistant_email_worker.send_transactional_email")
     def test_start_sends_otp_to_matching_candidate_and_persists_only_hmac(
-        self, post, config, worker_ready, rpc, ensure_customer
+        self, send_email, worker_ready, rpc, ensure_customer
     ):
         os.environ["ORIA_ASSISTANT_RECOVERY_HMAC_KEY"] = "p" * 48
-        post.return_value = Mock(status_code=202)
         rpc.return_value = {
             "success": True,
             "challenge_id": self.challenge_id,
@@ -75,8 +73,10 @@ class TestOriaAssistantEmailIdentityRecovery(unittest.TestCase):
         args = rpc.call_args.args[1]
         self.assertEqual(args["p_email"], "client@example.test")
         self.assertEqual(len(args["p_code_hmac_sha256"]), 64)
-        body = post.call_args.kwargs["json"]
-        text = body["textContent"]
+        body = send_email.call_args.args[0]
+        self.assertEqual(body["to_email"], "client@example.test")
+        self.assertEqual(body["subject"], "Votre code de récupération ORIA")
+        text = body["text_content"]
         code = text.split("Votre code : ", 1)[1].split("\n", 1)[0]
         self.assertEqual(len(code), service.EMAIL_RECOVERY_CODE_LENGTH)
         self.assertTrue(code.isdigit())
@@ -93,20 +93,20 @@ class TestOriaAssistantEmailIdentityRecovery(unittest.TestCase):
     @patch.object(service, "ensure_visitor_customer")
     @patch.object(service, "_run_rpc")
     @patch("app.services.oria_assistant_email_worker.worker_ready", return_value=True)
-    def test_unmatched_email_gets_same_public_shape_without_sending(self, worker_ready, rpc, ensure_customer):
+    @patch("app.services.oria_assistant_email_worker.send_transactional_email")
+    def test_unmatched_email_gets_same_public_shape_without_sending(self, send_email, worker_ready, rpc, ensure_customer):
         os.environ["ORIA_ASSISTANT_RECOVERY_HMAC_KEY"] = "p" * 48
         rpc.return_value = {"success": True, "challenge_id": None}
-        with patch.object(service.requests, "post") as post:
-            result = service.start_email_recovery(
-                self.assistant,
-                self.conversation_id,
-                self.visitor_token,
-                "unknown@example.test",
-            )
+        result = service.start_email_recovery(
+            self.assistant,
+            self.conversation_id,
+            self.visitor_token,
+            "unknown@example.test",
+        )
         self.assertTrue(result["success"])
         self.assertTrue(result["challenge_id"])
         self.assertIn("Si cette adresse correspond", result["message"])
-        post.assert_not_called()
+        send_email.assert_not_called()
 
     @patch.object(service, "_run_rpc")
     @patch.object(service, "ensure_visitor_customer")
@@ -154,13 +154,11 @@ class TestOriaAssistantEmailIdentityRecovery(unittest.TestCase):
     @patch.object(service, "ensure_visitor_customer")
     @patch.object(service, "_run_rpc")
     @patch("app.services.oria_assistant_email_worker.worker_ready", return_value=True)
-    @patch("app.services.oria_assistant_email_worker._configuration", return_value=("api-key", "assistant@example.test", "ORIA Assistant"))
-    @patch.object(service.requests, "post")
+    @patch("app.services.oria_assistant_email_worker.send_transactional_email", side_effect=RuntimeError("delivery failed"))
     def test_failed_brevo_delivery_cancels_the_challenge(
-        self, post, config, worker_ready, rpc, ensure_customer
+        self, send_email, worker_ready, rpc, ensure_customer
     ):
         os.environ["ORIA_ASSISTANT_RECOVERY_HMAC_KEY"] = "p" * 48
-        post.return_value = Mock(status_code=503)
         rpc.side_effect = [
             {
                 "success": True,
