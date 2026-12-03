@@ -22,6 +22,8 @@ type PublicOrder = {
     reference: string; buyer_name: string; buyer_phone: string; quantity: number;
     total_amount: number; currency: string; payment_method: string; payment_status: string;
     payment_reference: string | null;
+    payer_name?: string | null;
+    payer_phone?: string | null;
   };
   event: { title: string; venue: string; starts_at: string; timezone: string };
   ticket_type: { name: string };
@@ -39,9 +41,9 @@ function money(value: number, currency: string) {
 }
 const paymentStatus: Record<string, string> = {
   pending_payment: "En attente de paiement",
-  payment_submitted: "Référence envoyée — vérification en cours",
+  payment_submitted: "Coordonnées du payeur envoyées — vérification en cours",
   paid: "Paiement confirmé",
-  rejected: "Paiement refusé — tu peux soumettre une nouvelle référence",
+  rejected: "Paiement refusé — vérifie les coordonnées du compte payeur",
   expired: "Délai de paiement expiré",
   cancelled: "Commande annulée",
 };
@@ -56,7 +58,7 @@ export default function PublicEventPurchasePage() {
   const [paymentMethod, setPaymentMethod] = useState<"airtel_money" | "moov_money">("airtel_money");
   const [accessToken, setAccessToken] = useState("");
   const [order, setOrder] = useState<PublicOrder | null>(null);
-  const [paymentReference, setPaymentReference] = useState("");
+  const [payerName, setPayerName] = useState("");
   const [payerPhone, setPayerPhone] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -75,6 +77,8 @@ export default function PublicEventPurchasePage() {
   const loadOrder = useCallback(async (token: string) => {
     const payload = await api<PublicOrder>(`/public/commerce/orders/${encodeURIComponent(token)}`);
     setOrder(payload);
+    setPayerName(current => current.trim() ? current : payload.order.buyer_name || "");
+    setPayerPhone(current => current.trim() ? current : payload.order.buyer_phone || "");
     return payload;
   }, [api]);
 
@@ -133,7 +137,9 @@ export default function PublicEventPurchasePage() {
       setAccessToken(payload.access_token);
       window.sessionStorage.setItem(`oria-ticket-order:${slug}`, payload.access_token);
       await loadOrder(payload.access_token);
-      setNotice("Commande créée. Effectue le transfert puis soumets sa référence.");
+      setPayerName(buyer.name.trim());
+      setPayerPhone(buyer.phone.trim());
+      setNotice("Commande créée. Effectue le transfert sur le numéro indiqué, puis renseigne le nom et le numéro du compte Mobile Money qui a réellement envoyé l'argent.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossible de créer la commande.");
     } finally { setSaving(false); }
@@ -148,14 +154,14 @@ export default function PublicEventPurchasePage() {
         method: "POST",
         body: JSON.stringify({
           access_token: accessToken,
-          payment_reference: paymentReference.trim(),
-          payer_phone: payerPhone.trim() || null,
+          payer_name: payerName.trim(),
+          payer_phone: payerPhone.trim(),
         }),
       });
-      setNotice("Référence transmise. L'organisateur doit vérifier l'encaissement avant l'émission du billet.");
+      setNotice("Nom et numéro du compte payeur transmis. L'organisateur vérifiera le transfert sur son compte Airtel Money ou Moov Money avant l'émission des billets.");
       await loadOrder(accessToken);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Impossible de soumettre cette référence.");
+      setError(err instanceof Error ? err.message : "Impossible de transmettre les coordonnées du compte payeur.");
     } finally { setSaving(false); }
   }
 
@@ -174,7 +180,8 @@ export default function PublicEventPurchasePage() {
     window.sessionStorage.removeItem(`oria-ticket-order:${slug}`);
     setAccessToken("");
     setOrder(null);
-    setPaymentReference("");
+    setPayerName("");
+    setPayerPhone("");
     setNotice("");
     setError("");
   }
@@ -279,13 +286,14 @@ export default function PublicEventPurchasePage() {
                   </div>
                   {order.order.payment_status !== "payment_submitted" && (
                     <form onSubmit={submitPayment} className="mt-5 grid gap-3">
-                      <label className="grid gap-1.5 text-xs font-semibold">Référence de la transaction
-                        <input required minLength={3} maxLength={120} value={paymentReference} onChange={e => setPaymentReference(e.target.value)} placeholder="Référence indiquée par Airtel/Moov" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                      <p className="text-xs leading-5 text-muted">Après ton transfert, indique les coordonnées du compte qui a réellement envoyé l'argent. Le nom doit correspondre au titulaire du compte Airtel Money ou Moov Money.</p>
+                      <label className="grid gap-1.5 text-xs font-semibold">Nom du titulaire du compte Mobile Money
+                        <input required minLength={2} maxLength={160} value={payerName} onChange={e => setPayerName(e.target.value)} autoComplete="name" placeholder="Nom exactement associé au compte" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
                       </label>
-                      <label className="grid gap-1.5 text-xs font-semibold">Numéro ayant effectué le paiement (facultatif)
-                        <input type="tel" maxLength={16} value={payerPhone} onChange={e => setPayerPhone(e.target.value)} placeholder="+241…" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                      <label className="grid gap-1.5 text-xs font-semibold">Numéro du compte ayant effectué le paiement
+                        <input required type="tel" minLength={9} maxLength={16} pattern="\\+[1-9][0-9]{7,14}" value={payerPhone} onChange={e => setPayerPhone(e.target.value)} placeholder="+241 06 00 00 00" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
                       </label>
-                      <button disabled={saving} className="rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background disabled:opacity-40">{saving ? "Envoi…" : "Envoyer ma référence"}</button>
+                      <button disabled={saving || payerName.trim().length < 2 || !/^\\+[1-9][0-9]{7,14}$/.test(payerPhone.trim())} className="rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background disabled:opacity-40">{saving ? "Envoi…" : "Confirmer mes coordonnées de paiement"}</button>
                     </form>
                   )}
                   <button disabled={saving} onClick={() => void refreshStatus()} className="mt-3 w-full rounded-xl border border-border px-4 py-3 text-xs font-semibold disabled:opacity-40">Actualiser le statut</button>
