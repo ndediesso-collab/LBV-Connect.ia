@@ -26,8 +26,34 @@ type InboxConversation = {
   last_message?: { role: string; sender_type?: string; content: string; created_at?: string } | null;
 };
 
+type CustomerProfile = {
+  customer?: {
+    display_name?: string;
+    company_name?: string | null;
+    status?: string;
+    source_channel?: string;
+    created_at?: string;
+  };
+  identities?: Array<{ identity_type: string; value_display: string; verified_at?: string | null }>;
+  memory?: {
+    attributes?: Record<string, unknown>;
+    memory_summary?: string | null;
+    first_seen_at?: string;
+    last_seen_at?: string;
+  } | null;
+  activities?: Array<{
+    id: string;
+    activity_type: string;
+    subject?: string | null;
+    content?: string | null;
+    occurred_at?: string;
+    direction?: string;
+  }>;
+};
+
 type ConversationDetail = {
   conversation: InboxConversation & { business_id?: string | null };
+  customer_profile?: CustomerProfile | null;
   messages: InboxMessage[];
 };
 
@@ -75,7 +101,11 @@ export default function AssistantInboxPage() {
     if (!conversationId) return;
     const payload = await api(`/assistant/inbox/conversations/${encodeURIComponent(conversationId)}`);
     if (payload.conversation && Array.isArray(payload.messages)) {
-      setDetail({ conversation: payload.conversation as InboxConversation, messages: payload.messages as InboxMessage[] });
+      setDetail({
+        conversation: payload.conversation as InboxConversation,
+        customer_profile: payload.customer_profile as CustomerProfile | null,
+        messages: payload.messages as InboxMessage[],
+      });
     }
   }, [api]);
 
@@ -119,7 +149,11 @@ export default function AssistantInboxPage() {
         const payload = await api(`/assistant/inbox/conversations/${encodeURIComponent(selectedId)}`);
         if (!active) return;
         if (payload.conversation && Array.isArray(payload.messages)) {
-          setDetail({ conversation: payload.conversation as InboxConversation, messages: payload.messages as InboxMessage[] });
+          setDetail({
+            conversation: payload.conversation as InboxConversation,
+            customer_profile: payload.customer_profile as CustomerProfile | null,
+            messages: payload.messages as InboxMessage[],
+          });
         }
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : "Conversation indisponible.");
@@ -196,6 +230,8 @@ export default function AssistantInboxPage() {
 
   const currentDetail = detail?.conversation.conversation_id === selectedId ? detail : null;
   const active = currentDetail?.conversation;
+  const customerProfile = currentDetail?.customer_profile;
+  const customerAttributes = customerProfile?.memory?.attributes || {};
   const selectedSummary = conversations.find(item => item.conversation_id === selectedId);
 
   return (
@@ -266,6 +302,46 @@ export default function AssistantInboxPage() {
                     </button>
                   )}
                 </div>
+                {customerProfile?.customer && (
+                  <section className="grid gap-3 border-b border-border bg-surface px-4 py-4 sm:grid-cols-2 sm:px-6">
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-muted">Fiche client ORIA Commerce</p>
+                      <p className="mt-1 truncate text-sm font-semibold">{customerProfile.customer.display_name || active?.customer_name || "Visiteur"}</p>
+                      <p className="mt-1 text-xs text-muted">
+                        {customerProfile.customer.company_name || "Client particulier"} · {customerProfile.customer.status || "lead"} · {customerProfile.customer.source_channel || "web"}
+                      </p>
+                      <p className="mt-2 text-[11px] text-muted">Créée le {shortDate(customerProfile.customer.created_at)}</p>
+                    </div>
+                    <div className="min-w-0 space-y-1.5 text-xs">
+                      {(typeof customerAttributes.email_candidate === "string" || typeof customerAttributes.phone_candidate === "string") ? (
+                        <>
+                          <p className="font-semibold">Coordonnées communiquées · à confirmer</p>
+                          {typeof customerAttributes.email_candidate === "string" && <p className="break-all text-muted">E-mail : {customerAttributes.email_candidate}</p>}
+                          {typeof customerAttributes.phone_candidate === "string" && <p className="text-muted">Téléphone : {customerAttributes.phone_candidate}</p>}
+                        </>
+                      ) : <p className="text-muted">Aucune coordonnée communiquée pour le moment.</p>}
+                      {customerProfile.memory?.memory_summary && <p className="mt-2 line-clamp-3 text-muted">{customerProfile.memory.memory_summary}</p>}
+                      {customerProfile.identities?.filter(identity => identity.verified_at).map(identity => (
+                        <p key={`${identity.identity_type}-${identity.value_display}`} className="text-muted">
+                          {identity.identity_type === "email" ? "E-mail vérifié" : identity.identity_type === "phone" ? "Téléphone vérifié" : "Identité vérifiée"} : {identity.value_display}
+                        </p>
+                      ))}
+                    </div>
+                    {customerProfile.activities && customerProfile.activities.length > 0 && (
+                      <div className="sm:col-span-2">
+                        <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-muted">Activités récentes</p>
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          {customerProfile.activities.slice(0, 4).map(activity => (
+                            <div key={activity.id} className="rounded-lg bg-surface-secondary px-3 py-2">
+                              <p className="text-xs font-medium">{activity.subject || activity.activity_type}</p>
+                              <p className="mt-1 line-clamp-2 text-[11px] leading-5 text-muted">{activity.content || "Activité enregistrée"}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </section>
+                )}
                 <div className="flex-1 space-y-4 overflow-y-auto bg-background/50 px-4 py-5 sm:px-6">
                   {detailLoading && !active ? <p className="text-sm text-muted">Chargement de la conversation…</p> : null}
                   {currentDetail?.messages.map(message => {
