@@ -543,6 +543,10 @@ def _aggregate_one_assistant(
         owner_user_id, assistant_id, start_utc, end_utc,
     )
     sales = _fetch_sales_rows(owner_user_id, assistant_id, start, end, start_utc, end_utc)
+    ticket_orders, linked_events = _fetch_assistant_ticket_orders(
+        owner_user_id, assistant, start_utc, end_utc,
+    )
+    ticketing, ticketing_daily = _ticketing_metrics(ticket_orders, linked_events, zone)
     theoretical_gains = _theoretical_gain_by_currency(sales)
 
     completed_runs = [row for row in runs if row.get("status") == "completed"]
@@ -606,7 +610,7 @@ def _aggregate_one_assistant(
             "won_collected_count": bucket["won_collected_count"],
         }
 
-    daily: dict[str, dict[str, int]] = defaultdict(lambda: {"conversations": 0, "confirmed_requests": 0})
+    daily: dict[str, dict[str, int]] = defaultdict(lambda: {"conversations": 0, "confirmed_requests": 0, "ticket_orders": 0})
     for row in conversations:
         try: key = datetime.fromisoformat(str(row["created_at"]).replace("Z", "+00:00")).astimezone(zone).date().isoformat()
         except Exception: continue
@@ -615,6 +619,8 @@ def _aggregate_one_assistant(
         try: key = datetime.fromisoformat(str(row["created_at"]).replace("Z", "+00:00")).astimezone(zone).date().isoformat()
         except Exception: continue
         daily[key]["confirmed_requests"] += 1
+    for day, values in ticketing_daily.items():
+        daily[day]["ticket_orders"] += values["ticket_orders"]
 
     return {
         "assistant": {"id": assistant_id, "name": str(assistant.get("name") or "Assistant"), "timezone": timezone_name},
@@ -636,6 +642,7 @@ def _aggregate_one_assistant(
             "themes": _extract_themes(requests),
             "open_or_pending_requests": status_counts.get("new", 0) + status_counts.get("in_progress", 0),
         },
+        "ticketing": ticketing,
         "sales": {
             "tracked_requests": len(tracked_request_outcomes),
             "won_tracked_requests": sum(row.get("outcome") == "won" for row in tracked_request_outcomes),
@@ -843,7 +850,7 @@ def get_owner_commercial_summary(
     assistant_uuid = _uuid(assistant_id, "assistant")
     try:
         assistants = _rows(
-            supabase.table("oria_assistants").select("id,name,timezone")
+            supabase.table("oria_assistants").select("id,name,timezone,commerce_business_id")
             .eq("owner_user_id", owner_user_id).order("created_at", desc=False).execute().data
         )
     except Exception as exc:
