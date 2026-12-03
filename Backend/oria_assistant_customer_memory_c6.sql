@@ -1003,6 +1003,28 @@ begin
        set assistant_customer_id = v_conversation.commerce_customer_id
      where order_id = p_order_id;
 
+    if not exists (
+        select 1 from public.oria_commerce_customer_activities a
+         where a.business_id = v_conversation.commerce_business_id
+           and a.customer_id = v_conversation.commerce_customer_id
+           and a.subject = 'Commande de billets'
+           and a.content like '%' || p_order_id::text || '%'
+    ) then
+        insert into public.oria_commerce_customer_activities (
+            business_id, customer_id, activity_type, channel, direction,
+            subject, content, created_by_user_id
+        ) values (
+            v_conversation.commerce_business_id, v_conversation.commerce_customer_id,
+            'other', 'web', 'inbound', 'Commande de billets',
+            'Commande ' || p_order_id::text || ' créée depuis ORIA Assistant.',
+            v_conversation.owner_user_id
+        );
+        update public.oria_commerce_customers
+           set updated_at = now()
+         where id = v_conversation.commerce_customer_id
+           and business_id = v_conversation.commerce_business_id;
+    end if;
+
     return jsonb_build_object('linked', true, 'customer_id', v_conversation.commerce_customer_id,
                               'order_id', p_order_id);
 end;
@@ -1370,6 +1392,7 @@ as $function$
 declare
     v_mapping public.oria_commerce_assistant_ticket_orders%rowtype;
     v_assistant public.oria_assistants%rowtype;
+    v_conversation public.oria_assistant_conversations%rowtype;
 begin
     if new.payment_reference is null or new.payment_reference = '' then return new; end if;
     if old.payment_reference is not distinct from new.payment_reference then return new; end if;
@@ -1378,15 +1401,37 @@ begin
      where m.order_id = new.id;
     if not found then return new; end if;
     select * into v_assistant from public.oria_assistants a where a.id = v_mapping.assistant_id;
-    if not found then return new; end if;
+    select * into v_conversation from public.oria_assistant_conversations c
+     where c.id = v_mapping.conversation_id and c.assistant_id = v_mapping.assistant_id;
 
-    perform public.oria_assistant_customer_notification_enqueue_internal_v1(
-        'owner', v_assistant.owner_user_id, v_assistant.id, v_mapping.conversation_id, null,
-        'payment_reference_submitted', 'Référence de paiement reçue',
-        'Un client a transmis une référence de paiement à vérifier.',
-        '/assistant/inbox', 'oria-payment-reference-' || new.id::text,
-        'assistant-payment-reference:' || new.id::text
-    );
+    if v_mapping.assistant_customer_id is not null then
+        insert into public.oria_commerce_customer_activities (
+            business_id, customer_id, activity_type, channel, direction,
+            subject, content, created_by_user_id
+        )
+        select v_mapping.business_id, v_mapping.assistant_customer_id, 'message', 'web', 'inbound',
+               'Référence de paiement soumise',
+               'Référence de paiement communiquée : ' || left(new.payment_reference, 180),
+               v_conversation.owner_user_id
+         where v_conversation.id is not null
+           and not exists (
+               select 1 from public.oria_commerce_customer_activities a
+                where a.business_id = v_mapping.business_id
+                  and a.customer_id = v_mapping.assistant_customer_id
+                  and a.subject = 'Référence de paiement soumise'
+                  and a.content = 'Référence de paiement communiquée : ' || left(new.payment_reference, 180)
+           );
+    end if;
+
+    if v_assistant.id is not null then
+        perform public.oria_assistant_customer_notification_enqueue_internal_v1(
+            'owner', v_assistant.owner_user_id, v_assistant.id, v_mapping.conversation_id, null,
+            'payment_reference_submitted', 'Référence de paiement reçue',
+            'Un client a transmis une référence de paiement à vérifier.',
+            '/assistant/inbox', 'oria-payment-reference-' || new.id::text,
+            'assistant-payment-reference:' || new.id::text
+        );
+    end if;
     return new;
 end;
 $function$;
@@ -1463,6 +1508,17 @@ begin
     select * into v_conversation from public.oria_assistant_conversations c
      where c.id = v_mapping.conversation_id and c.assistant_id = v_mapping.assistant_id;
     if not found or v_assistant.id is null then return new; end if;
+
+    if v_mapping.assistant_customer_id is not null then
+        insert into public.oria_commerce_customer_activities (
+            business_id, customer_id, activity_type, channel, direction,
+            subject, content, created_by_user_id
+        ) values (
+            v_mapping.business_id, v_mapping.assistant_customer_id, 'status_change', 'web', 'internal',
+            'Paiement validé', 'Le paiement de la commande ' || new.id::text || ' a été validé.',
+            v_conversation.owner_user_id
+        );
+    end if;
 
     perform public.oria_assistant_customer_notification_enqueue_internal_v1(
         'visitor', null, v_assistant.id, v_conversation.id, v_conversation.visitor_token_hash,
