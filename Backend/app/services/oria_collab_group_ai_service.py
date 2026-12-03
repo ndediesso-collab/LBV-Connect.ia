@@ -32,6 +32,22 @@ def require_group_ai(*, scoped: bool = False) -> None:
         raise HTTPException(503, "@ORIA n'est pas encore activé dans les groupes.")
 
 
+def _ensure_group_available(db: Any, workspace_id: str, group_id: str) -> None:
+    """Archived/deleted rooms cannot start a new billable AI request."""
+    try:
+        rows = (db.table("oria_collab_groups")
+                .select("id,archived")
+                .eq("id", group_id)
+                .eq("workspace_id", workspace_id)
+                .limit(1).execute().data or [])
+    except Exception as exc:
+        raise HTTPException(503, "Vérification du groupe impossible ; aucune génération IA n'a été lancée.") from exc
+    if not rows:
+        raise HTTPException(404, "Groupe introuvable dans cet espace.")
+    if rows[0].get("archived") is True:
+        raise HTTPException(409, "Ce groupe est archivé ou supprimé ; aucune nouvelle demande IA n'est autorisée.")
+
+
 def _safe_rpc(db: Any, name: str, params: dict) -> dict:
     try:
         result = db.rpc(name, params).execute()
@@ -107,6 +123,9 @@ class GroupAiService:
             })
             if ctx.get("workspace_id") != workspace_id or ctx.get("member_user_id") != actor_id:
                 raise HTTPException(404,"Espace non autorisé.")
+        # Les RPC de lecture historiques autorisent l'ouverture d'un salon archivé.
+        # On bloque explicitement les nouvelles générations avant toute réservation.
+        _ensure_group_available(self.db, workspace_id or ctx["workspace_id"], group_id)
         clean = prompt.strip() if isinstance(prompt, str) else ""
         if not 1 <= len(clean) <= 4000 or not MENTION.search(clean):
             raise HTTPException(422, "La demande doit contenir @ORIA et faire au maximum 4 000 caractères.")
