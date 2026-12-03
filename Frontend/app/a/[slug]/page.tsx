@@ -382,19 +382,20 @@ export default function PublicAssistantPage() {
     let active = true;
     const refresh = () => {
       if (document.visibilityState !== "visible") return;
-      void loadTicketingData(visitor).catch((err) => {
-        if (active) setTicketingError(err instanceof PublicApiError ? err.message : "La billetterie est momentanément indisponible.");
-      });
+      void loadTicketingData(visitor)
+        .catch((err) => {
+          if (active) setTicketingError(err instanceof PublicApiError ? err.message : "La billetterie est momentanément indisponible.");
+        })
+        .finally(() => { if (active) setTicketingLoading(false); });
     };
-    void loadTicketingData(visitor)
-      .catch((err) => {
-        if (active) setTicketingError(err instanceof PublicApiError ? err.message : "La billetterie est momentanément indisponible.");
-      })
-      .finally(() => { if (active) setTicketingLoading(false); });
+    // Start the first fetch from a scheduled callback rather than synchronously
+    // from the effect; this keeps the subscription effect render-neutral.
+    const initialRefresh = window.setTimeout(refresh, 0);
     const interval = window.setInterval(refresh, 20_000);
     window.addEventListener("focus", refresh);
     return () => {
       active = false;
+      window.clearTimeout(initialRefresh);
       window.clearInterval(interval);
       window.removeEventListener("focus", refresh);
     };
