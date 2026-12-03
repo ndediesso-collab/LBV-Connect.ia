@@ -764,7 +764,8 @@ begin
                 business_id,customer_id,activity_type,channel,direction,
                 subject,content,created_by_user_id
             ) values (
-                new.business_id,new.customer_id,'other','web','inbound',
+                new.business_id,new.customer_id,'other',
+                case when new.source='manual' then 'manual' else 'web' end,'inbound',
                 v_subject,v_content,coalesce(new.verified_by_user_id,v_owner)
             );
         end if;
