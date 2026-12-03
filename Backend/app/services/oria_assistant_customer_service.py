@@ -171,6 +171,24 @@ def previous_customer_history(context: Mapping[str, Any] | None) -> list[dict[st
     return result
 
 
+def link_ticket_order_customer(
+    assistant_id: str,
+    conversation_id: str,
+    visitor_token: str,
+    order_id: str,
+) -> dict[str, Any] | None:
+    try:
+        return _run_rpc("oria_commerce_assistant_ticket_customer_link_v1", {
+            "p_assistant_id": assistant_id,
+            "p_conversation_id": conversation_id,
+            "p_visitor_token_sha256": _visitor_hash(visitor_token),
+            "p_order_id": order_id,
+        })
+    except Exception:
+        logger.exception("ORIA Assistant ticket order could not be attached to the provisional CRM profile")
+        return None
+
+
 def record_visitor_message_during_takeover(
     assistant: Mapping[str, Any],
     conversation_id: str,
