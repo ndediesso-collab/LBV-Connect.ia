@@ -8,6 +8,8 @@ import { createClient } from "@/lib/supabase/client";
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
 
 type Business = { id: string; name: string; currency: string };
+type AssistantOption = { id: string; name: string; commerce_business_id?: string | null };
+const PAGE_SIZE = 25;
 type RequestStatus = "new" | "in_progress" | "treated" | "cancelled";
 type RequestRow = {
   id: string;
@@ -66,6 +68,11 @@ export default function CommerceAssistantRequestsPage() {
   const supabase = useMemo(() => createClient(), []);
   const [businesses, setBusinesses] = useState<Business[]>([]);
   const [businessId, setBusinessId] = useState("");
+  const [assistants, setAssistants] = useState<AssistantOption[]>([]);
+  const [assistantFilter, setAssistantFilter] = useState("all");
+  const [searchInput, setSearchInput] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [offset, setOffset] = useState(0);
   const [rows, setRows] = useState<RequestRow[]>([]);
   const [selected, setSelected] = useState<RequestRow | null>(null);
   const [statusFilter, setStatusFilter] = useState("pending");
@@ -120,8 +127,10 @@ export default function CommerceAssistantRequestsPage() {
     setLoading(true);
     setError("");
     try {
-      const params = new URLSearchParams({ limit: "100", offset: "0" });
+      const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
       if (statusFilter !== "all") params.set("status", statusFilter);
+      if (searchQuery) params.set("q", searchQuery);
+      if (assistantFilter !== "all") params.set("assistant_id", assistantFilter);
       const payload = await api<{ requests: RequestRow[] }>(
         `/commerce/businesses/${encodeURIComponent(businessId)}/assistant-requests?${params.toString()}`,
       );
@@ -131,7 +140,7 @@ export default function CommerceAssistantRequestsPage() {
     } finally {
       setLoading(false);
     }
-  }, [api, businessId, statusFilter]);
+  }, [api, assistantFilter, businessId, offset, searchQuery, statusFilter]);
 
   useEffect(() => {
     let active = true;
@@ -144,6 +153,26 @@ export default function CommerceAssistantRequestsPage() {
   useEffect(() => {
     void loadRequests();
   }, [loadRequests]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setSearchQuery(searchInput.trim());
+      setOffset(0);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
+  useEffect(() => {
+    let active = true;
+    void api<{ assistants?: AssistantOption[] }>("/assistant/assistants")
+      .then(payload => {
+        if (active) setAssistants(Array.isArray(payload.assistants) ? payload.assistants : []);
+      })
+      .catch(() => {
+        if (active) setAssistants([]);
+      });
+    return () => { active = false; };
+  }, [api]);
 
   const openDetail = async (row: RequestRow) => {
     setSelected(row);
@@ -333,19 +362,19 @@ export default function CommerceAssistantRequestsPage() {
             <h1 className="mt-2 text-2xl font-semibold tracking-tight">Demandes reçues par l&apos;assistant</h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">Cette vue affiche les demandes déjà enregistrées par ORIA Assistant et reliées à vos fiches clients Commerce. Elle ne crée pas de copie supplémentaire.</p>
           </div>
-          <div className="rounded-2xl border border-border bg-surface px-4 py-3 text-sm"><strong className="tabular-nums">{rows.length}</strong><span className="ml-2 text-muted">demande(s)</span></div>
+          <div className="rounded-2xl border border-border bg-surface px-4 py-3 text-sm"><strong className="tabular-nums">{rows.length}</strong><span className="ml-2 text-muted">sur cette page</span></div>
         </div>
 
         {error && <p role="alert" className="mb-5 rounded-xl border border-border-strong bg-surface-secondary px-4 py-3 text-sm">{error}</p>}
 
         <div className="mb-5 grid gap-3 rounded-2xl border border-border bg-surface p-4 sm:grid-cols-2">
           <label className="grid gap-1.5 text-xs font-medium text-muted">Entreprise
-            <select value={businessId} onChange={event => setBusinessId(event.target.value)} className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground">
+            <select value={businessId} onChange={event => { setBusinessId(event.target.value); setOffset(0); setAssistantFilter("all"); }} className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground">
               {businesses.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
           </label>
           <label className="grid gap-1.5 text-xs font-medium text-muted">Filtrer par statut
-            <select value={statusFilter} onChange={event => setStatusFilter(event.target.value)} className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground">
+            <select value={statusFilter} onChange={event => { setStatusFilter(event.target.value); setOffset(0); }} className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground">
               <option value="pending">À traiter · nouvelles et en cours</option>
               <option value="all">Toutes les demandes</option>
               <option value="new">Nouvelles</option>
@@ -353,6 +382,15 @@ export default function CommerceAssistantRequestsPage() {
               <option value="treated">Traitées</option>
               <option value="cancelled">Annulées</option>
             </select>
+          </label>
+          <label className="grid gap-1.5 text-xs font-medium text-muted">Assistant
+            <select value={assistantFilter} onChange={event => { setAssistantFilter(event.target.value); setOffset(0); }} className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground">
+              <option value="all">Tous les assistants</option>
+              {assistants.filter(item => item.commerce_business_id === businessId).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </label>
+          <label className="grid gap-1.5 text-xs font-medium text-muted sm:col-span-2">Rechercher une demande
+            <input value={searchInput} onChange={event => setSearchInput(event.target.value)} maxLength={120} placeholder="Nom, téléphone, e-mail, code d’accès, type…" className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground" />
           </label>
         </div>
 
@@ -387,6 +425,13 @@ export default function CommerceAssistantRequestsPage() {
                       {row.commerce_customer_name && <p className="mt-2 flex items-center gap-1.5 text-[11px] text-muted"><UserRound size={12} /> Fiche client : {row.commerce_customer_name}</p>}
                     </button>
                   ))}
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-3">
+                <p className="text-[11px] text-muted">{rows.length === 0 ? "0 résultat" : `Page ${Math.floor(offset / PAGE_SIZE) + 1} · ${rows.length} demande(s)`}</p>
+                <div className="flex items-center gap-2">
+                  <button type="button" onClick={() => setOffset(value => Math.max(0, value - PAGE_SIZE))} disabled={loading || offset === 0} className="rounded-lg border border-border px-3 py-2 text-xs font-semibold disabled:opacity-40">Précédent</button>
+                  <button type="button" onClick={() => setOffset(value => value + PAGE_SIZE)} disabled={loading || rows.length < PAGE_SIZE} className="rounded-lg border border-border px-3 py-2 text-xs font-semibold disabled:opacity-40">Suivant</button>
+                </div>
               </div>
             </section>
 
