@@ -37,7 +37,7 @@ export type TeamData = {
 };
 
 export async function collabRequest<T>(
-  path: string, method: "GET" | "POST" | "PATCH" = "GET", body?: unknown,
+  path: string, method: "GET" | "POST" | "PATCH" | "DELETE" = "GET", body?: unknown,
 ): Promise<T> {
   const { data: { session } } = await collabSupabase.auth.getSession();
   if (!session?.access_token || !session.user?.id) {
