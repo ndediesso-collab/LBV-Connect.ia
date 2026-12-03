@@ -128,7 +128,7 @@ def _pack_wallet(owner_user_id: str):
 def list_owner_assistants(owner_user_id: str) -> list[dict[str, Any]]:
     response = (
         supabase.table("oria_assistants").select(
-            "id,name,description,instructions,welcome_message,business_name,business_email,business_phone,whatsapp_number,collection_instructions,slug,is_public,timezone,created_at,updated_at,archived_at"
+            "id,name,description,instructions,welcome_message,business_name,business_email,business_phone,whatsapp_number,collection_instructions,commerce_business_id,slug,is_public,timezone,created_at,updated_at,archived_at"
         ).eq("owner_user_id", owner_user_id).is_("archived_at", "null").order("created_at", desc=True).execute()
     )
     return [_with_public_url(item) for item in _rows(response.data)]
@@ -163,10 +163,21 @@ def create_owner_assistant(owner_user_id: str, payload: Mapping[str, Any]) -> di
     clean_instructions = str(payload["instructions"]).strip()
     if len(clean_name) < 2 or not 10 <= len(clean_instructions) <= 12000:
         raise HTTPException(422, "Le nom ou les instructions de l'assistant ne sont pas valides.")
+    commerce_business_id = payload.get("commerce_business_id")
+    if commerce_business_id:
+        from app.services.oria_commerce_service import CommerceError, OriaCommerceService
+        try:
+            context = OriaCommerceService(supabase).get_context(owner_user_id, str(commerce_business_id))
+        except CommerceError as exc:
+            raise HTTPException(exc.status_code, exc.detail) from exc
+        if str(context.get("owner_user_id") or "") != str(owner_user_id):
+            raise HTTPException(403, "Seul le propriétaire de l'entreprise Commerce peut l'associer à cet assistant.")
+
     data = {
         "id": assistant_id,
         "owner_user_id": owner_user_id,
         "name": clean_name,
+        "commerce_business_id": str(commerce_business_id) if commerce_business_id else None,
         "description": str(payload.get("description") or "").strip(),
         "instructions": clean_instructions,
         "welcome_message": str(payload.get("welcome_message") or "Bonjour ! Comment puis-je vous aider ?").strip(),
@@ -193,10 +204,23 @@ def update_owner_assistant(owner_user_id: str, assistant_id: str, payload: Mappi
     allowed = {
         "name", "description", "instructions", "welcome_message", "is_public",
         "business_name", "business_email", "business_phone", "whatsapp_number", "collection_instructions", "timezone",
+        "commerce_business_id",
     }
     data = {key: value for key, value in payload.items() if key in allowed}
     if not data:
         raise HTTPException(400, "Aucune modification valide.")
+    if "commerce_business_id" in data:
+        commerce_business_id = data["commerce_business_id"]
+        if commerce_business_id:
+            from app.services.oria_commerce_service import CommerceError, OriaCommerceService
+            try:
+                context = OriaCommerceService(supabase).get_context(owner_user_id, str(commerce_business_id))
+            except CommerceError as exc:
+                raise HTTPException(exc.status_code, exc.detail) from exc
+            if str(context.get("owner_user_id") or "") != str(owner_user_id):
+                raise HTTPException(403, "Seul le propriétaire de l'entreprise Commerce peut l'associer à cet assistant.")
+        else:
+            data["commerce_business_id"] = None
     data.update(_clean_assistant_contact_fields(data))
     for key in ("name", "description", "instructions", "welcome_message"):
         if key in data and isinstance(data[key], str):
