@@ -390,6 +390,52 @@ begin
        and assistant_id = p_assistant_id
        and owner_user_id = v_assistant.owner_user_id;
 
+    -- Move all visitor-scoped capabilities that are attached to the same
+    -- historical conversations. Without these updates, old tickets and
+    -- pending visitor push notifications would still be bound to the revoked
+    -- browser token even though the conversations themselves were restored.
+    update public.oria_commerce_assistant_ticket_orders t
+       set visitor_token_sha256 = p_visitor_token_sha256
+     where t.assistant_id = p_assistant_id
+       and exists (
+           select 1
+             from public.oria_assistant_conversations c
+            where c.id = t.conversation_id
+              and c.assistant_id = p_assistant_id
+              and c.commerce_business_id = v_assistant.commerce_business_id
+              and c.commerce_customer_id = v_customer.id
+              and c.visitor_token_hash = p_visitor_token_sha256
+       );
+
+    update public.oria_assistant_visitor_push_subscriptions s
+       set visitor_token_sha256 = p_visitor_token_sha256,
+           updated_at = now()
+     where s.assistant_id = p_assistant_id
+       and exists (
+           select 1
+             from public.oria_assistant_conversations c
+            where c.id = s.conversation_id
+              and c.assistant_id = p_assistant_id
+              and c.commerce_business_id = v_assistant.commerce_business_id
+              and c.commerce_customer_id = v_customer.id
+              and c.visitor_token_hash = p_visitor_token_sha256
+       );
+
+    update public.oria_assistant_customer_notification_outbox n
+       set visitor_token_sha256 = p_visitor_token_sha256
+     where n.recipient_type = 'visitor'
+       and n.assistant_id = p_assistant_id
+       and n.status in ('pending', 'retry', 'sending')
+       and exists (
+           select 1
+             from public.oria_assistant_conversations c
+            where c.id = n.conversation_id
+              and c.assistant_id = p_assistant_id
+              and c.commerce_business_id = v_assistant.commerce_business_id
+              and c.commerce_customer_id = v_customer.id
+              and c.visitor_token_hash = p_visitor_token_sha256
+       );
+
     -- Revoke old browser bearer sessions for this customer after the transfer.
     delete from public.oria_commerce_assistant_customer_sessions
      where business_id = v_assistant.commerce_business_id
@@ -550,6 +596,48 @@ begin
      where id = p_conversation_id
        and assistant_id = p_assistant_id
        and visitor_token_hash = p_visitor_token_sha256;
+
+    update public.oria_commerce_assistant_ticket_orders t
+       set visitor_token_sha256 = p_visitor_token_sha256
+     where t.assistant_id = p_assistant_id
+       and exists (
+           select 1
+             from public.oria_assistant_conversations c
+            where c.id = t.conversation_id
+              and c.assistant_id = p_assistant_id
+              and c.commerce_business_id = v_assistant.commerce_business_id
+              and c.commerce_customer_id = v_customer.id
+              and c.visitor_token_hash = p_visitor_token_sha256
+       );
+
+    update public.oria_assistant_visitor_push_subscriptions s
+       set visitor_token_sha256 = p_visitor_token_sha256,
+           updated_at = now()
+     where s.assistant_id = p_assistant_id
+       and exists (
+           select 1
+             from public.oria_assistant_conversations c
+            where c.id = s.conversation_id
+              and c.assistant_id = p_assistant_id
+              and c.commerce_business_id = v_assistant.commerce_business_id
+              and c.commerce_customer_id = v_customer.id
+              and c.visitor_token_hash = p_visitor_token_sha256
+       );
+
+    update public.oria_assistant_customer_notification_outbox n
+       set visitor_token_sha256 = p_visitor_token_sha256
+     where n.recipient_type = 'visitor'
+       and n.assistant_id = p_assistant_id
+       and n.status in ('pending', 'retry', 'sending')
+       and exists (
+           select 1
+             from public.oria_assistant_conversations c
+            where c.id = n.conversation_id
+              and c.assistant_id = p_assistant_id
+              and c.commerce_business_id = v_assistant.commerce_business_id
+              and c.commerce_customer_id = v_customer.id
+              and c.visitor_token_hash = p_visitor_token_sha256
+       );
 
     delete from public.oria_commerce_assistant_customer_sessions
      where business_id = v_assistant.commerce_business_id
