@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { ArrowLeft, Camera, CameraOff, CheckCircle2, LoaderCircle, ScanLine, XCircle } from "lucide-react";
+import jsQR from "jsqr";
 import { createClient } from "@/lib/supabase/client";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
@@ -16,19 +17,18 @@ type ScanResult = {
   status?: string;
 };
 
-type BarcodeDetectorLike = {
-  detect: (source: HTMLVideoElement) => Promise<Array<{ rawValue?: string }>>;
-};
-type BarcodeDetectorConstructor = new (options?: { formats?: string[] }) => BarcodeDetectorLike;
-
 export default function TicketCheckinPage() {
   const params = useParams<{ eventId: string }>();
   const eventId = params.eventId;
   const supabase = useMemo(() => createClient(), []);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const animationRef = useRef<number | null>(null);
   const processingRef = useRef(false);
+  const lastFrameAtRef = useRef(0);
+  const lastScannedValueRef = useRef("");
+  const lastScannedAtRef = useRef(0);
   const [cameraSupported, setCameraSupported] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState("");
@@ -77,19 +77,34 @@ export default function TicketCheckinPage() {
     animationRef.current = null;
     streamRef.current?.getTracks().forEach(track => track.stop());
     streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    lastFrameAtRef.current = 0;
+    lastScannedValueRef.current = "";
+    lastScannedAtRef.current = 0;
     setCameraActive(false);
   }, []);
 
   const startCamera = useCallback(async () => {
     setCameraError("");
-    const Detector = (window as typeof window & { BarcodeDetector?: BarcodeDetectorConstructor }).BarcodeDetector;
-    if (!Detector) {
-      setCameraError("Le scan caméra n'est pas disponible sur ce navigateur. Saisis le code QR manuellement.");
+    if (!window.isSecureContext) {
+      setCameraError("L'accès caméra exige une connexion HTTPS sécurisée.");
       return;
     }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraSupported(false);
+      setCameraError("Ce navigateur ne donne pas accès à la caméra. Ouvre cette page dans la dernière version de Microsoft Edge ou Chrome.");
+      return;
+    }
+
     try {
+      // Do not gate camera access on BarcodeDetector: it is not implemented
+      // on several Windows browsers. jsQR decodes frames locally as a fallback.
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: "environment" } },
+        video: {
+          facingMode: { ideal: "environment" },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
         audio: false,
       });
       streamRef.current = stream;
@@ -99,35 +114,84 @@ export default function TicketCheckinPage() {
         streamRef.current = null;
         return;
       }
+
+      video.muted = true;
+      video.playsInline = true;
       video.srcObject = stream;
       await video.play();
-      const detector = new Detector({ formats: ["qr_code"] });
+      const canvas = canvasRef.current || document.createElement("canvas");
+      canvasRef.current = canvas;
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      if (!context) throw new Error("Impossible d'initialiser le lecteur QR.");
+
       setCameraSupported(true);
       setCameraActive(true);
-
       const scanFrame = async () => {
-        if (!videoRef.current || !streamRef.current) return;
-        if (!processingRef.current && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+        const activeVideo = videoRef.current;
+        if (!activeVideo || !streamRef.current) return;
+
+        const now = Date.now();
+        if (
+          !processingRef.current
+          && activeVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
+          && now - lastFrameAtRef.current >= 120
+        ) {
+          lastFrameAtRef.current = now;
           try {
-            const codes = await detector.detect(video);
-            const value = codes.find(code => code.rawValue)?.rawValue;
-            if (value) await verify(value);
+            const sourceWidth = activeVideo.videoWidth;
+            const sourceHeight = activeVideo.videoHeight;
+            if (sourceWidth > 0 && sourceHeight > 0) {
+              // Limit the decoded frame size to keep older phones responsive.
+              const scale = Math.min(1, 960 / Math.max(sourceWidth, sourceHeight));
+              const width = Math.max(1, Math.round(sourceWidth * scale));
+              const height = Math.max(1, Math.round(sourceHeight * scale));
+              if (canvas.width !== width || canvas.height !== height) {
+                canvas.width = width;
+                canvas.height = height;
+              }
+              context.drawImage(activeVideo, 0, 0, width, height);
+              const frame = context.getImageData(0, 0, width, height);
+              const decoded = jsQR(frame.data, frame.width, frame.height, {
+                inversionAttempts: "attemptBoth",
+              });
+              const value = decoded?.data?.trim() || "";
+              if (value && (
+                value !== lastScannedValueRef.current
+                || now - lastScannedAtRef.current > 1800
+              )) {
+                lastScannedValueRef.current = value;
+                lastScannedAtRef.current = now;
+                await verify(value);
+              }
+            }
           } catch {
-            // A camera frame may be temporarily unreadable; continue scanning.
+            // Ignore a frame that is temporarily too dark, blurred or unreadable.
           }
         }
-        if (streamRef.current) animationRef.current = requestAnimationFrame(() => { void scanFrame(); });
+
+        if (streamRef.current) {
+          animationRef.current = requestAnimationFrame(() => { void scanFrame(); });
+        }
       };
       animationRef.current = requestAnimationFrame(() => { void scanFrame(); });
-    } catch {
-      setCameraError("Impossible d'accéder à la caméra. Vérifie l'autorisation du navigateur ou utilise la saisie manuelle.");
+    } catch (err) {
+      const name = err instanceof DOMException ? err.name : "";
+      const message = name === "NotAllowedError" || name === "PermissionDeniedError"
+        ? "L'accès à la caméra a été refusé. Dans Edge, clique sur le cadenas à gauche de l'adresse, autorise la Caméra pour myoriaai.com, puis recharge la page. Vérifie aussi l'autorisation Caméra de Windows."
+        : name === "NotFoundError" || name === "DevicesNotFoundError"
+          ? "Aucune caméra n'a été détectée sur cet appareil."
+          : name === "NotReadableError" || name === "TrackStartError"
+            ? "La caméra est déjà utilisée par une autre application. Ferme Teams, Zoom ou l'application Caméra puis réessaie."
+            : err instanceof Error
+              ? err.message
+              : "Impossible d'ouvrir la caméra. Vérifie les autorisations du navigateur et de Windows.";
+      setCameraError(message);
       stopCamera();
     }
   }, [stopCamera, verify]);
 
   useEffect(() => {
-    const Detector = (window as typeof window & { BarcodeDetector?: BarcodeDetectorConstructor }).BarcodeDetector;
-    setCameraSupported(Boolean(Detector && navigator.mediaDevices?.getUserMedia));
+    setCameraSupported(Boolean(window.isSecureContext && navigator.mediaDevices?.getUserMedia));
     return () => {
       if (animationRef.current !== null) cancelAnimationFrame(animationRef.current);
       streamRef.current?.getTracks().forEach(track => track.stop());
@@ -162,7 +226,8 @@ export default function TicketCheckinPage() {
               <button onClick={stopCamera} className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-border px-4 py-3 text-sm font-semibold"><CameraOff size={16} /> Arrêter la caméra</button>
             )}
           </div>
-          {cameraError && <p className="px-4 pb-4 text-xs text-amber-700">{cameraError}</p>}
+          {cameraError && <p role="alert" className="px-4 pb-4 text-xs leading-5 text-amber-700">{cameraError}</p>}
+          {cameraActive && <p className="px-4 pb-4 text-xs text-muted">Lecteur QR actif. Place le code dans le cadre ; la lecture est effectuée sur cet appareil, sans envoyer l'image de la caméra.</p>}
         </section>
 
         <form
