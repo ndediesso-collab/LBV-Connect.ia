@@ -9,7 +9,7 @@ from typing import Any
 
 
 PACK_SEAT_LIMITS: dict[str, int] = {
-    "pro_pack": 3,
+    "pro_pack": 4,  # proprietaire + 3 invites
     "business_pack": 6,
 }
 
