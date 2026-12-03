@@ -378,6 +378,24 @@ def start_visitor_conversation(
     return {"conversation_id": conversation_id, "visitor_token": visitor_token}
 
 
+def list_visitor_conversations(assistant_id: str, visitor_token: str) -> list[dict[str, str]]:
+    """List only conversations created with this visitor secret for this one assistant."""
+    if not visitor_token or len(visitor_token) < 32 or len(visitor_token) > 256:
+        raise HTTPException(401, "Session visiteur invalide.")
+    token_hash = hashlib.sha256(visitor_token.encode("utf-8")).hexdigest()
+    response = (
+        supabase.table("oria_assistant_conversations").select("id,created_at")
+        .eq("assistant_id", assistant_id)
+        .eq("visitor_token_hash", token_hash)
+        .order("created_at", desc=True)
+        .limit(100).execute()
+    )
+    return [
+        {"conversation_id": str(row["id"]), "created_at": str(row.get("created_at") or "")}
+        for row in _rows(response.data)
+    ]
+
+
 def _visitor_conversation(assistant_id: str, conversation_id: str, visitor_token: str) -> dict[str, Any]:
     if not visitor_token or len(visitor_token) > 256:
         raise HTTPException(401, "Session visiteur invalide.")
