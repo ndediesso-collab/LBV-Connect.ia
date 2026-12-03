@@ -17,6 +17,7 @@ from app.core.supabase import supabase
 from app.repositories.supabase_credit_repository import SupabaseCreditRepository
 from app.services.oria_assistant_request_protocol import extract_request_draft
 from app.services.oria_assistant_push_service import enqueue_credit_threshold_notifications
+from app.services.oria_assistant_banner_service import public_banner_url
 
 from app.services.oria_assistant_provider_adapter import (
     ASSISTANT_HISTORY_LIMIT,
@@ -68,7 +69,11 @@ def _assistant_public_url(slug: str) -> str:
 
 def _with_public_url(assistant: dict[str, Any]) -> dict[str, Any]:
     """Expose the Supabase-persisted slug as a canonical URL to the frontend."""
-    return {**assistant, "public_url": _assistant_public_url(str(assistant["slug"]))}
+    return {
+        **assistant,
+        "public_url": _assistant_public_url(str(assistant["slug"])),
+        "banner_url": public_banner_url(supabase, assistant.get("banner_storage_path")),
+    }
 
 
 def _new_assistant_slug(name: str) -> str:
@@ -128,7 +133,7 @@ def _pack_wallet(owner_user_id: str):
 def list_owner_assistants(owner_user_id: str) -> list[dict[str, Any]]:
     response = (
         supabase.table("oria_assistants").select(
-            "id,name,description,instructions,welcome_message,business_name,business_email,business_phone,whatsapp_number,collection_instructions,commerce_business_id,slug,is_public,timezone,created_at,updated_at,archived_at"
+            "id,name,description,instructions,welcome_message,business_name,business_email,business_phone,whatsapp_number,collection_instructions,commerce_business_id,slug,is_public,timezone,created_at,updated_at,archived_at,banner_storage_path"
         ).eq("owner_user_id", owner_user_id).is_("archived_at", "null").order("created_at", desc=True).execute()
     )
     return [_with_public_url(item) for item in _rows(response.data)]
@@ -137,7 +142,7 @@ def list_owner_assistants(owner_user_id: str) -> list[dict[str, Any]]:
 def list_owner_archived_assistants(owner_user_id: str) -> list[dict[str, Any]]:
     response = (
         supabase.table("oria_assistants").select(
-            "id,name,description,instructions,welcome_message,business_name,business_email,business_phone,whatsapp_number,collection_instructions,slug,is_public,timezone,created_at,updated_at,archived_at"
+            "id,name,description,instructions,welcome_message,business_name,business_email,business_phone,whatsapp_number,collection_instructions,slug,is_public,timezone,created_at,updated_at,archived_at,banner_storage_path"
         ).eq("owner_user_id", owner_user_id).not_.is_("archived_at", "null")
         .order("created_at", desc=True).execute()
     )
@@ -338,13 +343,13 @@ def delete_owner_assistant(owner_user_id: str, assistant_id: str) -> None:
 def get_public_assistant(slug: str) -> dict[str, Any]:
     response = (
         supabase.table("oria_assistants").select(
-            "id,name,description,welcome_message,slug,is_public,owner_user_id,commerce_business_id"
+            "id,name,description,welcome_message,slug,is_public,owner_user_id,commerce_business_id,banner_storage_path"
         ).eq("slug", slug).eq("is_public", True).is_("archived_at", "null").limit(1).execute()
     )
     item = _first(response.data)
     if item is None:
         raise HTTPException(404, "Cet assistant n'est pas disponible publiquement.")
-    return item
+    return _with_public_url(item)
 
 
 def get_public_assistant_for_generation(slug: str) -> dict[str, Any]:
