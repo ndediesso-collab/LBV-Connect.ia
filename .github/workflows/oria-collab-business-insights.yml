@@ -17,6 +17,8 @@ on:
       - "Frontend/app/collaboratif/espaces/[workspaceId]/chat/page.tsx"
       - "Frontend/package.json"
       - "Frontend/package-lock.json"
+      - "Frontend/lib/collaboratif-api.ts"
+      - "Frontend/app/layout.tsx"
       - ".github/workflows/oria-collab-business-insights.yml"
   pull_request:
     branches:
@@ -31,6 +33,11 @@ on:
       - "Backend/tests/test_oria_collab_entitlements.py"
       - "Backend/tests/test_oria_collab_moderation.py"
       - "ORIA_COLLAB_P9_GROUP_MODERATION_MEDIA.sql"
+      - "Frontend/app/collaboratif/espaces/[workspaceId]/chat/page.tsx"
+      - "Frontend/lib/collaboratif-api.ts"
+      - "Frontend/app/layout.tsx"
+      - "Frontend/package.json"
+      - "Frontend/package-lock.json"
       - ".github/workflows/oria-collab-business-insights.yml"
 
 permissions:
