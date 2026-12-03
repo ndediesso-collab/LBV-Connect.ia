@@ -250,3 +250,8 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_supabase_security_hardening_post_c8.sql
+
+      - name: Apply post-C8 policy and foreign-key index follow-up
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_supabase_post_c8_policy_index_followup.sql
