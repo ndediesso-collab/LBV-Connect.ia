@@ -14,6 +14,9 @@ on:
       - "Backend/tests/test_oria_collab_entitlements.py"
       - "Backend/tests/test_oria_collab_moderation.py"
       - "ORIA_COLLAB_P9_GROUP_MODERATION_MEDIA.sql"
+      - "Frontend/app/collaboratif/espaces/[workspaceId]/chat/page.tsx"
+      - "Frontend/package.json"
+      - "Frontend/package-lock.json"
       - ".github/workflows/oria-collab-business-insights.yml"
   pull_request:
     branches:
@@ -67,3 +70,18 @@ jobs:
           tests/test_oria_collab_entitlements.py
           tests/test_oria_collab_moderation.py
           -q
+
+      - name: Set up Node for collaborative UI type-check
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: Frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: Frontend
+        run: npm ci
+
+      - name: Type-check frontend
+        working-directory: Frontend
+        run: npx tsc --noEmit
