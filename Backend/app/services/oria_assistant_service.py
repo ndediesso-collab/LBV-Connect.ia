@@ -440,15 +440,14 @@ def visitor_messages(assistant_id: str, conversation_id: str, visitor_token: str
     # its notification from the private documents table only after
     # _visitor_conversation has validated this exact visitor secret.
     try:
-        documents_response = (
-            supabase.table("oria_commerce_assistant_documents")
-            .select("id,document_type,title,file_name,content_type,published_at,ticket_order_id")
-            .eq("assistant_id", assistant_id)
-            .eq("conversation_id", conversation_id)
-            .eq("status", "published")
-            .order("published_at", desc=False)
-            .limit(100).execute()
-        )
+        documents_response = supabase.rpc(
+            "oria_commerce_assistant_documents_list_for_visitor_v1",
+            {
+                "p_assistant_id": assistant_id,
+                "p_conversation_id": conversation_id,
+                "p_visitor_token_sha256": hashlib.sha256(visitor_token.encode("utf-8")).hexdigest(),
+            },
+        ).execute()
         for document in _rows(documents_response.data):
             document_type = str(document.get("document_type") or "other")
             if document_type == "ticket" and document.get("ticket_order_id"):
