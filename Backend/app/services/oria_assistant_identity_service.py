@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import os
 import re
 import secrets
@@ -21,6 +22,7 @@ RECOVERY_ALPHABET = "BCDFGHJKLMNPQRSTVWXYZ23456789"
 RECOVERY_CODE_LENGTH = 12
 RECOVERY_TTL_MINUTES = 15
 RECOVERY_MAX_ATTEMPTS = 5
+logger = logging.getLogger("oria.assistant.identity")
 
 
 def _object(data: Any) -> dict[str, Any]:
