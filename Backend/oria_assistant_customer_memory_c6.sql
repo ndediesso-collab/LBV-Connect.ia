@@ -537,7 +537,11 @@ declare
     v_conversation public.oria_assistant_conversations%rowtype;
     v_assistant public.oria_assistants%rowtype;
     v_customer public.oria_commerce_customers%rowtype;
+    v_memory public.oria_commerce_assistant_customer_memory%rowtype;
     v_messages jsonb;
+    v_activities jsonb;
+    v_identities jsonb;
+    v_customer_profile jsonb;
 begin
     select * into v_conversation
       from public.oria_assistant_conversations c
@@ -554,6 +558,47 @@ begin
           from public.oria_commerce_customers cu
          where cu.id = v_conversation.commerce_customer_id
            and cu.business_id = v_conversation.commerce_business_id;
+        if found then
+            select * into v_memory
+              from public.oria_commerce_assistant_customer_memory m
+             where m.customer_id = v_customer.id
+               and m.business_id = v_conversation.commerce_business_id
+               and m.assistant_id = v_assistant.id;
+
+            select coalesce(jsonb_agg(to_jsonb(i) order by i.is_primary desc, i.created_at), '[]'::jsonb)
+              into v_identities
+              from public.oria_commerce_customer_identities i
+             where i.customer_id = v_customer.id
+               and i.business_id = v_conversation.commerce_business_id;
+
+            select coalesce(jsonb_agg(q.activity order by q.occurred_at desc), '[]'::jsonb)
+              into v_activities
+              from (
+                  select jsonb_build_object(
+                             'id', a.id, 'activity_type', a.activity_type, 'channel', a.channel,
+                             'direction', a.direction, 'subject', a.subject, 'content', a.content,
+                             'occurred_at', a.occurred_at
+                         ) as activity,
+                         a.occurred_at
+                    from public.oria_commerce_customer_activities a
+                   where a.customer_id = v_customer.id
+                     and a.business_id = v_conversation.commerce_business_id
+                   order by a.occurred_at desc, a.created_at desc
+                   limit 12
+              ) q;
+
+            v_customer_profile := jsonb_build_object(
+                'customer', to_jsonb(v_customer),
+                'identities', coalesce(v_identities, '[]'::jsonb),
+                'memory', case when v_memory.customer_id is null then null else jsonb_build_object(
+                    'attributes', v_memory.attributes,
+                    'memory_summary', v_memory.memory_summary,
+                    'first_seen_at', v_memory.first_seen_at,
+                    'last_seen_at', v_memory.last_seen_at
+                ) end,
+                'activities', coalesce(v_activities, '[]'::jsonb)
+            );
+        end if;
     end if;
 
     select coalesce(jsonb_agg(
@@ -577,6 +622,7 @@ begin
             'human_takeover_active', v_conversation.human_takeover_active,
             'created_at', v_conversation.created_at
         ),
+        'customer_profile', v_customer_profile,
         'messages', v_messages
     );
 end;
