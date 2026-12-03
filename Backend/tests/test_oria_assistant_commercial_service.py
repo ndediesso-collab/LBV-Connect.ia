@@ -520,3 +520,70 @@ def test_report_snapshot_removes_assistant_identity_before_ai(monkeypatch):
     assert safe == {"assistant": {"timezone": "Africa/Libreville"}, "activity": {"conversations_initiated": 3}}
     assert "private-assistant-id" not in json.dumps(safe)
     assert "Entreprise confidentielle" not in json.dumps(safe)
+
+def test_linked_ticketing_summary_counts_revenue_only_when_payment_was_confirmed(monkeypatch):
+    db = _db()
+    assistant_id = "11111111-1111-4111-8111-111111111111"
+    db.tables["oria_assistants"][0]["commerce_business_id"] = "business-1"
+    db.tables["oria_commerce_assistant_event_links"] = [{
+        "assistant_id": assistant_id,
+        "business_id": "business-1",
+        "event_id": "event-1",
+    }]
+    db.tables["oria_commerce_events"] = [{
+        "id": "event-1",
+        "business_id": "business-1",
+        "title": "After School Party",
+        "slug": "after-school-party",
+        "currency": "XAF",
+    }]
+    db.tables["oria_commerce_ticket_orders"] = [
+        {
+            "id": "order-pending", "business_id": "business-1", "event_id": "event-1",
+            "quantity": 2, "total_amount": 7000, "currency": "XAF",
+            "payment_status": "payment_submitted", "payment_method": "airtel_money",
+            "payer_name": "Aline Moussavou", "payer_phone": "+24106000999",
+            "created_at": "2026-11-05T10:00:00+00:00", "paid_at": None,
+        },
+        {
+            # The reservation is from October, but the payment is confirmed in November.
+            "id": "order-paid-later", "business_id": "business-1", "event_id": "event-1",
+            "quantity": 1, "total_amount": 3500, "currency": "XAF",
+            "payment_status": "paid", "payment_method": "moov_money",
+            "payer_name": "Paul Mba", "payer_phone": "+24107700111",
+            "created_at": "2026-10-30T10:00:00+00:00", "paid_at": "2026-11-08T14:00:00+00:00",
+        },
+        {
+            "id": "order-awaiting", "business_id": "business-1", "event_id": "event-1",
+            "quantity": 1, "total_amount": 5000, "currency": "XAF",
+            "payment_status": "pending_payment", "payment_method": "airtel_money",
+            "payer_name": None, "payer_phone": None,
+            "created_at": "2026-11-12T12:00:00+00:00", "paid_at": None,
+        },
+    ]
+    monkeypatch.setattr(service, "supabase", db)
+
+    result = service.get_owner_commercial_summary(
+        "owner-1", start_date="2026-11-01", end_date="2026-11-30", compare=False,
+    )
+    ticketing = result["ticketing"]
+    assert ticketing["events_linked"] == 1
+    assert ticketing["orders_created"] == 2
+    assert ticketing["tickets_reserved"] == 3
+    assert ticketing["awaiting_payment_orders"] == 2
+    assert ticketing["paid_orders"] == 1
+    assert ticketing["tickets_paid"] == 1
+    assert ticketing["payer_identity_complete_orders"] == 1
+    assert ticketing["payer_identity_missing_orders"] == 1
+    assert ticketing["by_currency"]["XAF"]["collected_total"] == "3500.00"
+    assert ticketing["by_currency"]["XAF"]["pending_total"] == "12000.00"
+    assert ticketing["by_event"][0]["event_title"] == "After School Party"
+    assert ticketing["by_event"][0]["paid_orders"] == 1
+    assert "ticket_orders" in result["trends"][0]
+
+    serialized = json.dumps(result, ensure_ascii=False)
+    assert "Aline Moussavou" not in serialized
+    assert "Paul Mba" not in serialized
+    assert "+24106000999" not in serialized
+    assert "+24107700111" not in serialized
+
