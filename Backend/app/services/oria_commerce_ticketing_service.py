@@ -337,7 +337,7 @@ class OriaCommerceTicketingService:
         if method in {"airtel_money", "moov_money"}:
             if not payer_name or not 2 <= len(payer_name) <= 160:
                 raise CommerceError(422, "Saisis le nom du titulaire du compte Mobile Money.")
-            if not payer_phone or not re.fullmatch(r"\\+[1-9][0-9]{7,14}", payer_phone):
+            if not payer_phone or not re.fullmatch(r"\+[1-9][0-9]{7,14}", payer_phone):
                 raise CommerceError(422, "Saisis le numéro international du compte Mobile Money.")
         order = self._object("oria_commerce_order_create_manual_v2", {
             "p_user_id": _uuid(user_id, "utilisateur"),
