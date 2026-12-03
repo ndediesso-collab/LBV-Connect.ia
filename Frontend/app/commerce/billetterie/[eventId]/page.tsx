@@ -18,10 +18,12 @@ type EventItem = {
   payment_instructions: string | null;
 };
 type TicketType = { id: string; name: string; description: string | null; unit_price: number; quantity_total: number; sold: number; is_active: boolean };
+type EventAssistantLink = { id: string; name: string; slug: string; is_public: boolean; linked: boolean };
 type Order = {
   id: string; reference: string; buyer_name: string; buyer_phone: string; quantity: number;
   total_amount: number; currency: string; payment_method: string; payment_status: string;
-  payment_reference: string | null; payment_note: string | null; ticket_type_name: string;
+  payment_reference: string | null; payer_name: string | null; payer_phone: string | null;
+  payment_note: string | null; ticket_type_name: string;
   source: "web" | "assistant" | "manual";
   tickets: number; created_at: string;
 };
@@ -30,7 +32,7 @@ const paymentLabels: Record<string, string> = {
   airtel_money: "Airtel Money", moov_money: "Moov Money", cash: "Espèces", other: "Autre",
 };
 const statusLabels: Record<string, string> = {
-  pending_payment: "En attente", payment_submitted: "Référence reçue",
+  pending_payment: "En attente", payment_submitted: "Coordonnées payeur reçues",
   paid: "Payée", rejected: "Refusée", cancelled: "Annulée",
   refunded: "Remboursée", expired: "Expirée",
 };
@@ -52,6 +54,7 @@ export default function TicketingEventPage() {
   const [event, setEvent] = useState<EventItem | null>(null);
   const [types, setTypes] = useState<TicketType[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [assistantLinks, setAssistantLinks] = useState<EventAssistantLink[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -82,14 +85,16 @@ export default function TicketingEventPage() {
     setLoading(true);
     setError("");
     try {
-      const [eventPayload, typePayload, orderPayload] = await Promise.all([
+      const [eventPayload, typePayload, orderPayload, assistantLinkPayload] = await Promise.all([
         api<{ event: EventItem }>(`/commerce/events/${eventId}`),
         api<{ ticket_types: TicketType[] }>(`/commerce/events/${eventId}/ticket-types`),
         api<{ orders: Order[] }>(`/commerce/events/${eventId}/orders`),
+        api<{ assistants: EventAssistantLink[] }>(`/commerce/events/${eventId}/assistant-links`),
       ]);
       setEvent(eventPayload.event);
       setTypes(typePayload.ticket_types || []);
       setOrders(orderPayload.orders || []);
+      setAssistantLinks(assistantLinkPayload.assistants || []);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossible de charger l'événement.");
     } finally {
@@ -158,19 +163,12 @@ export default function TicketingEventPage() {
   }
 
   async function validatePayment(order: Order) {
-    let paymentReference = order.payment_reference || "";
-    if ((order.payment_method === "airtel_money" || order.payment_method === "moov_money") && !paymentReference) {
-      const entered = window.prompt("Saisis la référence du transfert confirmée dans le compte marchand :");
-      if (!entered || !entered.trim()) return;
-      paymentReference = entered.trim();
-    }
     setBusy(true); setError(""); setNotice("");
     try {
       const result = await api<{ order: Order; whatsapp_url: string; delivery?: { status: string; detail?: string } }>(`/commerce/events/${eventId}/orders/${order.id}/validate-payment`, {
         method: "POST",
         body: JSON.stringify({
-          payment_reference: paymentReference || null,
-          note: "Encaissement vérifié par l'organisateur.",
+          note: "Nom et numéro du compte Mobile Money vérifiés sur le compte marchand.",
         }),
       });
       const deliveryStatus = result.delivery?.status;
@@ -193,10 +191,26 @@ export default function TicketingEventPage() {
       await api(`/commerce/events/${eventId}/orders/${orderId}/reject-payment`, {
         method: "POST", body: JSON.stringify({ note }),
       });
-      setNotice("Paiement refusé. Le client peut soumettre une nouvelle référence.");
+      setNotice("Paiement refusé. Le client peut vérifier le nom et le numéro du compte payeur puis soumettre à nouveau.");
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossible de refuser le paiement.");
+    } finally { setBusy(false); }
+  }
+
+  async function toggleAssistantEventLink(assistant: EventAssistantLink) {
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await api(`/commerce/events/${eventId}/assistant-links`, {
+        method: "PUT",
+        body: JSON.stringify({ assistant_id: assistant.id, enabled: !assistant.linked }),
+      });
+      setNotice(!assistant.linked
+        ? `Événement associé à la boutique de ${assistant.name}.`
+        : `Événement retiré de la boutique de ${assistant.name}.`);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de modifier l'association avec l'assistant.");
     } finally { setBusy(false); }
   }
 
@@ -303,9 +317,45 @@ export default function TicketingEventPage() {
               )}
             </section>
 
+            <section className="mt-8 rounded-2xl border border-border bg-surface p-4 sm:p-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-semibold">Boutiques ORIA Assistant</h2>
+                  <p className="mt-1 max-w-2xl text-xs leading-5 text-muted">
+                    Associe cet événement uniquement à l&apos;assistant qui présente le même service. Il apparaîtra dans sa boutique publique si le propriétaire possède un pack Pro ou Business éligible. La billetterie autonome Oria Commerce reste disponible indépendamment du pack Assistant.
+                  </p>
+                </div>
+                <span className="rounded-full border border-border px-3 py-1 text-[10px] font-semibold text-muted">{assistantLinks.filter(item => item.linked).length} association(s)</span>
+              </div>
+              {assistantLinks.length === 0 ? (
+                <p className="mt-4 rounded-xl bg-surface-secondary p-3 text-xs text-muted">
+                  Aucun assistant public n&apos;est actuellement rattaché à cette entreprise. Crée ou relie d&apos;abord un assistant public à la même entreprise.
+                </p>
+              ) : (
+                <div className="mt-4 grid gap-2 sm:grid-cols-2">
+                  {assistantLinks.map(assistant => (
+                    <label key={assistant.id} className="flex items-start gap-3 rounded-xl border border-border p-3">
+                      <input
+                        type="checkbox"
+                        checked={assistant.linked}
+                        disabled={busy || !assistant.is_public}
+                        onChange={() => void toggleAssistantEventLink(assistant)}
+                        className="mt-0.5 size-4 accent-black"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-semibold">{assistant.name}</span>
+                        <span className="mt-0.5 block text-[10px] text-muted">{assistant.is_public ? `myoriaai.com/a/${assistant.slug}` : "Assistant non public — publie-le pour l'associer"}</span>
+                        {assistant.linked && <span className="mt-1 block text-[10px] font-semibold text-emerald-700">Cet événement est affiché dans cette boutique (pack éligible requis).</span>}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </section>
+
             <section className="mt-8">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-                <div><h2 className="text-lg font-semibold">Commandes</h2><p className="text-xs text-muted">Vérifie les références Airtel/Moov avant d'émettre les billets.</p></div>
+                <div><h2 className="text-lg font-semibold">Commandes</h2><p className="text-xs text-muted">Vérifie le nom et le numéro du compte payeur dans ton compte Airtel Money ou Moov Money.</p></div>
                 <button onClick={() => { setSaleForm(v => ({ ...v, ticket_type_id: types[0]?.id || "" })); setShowManualForm(true); }} disabled={!types.length} className="inline-flex items-center gap-2 rounded-xl bg-foreground px-3 py-2.5 text-xs font-semibold text-background disabled:opacity-40"><Plus size={14} /> Vente manuelle</button>
               </div>
               {orders.length === 0 ? (
@@ -327,7 +377,9 @@ export default function TicketingEventPage() {
                             <td className="px-4 py-3 font-semibold">{money(order.total_amount, order.currency)}</td>
                             <td className="px-4 py-3">
                               <p>{paymentLabels[order.payment_method] || order.payment_method}</p>
-                              {order.payment_reference && <p className="mt-1 text-muted">Réf. {order.payment_reference}</p>}
+                              {order.payer_name && <p className="mt-1 text-muted">Titulaire : {order.payer_name}</p>}
+                              {order.payer_phone && <p className="mt-0.5 text-muted">Compte payeur : {order.payer_phone}</p>}
+                              {order.payment_reference && <p className="mt-1 text-muted">Ancienne référence : {order.payment_reference}</p>}
                               {order.payment_note && <p className="mt-1 text-muted">{order.payment_note}</p>}
                             </td>
                             <td className="px-4 py-3"><span className={`rounded-full px-2 py-1 ${order.payment_status === "paid" ? "bg-emerald-50 text-emerald-800" : order.payment_status === "payment_submitted" ? "bg-amber-50 text-amber-800" : "bg-surface-secondary text-muted"}`}>{statusLabels[order.payment_status] || order.payment_status}</span></td>
