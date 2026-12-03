@@ -491,6 +491,7 @@ def public_assistant_info(slug: str):
             "welcome_message": assistant.get("welcome_message") or "Bonjour ! Comment puis-je vous aider ?",
             "slug": assistant["slug"],
             "ticketing_enabled": bool(assistant.get("commerce_business_id")),
+            "banner_url": assistant.get("banner_url"),
         },
     }
 
