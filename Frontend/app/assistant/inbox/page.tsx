@@ -147,6 +147,22 @@ export default function AssistantInboxPage() {
     }
   };
 
+  const startTakeover = async () => {
+    if (!selectedId) return;
+    setError("");
+    setNotice("");
+    try {
+      await api(`/assistant/inbox/conversations/${encodeURIComponent(selectedId)}/takeover`, {
+        method: "PATCH",
+        body: JSON.stringify({ active: true }),
+      });
+      await refreshDetail(selectedId);
+      setNotice("Tu as pris la main sur cette conversation. Le client peut maintenant te répondre directement.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de prendre la main sur cette conversation.");
+    }
+  };
+
   const releaseTakeover = async () => {
     if (!selectedId || !detail) return;
     setError("");
@@ -264,7 +280,7 @@ export default function AssistantInboxPage() {
                 ) : (
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-surface px-4 py-4 sm:px-6">
                     <p className="text-xs leading-5 text-muted">ORIA Assistant gère actuellement cette conversation.</p>
-                    <button type="button" onClick={() => setNotice("Envoie un premier message pour prendre la main sur cette conversation.")} className="rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary">Intervenir</button>
+                    <button type="button" onClick={() => void startTakeover()} className="rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary">Prendre la main</button>
                   </div>
                 )}
               </>
