@@ -26,6 +26,7 @@ declare
     v_order jsonb;
     v_submitted jsonb;
     v_confirmed jsonb;
+    v_manual_order jsonb;
     v_events jsonb;
     v_links jsonb;
     v_order_id uuid;
@@ -257,6 +258,45 @@ begin
            and position(v_order_id::text in a.content)>0
     ) then
         raise exception 'C9 payment confirmation was not added to customer history';
+    end if;
+
+    -- Manual Commerce sales must merge into the same CRM identity even when
+    -- the previous profile originated from web/WhatsApp, and require payer data.
+    select public.oria_commerce_order_create_manual_v2(
+        v_owner,v_event_id,v_ticket_type_id,1,
+        'Client C9 WhatsApp','+24106000999','moov_money',
+        'Aline Moussavou','+24106000998',null
+    ) into v_manual_order;
+
+    if (v_manual_order->>'customer_id')::uuid<>v_order_customer_id then
+        raise exception 'C9 manual sale created a duplicate CRM customer';
+    end if;
+    if v_manual_order->>'source'<>'manual'
+       or v_manual_order->>'payment_status'<>'payment_submitted'
+       or v_manual_order->>'payer_name'<>'Aline Moussavou'
+       or v_manual_order->>'payer_phone'<>'+24106000998'
+       or nullif(v_manual_order->>'payment_reference','') is not null then
+        raise exception 'C9 manual Moov sale did not store payer identity without a transaction reference';
+    end if;
+
+    if not exists (
+        select 1 from public.oria_commerce_customer_activities a
+         where a.business_id=v_business_id and a.customer_id=v_order_customer_id
+           and a.subject='Achat de billets'
+           and position((v_manual_order->>'id') in a.content)>0
+    ) then
+        raise exception 'C9 manual ticket sale was not recorded in CRM history';
+    end if;
+
+    if not exists (
+        select 1 from public.oria_commerce_customer_activities a
+         where a.business_id=v_business_id and a.customer_id=v_order_customer_id
+           and a.subject='Coordonnées Mobile Money communiquées'
+           and position('Aline Moussavou' in a.content)>0
+           and position('+24106000998' in a.content)>0
+           and a.channel='manual'
+    ) then
+        raise exception 'C9 manual Mobile Money payer details were not recorded with manual channel';
     end if;
 end;
 $c9$;
