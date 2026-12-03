@@ -76,14 +76,23 @@ BEGIN
     );
   END IF;
 
+  -- Ne pas supprimer un salon pendant une génération IA en cours ou à rapprocher.
+  -- Les générations terminales conservent leur historique de facturation.
+  IF EXISTS (
+    SELECT 1 FROM public.oria_collab_group_ai_jobs
+    WHERE group_id = p_group_id
+      AND state NOT IN ('settled', 'released', 'failed')
+  ) THEN
+    RAISE EXCEPTION 'collab_group_delete_ai_pending';
+  END IF;
+
   UPDATE public.oria_collab_groups
   SET archived = true, deleted_at = v_now, deleted_by_user_id = p_actor_user_id,
       updated_at = v_now
   WHERE id = p_group_id AND workspace_id = p_workspace_id;
 
   UPDATE public.oria_collab_group_messages
-  SET content = 'Ce groupe a été supprimé.',
-      deleted_at = v_now, deleted_by_user_id = p_actor_user_id
+  SET deleted_at = v_now, deleted_by_user_id = p_actor_user_id
   WHERE group_id = p_group_id AND deleted_at IS NULL;
 
   UPDATE public.oria_collab_chat_files
