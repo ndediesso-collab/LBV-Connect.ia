@@ -6,7 +6,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   ArrowUp, Building2, CarFront, Check, Copy, Download, Eye, FileText, Hotel, LoaderCircle,
-  LockKeyhole, MessageCircle, Plus, RefreshCw, Store,
+  LockKeyhole, MessageCircle, Plus, Store,
 } from "lucide-react";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
