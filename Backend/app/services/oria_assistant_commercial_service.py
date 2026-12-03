@@ -269,9 +269,51 @@ def _fetch_assistant_ticket_orders(
     return orders, events
 
 
+def _fetch_assistant_ticket_checkins(
+    assistant: dict[str, Any],
+    events: dict[str, dict[str, Any]],
+    start_utc: datetime,
+    end_utc: datetime,
+) -> list[dict[str, Any]]:
+    """Fetch accepted admissions by scan timestamp for this Assistant's linked events."""
+    business_id = str(assistant.get("commerce_business_id") or "")
+    event_ids = list(events)
+    if not business_id or not event_ids:
+        return []
+
+    collected: list[dict[str, Any]] = []
+    offset = 0
+    while True:
+        try:
+            response = (
+                supabase.table("oria_commerce_tickets")
+                .select("id,business_id,event_id,status,checked_in_at")
+                .eq("business_id", business_id)
+                .in_("event_id", event_ids)
+                .eq("status", "checked_in")
+                .gte("checked_in_at", start_utc.isoformat())
+                .lt("checked_in_at", end_utc.isoformat())
+                .order("checked_in_at", desc=False)
+                .order("id", desc=False)
+                .range(offset, offset + PAGE_SIZE - 1)
+                .execute()
+            )
+        except Exception as exc:
+            logger.exception("Commercial ticket check-in query failed")
+            raise HTTPException(503, "Impossible de récupérer les entrées validées par scanner.") from exc
+
+        page = _rows(getattr(response, "data", None))
+        collected.extend(page)
+        if len(page) < PAGE_SIZE:
+            break
+        offset += PAGE_SIZE
+    return collected
+
+
 def _ticketing_metrics(
     orders: list[dict[str, Any]],
     events: dict[str, dict[str, Any]],
+    checkins: list[dict[str, Any]],
     zone: ZoneInfo,
 ) -> tuple[dict[str, Any], dict[str, dict[str, int]]]:
     by_currency: dict[str, dict[str, Any]] = defaultdict(lambda: {
@@ -280,6 +322,7 @@ def _ticketing_metrics(
         "awaiting_payment_orders": 0,
         "paid_orders": 0,
         "tickets_paid": 0,
+        "tickets_checked_in": 0,
         "collected_total": Decimal("0"),
         "pending_total": Decimal("0"),
     })
@@ -291,6 +334,7 @@ def _ticketing_metrics(
         "awaiting_payment_orders": 0,
         "paid_orders": 0,
         "tickets_paid": 0,
+        "tickets_checked_in": 0,
         "payer_identity_complete_orders": 0,
         "payer_identity_missing_orders": 0,
     }
@@ -314,6 +358,7 @@ def _ticketing_metrics(
             "awaiting_payment_orders": 0,
             "paid_orders": 0,
             "tickets_paid": 0,
+            "tickets_checked_in": 0,
             "collected_total": Decimal("0"),
             "_daily": {},
         })
@@ -350,6 +395,30 @@ def _ticketing_metrics(
             event_bucket["tickets_paid"] += quantity
             event_bucket["collected_total"] += amount
 
+    # Check-ins are attributed to the actual scan timestamp, independently of
+    # when the related order was created or paid. This also captures older sales.
+    for row in checkins:
+        event_key = str(row.get("event_id") or "")
+        event = events.get(event_key, {})
+        currency = str(event.get("currency") or "XAF").upper()
+        bucket = by_currency[currency]
+        event_bucket = event_buckets.setdefault(event_key, {
+            "event_title": str(event.get("title") or "Événement"),
+            "event_slug": str(event.get("slug") or ""),
+            "currency": currency,
+            "orders_created": 0,
+            "tickets_reserved": 0,
+            "awaiting_payment_orders": 0,
+            "paid_orders": 0,
+            "tickets_paid": 0,
+            "tickets_checked_in": 0,
+            "collected_total": Decimal("0"),
+            "_daily": {},
+        })
+        totals["tickets_checked_in"] += 1
+        bucket["tickets_checked_in"] += 1
+        event_bucket["tickets_checked_in"] += 1
+
     normalized_currency = {
         currency: {
             "orders_created": int(bucket["orders_created"]),
@@ -357,6 +426,7 @@ def _ticketing_metrics(
             "awaiting_payment_orders": int(bucket["awaiting_payment_orders"]),
             "paid_orders": int(bucket["paid_orders"]),
             "tickets_paid": int(bucket["tickets_paid"]),
+            "tickets_checked_in": int(bucket["tickets_checked_in"]),
             "collected_total": _money(bucket["collected_total"]),
             "pending_total": _money(bucket["pending_total"]),
         }
@@ -371,6 +441,7 @@ def _ticketing_metrics(
         "awaiting_payment_orders": item["awaiting_payment_orders"],
         "paid_orders": item["paid_orders"],
         "tickets_paid": item["tickets_paid"],
+        "tickets_checked_in": item["tickets_checked_in"],
         "collected_total": _money(item["collected_total"]),
     } for item in event_buckets.values()]
 
@@ -546,7 +617,12 @@ def _aggregate_one_assistant(
     ticket_orders, linked_events = _fetch_assistant_ticket_orders(
         owner_user_id, assistant, start_utc, end_utc,
     )
-    ticketing, ticketing_daily = _ticketing_metrics(ticket_orders, linked_events, zone)
+    ticket_checkins = _fetch_assistant_ticket_checkins(
+        assistant, linked_events, start_utc, end_utc,
+    )
+    ticketing, ticketing_daily = _ticketing_metrics(
+        ticket_orders, linked_events, ticket_checkins, zone,
+    )
     theoretical_gains = _theoretical_gain_by_currency(sales)
 
     completed_runs = [row for row in runs if row.get("status") == "completed"]
@@ -708,12 +784,15 @@ def _merge_currency_buckets(items: list[dict[str, Any]]) -> dict[str, dict[str, 
 def _merge_ticketing_summaries(items: list[dict[str, Any]]) -> dict[str, Any]:
     count_fields = (
         "events_linked", "orders_created", "tickets_reserved",
-        "awaiting_payment_orders", "paid_orders", "tickets_paid",
+        "awaiting_payment_orders", "paid_orders", "tickets_paid", "tickets_checked_in",
         "payer_identity_complete_orders", "payer_identity_missing_orders",
     )
     totals = {key: sum(int(item.get("ticketing", {}).get(key) or 0) for item in items) for key in count_fields}
     currencies: dict[str, dict[str, Any]] = {}
-    currency_counts = ("orders_created", "tickets_reserved", "awaiting_payment_orders", "paid_orders", "tickets_paid")
+    currency_counts = (
+        "orders_created", "tickets_reserved", "awaiting_payment_orders",
+        "paid_orders", "tickets_paid", "tickets_checked_in",
+    )
     currency_amounts = ("collected_total", "pending_total")
     mutable_currency: dict[str, dict[str, Any]] = defaultdict(lambda: {
         **{key: 0 for key in currency_counts},
@@ -734,9 +813,13 @@ def _merge_ticketing_summaries(items: list[dict[str, Any]]) -> dict[str, Any]:
                 "event_slug": str(event.get("event_slug") or ""),
                 "currency": str(event.get("currency") or "XAF").upper(),
                 "orders_created": 0, "tickets_reserved": 0, "awaiting_payment_orders": 0,
-                "paid_orders": 0, "tickets_paid": 0, "collected_total": Decimal("0"),
+                "paid_orders": 0, "tickets_paid": 0, "tickets_checked_in": 0,
+                "collected_total": Decimal("0"),
             })
-            for field in ("orders_created", "tickets_reserved", "awaiting_payment_orders", "paid_orders", "tickets_paid"):
+            for field in (
+                "orders_created", "tickets_reserved", "awaiting_payment_orders",
+                "paid_orders", "tickets_paid", "tickets_checked_in",
+            ):
                 target[field] += int(event.get(field) or 0)
             target["collected_total"] += _decimal(event.get("collected_total"))
 
@@ -845,6 +928,7 @@ def _comparison(current: dict[str, Any], previous: dict[str, Any]) -> dict[str, 
         ("orders_created", "ticketing"),
         ("paid_orders", "ticketing"),
         ("tickets_paid", "ticketing"),
+        ("tickets_checked_in", "ticketing"),
     )
     result: dict[str, Any] = {"previous_period": previous["period"], "metrics": {}, "financial_by_currency": {}}
     for metric, group in fields:
