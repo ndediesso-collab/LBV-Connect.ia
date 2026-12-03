@@ -152,8 +152,8 @@ class ManualOrderBody(BaseModel):
     buyer_name: str = Field(min_length=1, max_length=160)
     buyer_phone: str = Field(min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
     payment_method: Literal["airtel_money", "moov_money", "cash", "other"]
-    payer_name: str | None = Field(default=None, min_length=2, max_length=160)
-    payer_phone: str | None = Field(default=None, min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
+    payer_name: str | None = Field(default=None, max_length=160)
+    payer_phone: str | None = Field(default=None, max_length=16)
     payment_note: str | None = Field(default=None, max_length=1000)
 
 
