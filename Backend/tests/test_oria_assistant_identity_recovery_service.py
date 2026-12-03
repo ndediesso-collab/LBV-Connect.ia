@@ -40,7 +40,8 @@ class TestOriaAssistantIdentityRecoveryService(unittest.TestCase):
         self.assertEqual(payload["p_code_hash"], hashlib.sha256(result["recovery_code"].replace("-", "").encode("ascii")).hexdigest())
 
     @patch.object(service, "_run_rpc")
-    def test_verify_uses_normalized_code_and_returns_customer(self, rpc):
+    @patch.object(service, "ensure_visitor_customer")
+    def test_verify_uses_normalized_code_and_returns_customer(self, ensure_customer, rpc):
         rpc.return_value = {
             "success": True,
             "customer_id": "44444444-4444-4444-4444-444444444444",
@@ -54,6 +55,11 @@ class TestOriaAssistantIdentityRecoveryService(unittest.TestCase):
             "33333333-3333-3333-3333-333333333333",
             "BCDF-2345-GHJK",
         )
+        ensure_customer.assert_called_once_with(
+            self.assistant,
+            "55555555-5555-5555-5555-555555555555",
+            "v" * 64,
+        )
         self.assertEqual(result["customer_id"], "44444444-4444-4444-4444-444444444444")
         self.assertEqual(
             rpc.call_args.args[1]["p_code_hash"],
@@ -61,7 +67,8 @@ class TestOriaAssistantIdentityRecoveryService(unittest.TestCase):
         )
 
     @patch.object(service, "_run_rpc")
-    def test_wrong_code_response_is_mapped_to_unauthorized(self, rpc):
+    @patch.object(service, "ensure_visitor_customer")
+    def test_wrong_code_response_is_mapped_to_unauthorized(self, ensure_customer, rpc):
         rpc.return_value = {"success": False}
         with self.assertRaises(HTTPException) as context:
             service.verify_recovery_challenge(
@@ -85,7 +92,8 @@ class TestOriaAssistantIdentityRecoveryService(unittest.TestCase):
         self.assertEqual(context.exception.status_code, 422)
 
     @patch.object(service, "_run_rpc")
-    def test_rpc_verification_failures_are_generic(self, rpc):
+    @patch.object(service, "ensure_visitor_customer")
+    def test_rpc_verification_failures_are_generic(self, ensure_customer, rpc):
         rpc.side_effect = RuntimeError("Recovery verification failed")
         with self.assertRaises(HTTPException) as context:
             service.verify_recovery_challenge(
