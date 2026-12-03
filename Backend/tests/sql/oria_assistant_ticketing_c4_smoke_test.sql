@@ -20,6 +20,7 @@ declare
     v_created jsonb;
     v_replayed jsonb;
     v_orders jsonb;
+    v_documents jsonb;
     v_submitted jsonb;
     v_paid jsonb;
     v_manager_payload jsonb;
@@ -211,6 +212,15 @@ begin
         raise exception 'C3 ticket PDF metadata was not published into the Assistant chat: %', v_published;
     end if;
 
+    v_documents := public.oria_commerce_assistant_documents_list_for_visitor_v1(
+        v_assistant, v_conversation, v_token_hash
+    );
+    if jsonb_array_length(v_documents) <> 1
+       or v_documents -> 0 ->> 'id' <> v_document_id::text
+       or v_documents -> 0 ->> 'ticket_order_id' <> v_order_id::text then
+        raise exception 'Visitor-scoped document projection did not return the published ticket: %', v_documents;
+    end if;
+
     v_download := public.oria_commerce_assistant_document_public_get_v1(
         v_assistant, v_conversation, v_document_id, v_token_hash
     );
@@ -246,6 +256,17 @@ begin
         'EXECUTE'
     ) then
         raise exception 'Assistant ticket RPCs must remain private to the backend';
+    end if;
+    if has_function_privilege(
+        'anon',
+        'public.oria_commerce_assistant_documents_list_for_visitor_v1(uuid,uuid,text)',
+        'EXECUTE'
+    ) or has_function_privilege(
+        'authenticated',
+        'public.oria_commerce_assistant_documents_list_for_visitor_v1(uuid,uuid,text)',
+        'EXECUTE'
+    ) then
+        raise exception 'Visitor document listing must remain private to the backend';
     end if;
     if not has_function_privilege(
         'service_role',
