@@ -442,7 +442,7 @@ def visitor_messages(assistant_id: str, conversation_id: str, visitor_token: str
     try:
         documents_response = (
             supabase.table("oria_commerce_assistant_documents")
-            .select("id,document_type,title,file_name,content_type,published_at")
+            .select("id,document_type,title,file_name,content_type,published_at,ticket_order_id")
             .eq("assistant_id", assistant_id)
             .eq("conversation_id", conversation_id)
             .eq("status", "published")
@@ -451,7 +451,12 @@ def visitor_messages(assistant_id: str, conversation_id: str, visitor_token: str
         )
         for document in _rows(documents_response.data):
             document_type = str(document.get("document_type") or "other")
-            if document_type == "ticket":
+            if document_type == "ticket" and document.get("ticket_order_id"):
+                content = (
+                    "Votre paiement a été validé par le marchand et vos billets électroniques sont prêts. "
+                    "Ils sont disponibles dans cette boutique : vous pouvez les consulter ou les télécharger ci-dessous."
+                )
+            elif document_type == "ticket":
                 content = (
                     "Votre ticket est prêt. Le marchand a validé votre demande et vient de publier "
                     "votre document dans cette boutique. Vous pouvez le consulter ou le télécharger ci-dessous."
