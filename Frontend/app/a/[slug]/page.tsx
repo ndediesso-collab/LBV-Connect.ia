@@ -1284,7 +1284,7 @@ export default function PublicAssistantPage() {
                             disabled={identityRecoveryBusy}
                             className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-[10px] font-semibold text-neutral-700 disabled:opacity-50"
                           >
-                            J'ai déjà un code
+                            J&apos;ai déjà un code
                           </button>
                         </div>
                         {identityRecoveryMode === "created" && identityRecoveryBundle && (
@@ -1298,7 +1298,7 @@ export default function PublicAssistantPage() {
                                 {identityRecoveryCopied ? "Copié" : "Copier le code"}
                               </button>
                             </div>
-                            <p className="mt-2 text-[10px] leading-4 text-amber-800">Ne partagez ce code avec personne. Toute personne qui le possède peut tenter de rattacher une session à cette fiche jusqu'à son expiration.</p>
+                            <p className="mt-2 text-[10px] leading-4 text-amber-800">Ne partagez ce code avec personne. Toute personne qui le possède peut tenter de rattacher une session à cette fiche jusqu&apos;à son expiration.</p>
                           </div>
                         )}
                         {identityRecoveryMode === "verify" && (
