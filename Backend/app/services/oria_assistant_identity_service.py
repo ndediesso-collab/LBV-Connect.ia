@@ -30,7 +30,7 @@ def _run_rpc(name: str, payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _code_hash(code: str) -> str:
-    normalized = "".join(str(code or "").upper().split())
+    normalized = "".join(str(code or "").upper().replace("-", "").split())
     if len(normalized) != RECOVERY_CODE_LENGTH or any(char not in RECOVERY_ALPHABET for char in normalized):
         raise HTTPException(422, "Code de récupération invalide.")
     return hashlib.sha256(normalized.encode("ascii")).hexdigest()
