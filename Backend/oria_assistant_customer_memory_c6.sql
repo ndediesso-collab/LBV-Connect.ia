@@ -335,6 +335,7 @@ begin
     end if;
 
     v_attributes := jsonb_strip_nulls(jsonb_build_object(
+        'customer_name', v_name,
         'email_candidate', v_email,
         'phone_candidate', v_phone,
         'last_customer_message', left(coalesce(p_visitor_message, ''), 1200),
@@ -1260,7 +1261,7 @@ begin
 
     perform public.oria_assistant_customer_notification_enqueue_internal_v1(
         'owner', v_assistant.owner_user_id, v_assistant.id,
-        coalesce(new.last_conversation_id, v_assistant.id), null,
+        new.last_conversation_id, null,
         'new_customer_identified', 'Nouveau client identifié',
         'Un visiteur a communiqué son nom et un moyen de contact à votre assistant.',
         '/assistant/inbox', 'oria-customer-' || new.customer_id::text,
