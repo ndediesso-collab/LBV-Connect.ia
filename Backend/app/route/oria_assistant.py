@@ -42,6 +42,13 @@ from app.services.oria_assistant_service import (
     update_owner_assistant,
     visitor_messages,
     visitor_pending_request,
+    visitor_conversation_status,
+)
+from app.services.oria_assistant_customer_service import (
+    get_owner_conversation,
+    list_owner_conversations,
+    send_owner_message,
+    set_owner_takeover,
 )
 from app.services.oria_assistant_requests_service import (
     cancel_visitor_request_draft,
@@ -123,6 +130,16 @@ class VisitorMessagePayload(BaseModel):
 
 class VisitorRequestConfirmationPayload(BaseModel):
     draft_id: UUID
+
+
+class AssistantOwnerMessagePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    message: str = Field(min_length=1, max_length=6000)
+
+
+class AssistantOwnerTakeoverPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    active: bool
 
 
 class AssistantTicketOrderPayload(BaseModel):
@@ -352,6 +369,47 @@ def owner_search_assistant_requests(
     return {"success": True, **page}
 
 
+@router.get("/inbox/conversations")
+def owner_list_assistant_conversations(
+    assistant_id: UUID | None = Query(default=None),
+    limit: int = Query(default=30, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=1000000),
+    owner_user_id: str = Depends(_owner_headers),
+):
+    return list_owner_conversations(
+        owner_user_id,
+        assistant_id=str(assistant_id) if assistant_id else None,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/inbox/conversations/{conversation_id}")
+def owner_get_assistant_conversation(
+    conversation_id: UUID,
+    owner_user_id: str = Depends(_owner_headers),
+):
+    return get_owner_conversation(owner_user_id, str(conversation_id))
+
+
+@router.post("/inbox/conversations/{conversation_id}/messages", status_code=201)
+def owner_send_assistant_message(
+    conversation_id: UUID,
+    payload: AssistantOwnerMessagePayload,
+    owner_user_id: str = Depends(_owner_headers),
+):
+    return send_owner_message(owner_user_id, str(conversation_id), payload.message)
+
+
+@router.patch("/inbox/conversations/{conversation_id}/takeover")
+def owner_set_assistant_takeover(
+    conversation_id: UUID,
+    payload: AssistantOwnerTakeoverPayload,
+    owner_user_id: str = Depends(_owner_headers),
+):
+    return set_owner_takeover(owner_user_id, str(conversation_id), payload.active)
+
+
 @router.get("/requests/{request_id}")
 def owner_get_assistant_request(request_id: UUID, owner_user_id: str = Depends(_owner_headers)):
     return {"success": True, "request": get_owner_request(owner_user_id, str(request_id))}
@@ -528,7 +586,15 @@ def public_get_messages(
     assistant = get_public_assistant(slug)
     messages = visitor_messages(str(assistant["id"]), str(conversation_id), visitor_token or "")
     pending_request = visitor_pending_request(str(assistant["id"]), str(conversation_id), visitor_token or "")
-    return {"success": True, "messages": messages, "pending_request": pending_request}
+    conversation_status = visitor_conversation_status(
+        str(assistant["id"]), str(conversation_id), visitor_token or "",
+    )
+    return {
+        "success": True,
+        "messages": messages,
+        "pending_request": pending_request,
+        **conversation_status,
+    }
 
 
 @router.get("/public/{slug}/ticketing/events")
