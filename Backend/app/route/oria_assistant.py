@@ -9,11 +9,16 @@ from typing import Literal
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ConfigDict
 
 from app.core.supabase import supabase
+from app.services.oria_assistant_banner_service import (
+    MAX_BANNER_BYTES,
+    AssistantBannerError,
+    OriaAssistantBannerService,
+)
 from app.services.oria_commerce_service import CommerceError
 from app.services.oria_commerce_ticketing_service import OriaCommerceTicketingService
 from app.services.oria_commerce_assistant_documents_service import (
@@ -65,6 +70,7 @@ router = APIRouter(prefix="/assistant", tags=["ORIA Assistant"])
 logger = logging.getLogger("oria_assistant.public")
 assistant_documents_service = OriaCommerceAssistantDocumentsService(supabase)
 assistant_ticketing_service = OriaCommerceTicketingService(supabase)
+assistant_banner_service = OriaAssistantBannerService(supabase)
 
 
 def _assistant_ticketing_run(call, *args, **kwargs):
@@ -245,6 +251,49 @@ def owner_update_assistant(
         raise HTTPException(422, "Les champs transmis ne peuvent pas être nuls.")
     assistant = update_owner_assistant(owner_user_id, str(assistant_id), values)
     return {"success": True, "assistant": assistant}
+
+
+@router.put("/assistants/{assistant_id}/banner")
+async def owner_upload_assistant_banner(
+    assistant_id: UUID,
+    request: Request,
+    owner_user_id: str = Depends(_owner_headers),
+):
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > MAX_BANNER_BYTES:
+                raise HTTPException(413, "L'image dépasse la limite de 5 Mo.")
+        except ValueError:
+            raise HTTPException(400, "Taille de fichier invalide.") from None
+
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > MAX_BANNER_BYTES:
+            raise HTTPException(413, "L'image dépasse la limite de 5 Mo.")
+        chunks.append(chunk)
+    try:
+        result = assistant_banner_service.upload_banner(
+            owner_user_id, str(assistant_id), b"".join(chunks), content_type,
+        )
+    except AssistantBannerError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
+    return {"success": True, **result}
+
+
+@router.delete("/assistants/{assistant_id}/banner")
+def owner_delete_assistant_banner(
+    assistant_id: UUID,
+    owner_user_id: str = Depends(_owner_headers),
+):
+    try:
+        result = assistant_banner_service.delete_banner(owner_user_id, str(assistant_id))
+    except AssistantBannerError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
+    return {"success": True, **result}
 
 
 @router.post("/assistants/{assistant_id}/regenerate-link")
