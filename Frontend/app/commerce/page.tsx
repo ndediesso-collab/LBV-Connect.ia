@@ -475,6 +475,7 @@ export default function OriaCommercePage() {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <Link href="/commerce/demandes" className="hidden rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary sm:inline-flex">Demandes Assistant</Link>
             <Link href="/assistant" className="hidden rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary sm:inline-flex">ORIA Assistant</Link>
             {businesses.length > 0 && (
               <select
@@ -501,6 +502,9 @@ export default function OriaCommercePage() {
             <p className="mt-1 text-sm text-muted">Centralise tes contacts et garde une trace de chaque échange.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <Link href="/commerce/demandes" className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-3 text-xs font-semibold hover:bg-surface-secondary">
+              <MessageCircle size={15} /> Demandes Assistant
+            </Link>
             <Link href="/commerce/billetterie" className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-3 text-xs font-semibold hover:bg-surface-secondary">
               <Ticket size={15} /> Billetterie
             </Link>
