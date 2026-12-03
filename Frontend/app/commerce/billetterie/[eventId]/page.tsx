@@ -18,7 +18,7 @@ type EventItem = {
   payment_instructions: string | null;
 };
 type TicketType = { id: string; name: string; description: string | null; unit_price: number; quantity_total: number; sold: number; is_active: boolean };
-type EventAssistantLink = { id: string; name: string; slug: string; is_public: boolean; linked: boolean };
+type EventAssistantLink = { id: string; name: string; slug: string; is_public: boolean; business_linked?: boolean; linked: boolean };
 type Order = {
   id: string; reference: string; buyer_name: string; buyer_phone: string; quantity: number;
   total_amount: number; currency: string; payment_method: string; payment_status: string;
@@ -323,14 +323,14 @@ export default function TicketingEventPage() {
                 <div>
                   <h2 className="text-lg font-semibold">Boutiques ORIA Assistant</h2>
                   <p className="mt-1 max-w-2xl text-xs leading-5 text-muted">
-                    Associe cet événement uniquement à l&apos;assistant qui présente le même service. Il apparaîtra dans sa boutique publique si le propriétaire possède un pack Pro ou Business éligible. La billetterie autonome Oria Commerce reste disponible indépendamment du pack Assistant.
+                    Coche l&apos;assistant qui présente le même service. Oria le rattachera automatiquement à cette entreprise Commerce et affichera cet événement dans sa boutique publique. La visibilité publique exige un pack Pro ou Business éligible ; la billetterie autonome Oria Commerce reste indépendante du pack Assistant.
                   </p>
                 </div>
                 <span className="rounded-full border border-border px-3 py-1 text-[10px] font-semibold text-muted">{assistantLinks.filter(item => item.linked).length} association(s)</span>
               </div>
               {assistantLinks.length === 0 ? (
                 <p className="mt-4 rounded-xl bg-surface-secondary p-3 text-xs text-muted">
-                  Aucun assistant public n&apos;est actuellement rattaché à cette entreprise. Crée ou relie d&apos;abord un assistant public à la même entreprise.
+                  Aucun assistant public appartenant au propriétaire de cette entreprise n&apos;est disponible. Crée ou publie l&apos;assistant concerné pour pouvoir l&apos;associer.
                 </p>
               ) : (
                 <div className="mt-4 grid gap-2 sm:grid-cols-2">
@@ -346,7 +346,11 @@ export default function TicketingEventPage() {
                       <span className="min-w-0 flex-1">
                         <span className="block text-sm font-semibold">{assistant.name}</span>
                         <span className="mt-0.5 block text-[10px] text-muted">{assistant.is_public ? `myoriaai.com/a/${assistant.slug}` : "Assistant non public — publie-le pour l'associer"}</span>
-                        {assistant.linked && <span className="mt-1 block text-[10px] font-semibold text-emerald-700">Cet événement est affiché dans cette boutique (pack éligible requis).</span>}
+                        {assistant.linked
+                          ? <span className="mt-1 block text-[10px] font-semibold text-emerald-700">Événement associé à cette boutique (pack éligible requis pour l&apos;affichage public).</span>
+                          : assistant.business_linked
+                            ? <span className="mt-1 block text-[10px] text-muted">Assistant déjà relié à cette entreprise ; coche pour afficher cet événement.</span>
+                            : <span className="mt-1 block text-[10px] text-muted">Cocher relie aussi cet assistant à cette entreprise Commerce.</span>}
                       </span>
                     </label>
                   ))}
