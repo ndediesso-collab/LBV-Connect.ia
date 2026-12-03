@@ -217,13 +217,24 @@ def _whatsapp_session(assistant: Mapping[str, Any], phone_number_id: str, wa_id:
         )
         rows = getattr(response, "data", None)
         if isinstance(rows, list) and rows and rows[0].get("id"):
-            return str(rows[0]["id"]), visitor_token
+            conversation_id = str(rows[0]["id"])
+            (
+                supabase.table("oria_assistant_conversations")
+                .update({"visitor_channel": "whatsapp"})
+                .eq("id", conversation_id)
+                .eq("assistant_id", str(assistant["id"]))
+                .eq("visitor_token_hash", token_hash)
+                .execute()
+            )
+            return conversation_id, visitor_token
     except Exception as exc:
         logger.exception("WhatsApp assistant session lookup failed")
         raise HTTPException(503, "Impossible de retrouver la conversation WhatsApp ORIA.") from exc
 
     try:
-        created = start_visitor_conversation(assistant, visitor_token=visitor_token)
+        created = start_visitor_conversation(
+            assistant, visitor_token=visitor_token, source_channel="whatsapp",
+        )
         return str(created["conversation_id"]), visitor_token
     except HTTPException:
         raise
@@ -238,7 +249,16 @@ def _whatsapp_session(assistant: Mapping[str, Any], phone_number_id: str, wa_id:
             )
             rows = getattr(response, "data", None)
             if isinstance(rows, list) and rows and rows[0].get("id"):
-                return str(rows[0]["id"]), visitor_token
+                conversation_id = str(rows[0]["id"])
+                (
+                    supabase.table("oria_assistant_conversations")
+                    .update({"visitor_channel": "whatsapp"})
+                    .eq("id", conversation_id)
+                    .eq("assistant_id", str(assistant["id"]))
+                    .eq("visitor_token_hash", token_hash)
+                    .execute()
+                )
+                return conversation_id, visitor_token
         except Exception:
             logger.exception("WhatsApp assistant session recovery failed")
         raise HTTPException(503, "Impossible de démarrer la conversation WhatsApp ORIA.") from exc
