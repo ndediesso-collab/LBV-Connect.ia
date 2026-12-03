@@ -178,7 +178,11 @@ export default function PublicAssistantPage() {
     return Array.isArray(payload.conversations) ? payload.conversations as ConversationSummary[] : [];
   }, [fetchPublic, slug]);
 
-  const persistVisitorIdentity = (visitorToken: string, activeConversationId: string, list: ConversationSummary[]) => {
+  const persistVisitorIdentity = useCallback((
+    visitorToken: string,
+    activeConversationId: string,
+    list: ConversationSummary[],
+  ) => {
     setConversationList(list);
     const value: VisitorIdentityStore = {
       visitor_token: visitorToken,
@@ -186,7 +190,7 @@ export default function PublicAssistantPage() {
       conversations: list,
     };
     try { window.localStorage.setItem(storageKey, JSON.stringify(value)); } catch { /* session valable dans l'onglet */ }
-  };
+  }, [storageKey]);
 
   useEffect(() => {
     let active = true;
@@ -268,7 +272,7 @@ export default function PublicAssistantPage() {
     }
     if (slug) void initialize();
     return () => { active = false; };
-  }, [createVisitorSession, fetchPublic, listVisitorConversations, loadMessages, slug, storageKey]);
+  }, [createVisitorSession, fetchPublic, listVisitorConversations, loadMessages, persistVisitorIdentity, slug, storageKey]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
