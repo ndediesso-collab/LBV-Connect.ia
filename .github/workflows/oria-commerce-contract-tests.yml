@@ -99,7 +99,7 @@ jobs:
         run: npm run build
 
   commerce-sql-migrations:
-    name: Validate Oria Commerce and Assistant C1-C8 migrations on isolated PostgreSQL
+    name: Validate Oria Commerce and Assistant C1-C10 migrations on isolated PostgreSQL
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -265,3 +265,13 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_assistant_commerce_experience_c9_smoke_test.sql
+
+      - name: Apply Assistant Commerce linking C10 migration
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_assistant_commerce_linking_c10.sql
+
+      - name: Run Assistant Commerce linking C10 smoke test
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_assistant_commerce_linking_c10_smoke_test.sql
