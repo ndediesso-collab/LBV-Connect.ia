@@ -6,10 +6,12 @@ on:
       - "chantier/oria-commerce"
       - "chantier/oria-commerce-c2-*"
       - "chantier/oria-assistant-public-commerce-c1"
+      - "chantier/oria-assistant-ticketing-bridge"
   pull_request:
     branches:
       - "chantier/oria-commerce"
       - "chantier/oria-commerce-c2-ticketing-mvp"
+      - "chantier/oria-assistant-public-commerce-c1"
       - "main"
 
 permissions:
@@ -158,6 +160,11 @@ jobs:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_assistant_public_commerce_c1_fixture.sql
 
+      - name: Apply Assistant reversible archive migration
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_assistant_archive_migration.sql
+
       - name: Apply Assistant to Commerce CRM linkage migration
         env:
           PGPASSWORD: postgres
@@ -172,3 +179,13 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_assistant_public_commerce_c1_smoke_test.sql
+
+      - name: Apply Assistant public ticketing C4 bridge migration
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_assistant_ticketing_c4.sql
+
+      - name: Run Assistant public ticketing, C3 payment and ticket PDF delivery smoke tests
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_assistant_ticketing_c4_smoke_test.sql
