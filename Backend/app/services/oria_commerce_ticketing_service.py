@@ -180,29 +180,46 @@ class OriaCommerceTicketingService:
         if method not in ONLINE_PAYMENT_METHODS:
             raise CommerceError(422, "Choisis Airtel Money ou Moov Money.")
         raw_token, token_hash = _token()
-        order = self._object("oria_commerce_public_order_create_v1", {
+        payer_name = str(fields.get("payer_name") or "").strip()
+        payer_phone = str(fields.get("payer_phone") or "").strip()
+        if not 2 <= len(payer_name) <= 160:
+            raise CommerceError(422, "Saisis le nom exact du titulaire du compte Mobile Money.")
+        if not re.fullmatch(r"\+[1-9][0-9]{7,14}", payer_phone):
+            raise CommerceError(422, "Saisis le numéro international du compte Mobile Money utilisé pour payer.")
+        order = self._object("oria_commerce_public_order_create_v2", {
             "p_slug": slug,
             "p_ticket_type_id": _uuid(fields.get("ticket_type_id"), "catégorie de billet"),
             "p_quantity": int(fields.get("quantity", 0)),
             "p_buyer_name": str(fields.get("buyer_name", "")).strip(),
             "p_buyer_phone": str(fields.get("buyer_phone", "")).strip(),
             "p_buyer_email": str(fields.get("buyer_email", "")).strip() or None,
+            "p_payer_name": str(fields.get("payer_name", "")).strip(),
+            "p_payer_phone": str(fields.get("payer_phone", "")).strip(),
             "p_payment_method": method,
             "p_access_token_sha256": token_hash,
         })
         return {"order": order, "access_token": raw_token}
 
-    def submit_public_payment(self, access_token: str, payer_name: str, payer_phone: str) -> dict[str, Any]:
+    def submit_public_payment(
+        self, access_token: str, payer_name: str | None = None, payer_phone: str | None = None,
+    ) -> dict[str, Any]:
+        # Compatibility for clients with an older pending reservation. New reservations
+        # persist these fields before checkout and only confirm the transfer here.
         name = str(payer_name or "").strip()
         phone = str(payer_phone or "").strip()
-        if not 2 <= len(name) <= 160:
-            raise CommerceError(422, "Saisis le nom du titulaire du compte Mobile Money.")
-        if not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
-            raise CommerceError(422, "Saisis le numéro international du compte ayant effectué le paiement.")
-        return self._object("oria_commerce_public_order_submit_payment_v2", {
-            "p_access_token_sha256": _hash_token(access_token),
-            "p_payer_name": name,
-            "p_payer_phone": phone,
+        token_hash = _hash_token(access_token)
+        if name or phone:
+            if not 2 <= len(name) <= 160:
+                raise CommerceError(422, "Saisis le nom du titulaire du compte Mobile Money.")
+            if not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
+                raise CommerceError(422, "Saisis le numéro international du compte ayant effectué le paiement.")
+            return self._object("oria_commerce_public_order_submit_payment_v2", {
+                "p_access_token_sha256": token_hash,
+                "p_payer_name": name,
+                "p_payer_phone": phone,
+            })
+        return self._object("oria_commerce_public_order_mark_payment_submitted_v3", {
+            "p_access_token_sha256": token_hash,
         })
 
     def get_public_order(self, access_token: str) -> dict[str, Any]:
