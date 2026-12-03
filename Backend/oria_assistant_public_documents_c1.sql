@@ -42,9 +42,9 @@ create table if not exists public.oria_commerce_assistant_documents (
     published_by_user_id uuid not null references auth.users(id) on delete restrict,
     published_at timestamptz not null default now(),
     created_at timestamptz not null default now(),
-    constraint oria_commerce_assistant_documents_business_owner_fk
-        foreign key (business_id, customer_id)
-        references public.oria_commerce_customers(business_id, id) on delete restrict,
+    constraint oria_commerce_assistant_documents_customer_business_fk
+        foreign key (customer_id, business_id)
+        references public.oria_commerce_customers(id, business_id) on delete restrict,
     constraint oria_commerce_assistant_documents_request_link_fk
         foreign key (request_id)
         references public.oria_commerce_assistant_request_links(request_id) on delete restrict,
