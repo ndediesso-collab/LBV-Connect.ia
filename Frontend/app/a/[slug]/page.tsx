@@ -151,7 +151,7 @@ export default function PublicAssistantPage() {
   const [error, setError] = useState("");
   const [ticketEvents, setTicketEvents] = useState<PublicTicketEvent[]>([]);
   const [ticketOrders, setTicketOrders] = useState<AssistantTicketOrder[]>([]);
-  const [ticketingLoading, setTicketingLoading] = useState(false);
+  const [ticketingLoading, setTicketingLoading] = useState(true);
   const [ticketingError, setTicketingError] = useState("");
   const [ticketingNotice, setTicketingNotice] = useState("");
   const [selectedTicketEventSlug, setSelectedTicketEventSlug] = useState("");
@@ -386,7 +386,6 @@ export default function PublicAssistantPage() {
         if (active) setTicketingError(err instanceof PublicApiError ? err.message : "La billetterie est momentanément indisponible.");
       });
     };
-    setTicketingLoading(true);
     void loadTicketingData(visitor)
       .catch((err) => {
         if (active) setTicketingError(err instanceof PublicApiError ? err.message : "La billetterie est momentanément indisponible.");
