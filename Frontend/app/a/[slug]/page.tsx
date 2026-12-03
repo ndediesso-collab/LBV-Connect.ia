@@ -378,11 +378,7 @@ export default function PublicAssistantPage() {
   }, [visitor, loading, loadMessages]);
 
   useEffect(() => {
-    if (!assistant?.ticketing_enabled || !visitor || loading) {
-      setTicketEvents([]);
-      setTicketOrders([]);
-      return;
-    }
+    if (!assistant?.ticketing_enabled || !visitor || loading) return;
     let active = true;
     const refresh = () => {
       if (document.visibilityState !== "visible") return;
@@ -846,7 +842,7 @@ export default function PublicAssistantPage() {
                       <div className="mt-5 flex items-center gap-2 text-xs text-neutral-500"><LoaderCircle size={15} className="animate-spin" /> Chargement des événements…</div>
                     ) : ticketEvents.length === 0 ? (
                       <div className="mt-5 rounded-2xl bg-neutral-50 p-4 text-sm text-neutral-600">
-                        Aucun événement publié n'est actuellement disponible à la vente.
+                        Aucun événement publié n&apos;est actuellement disponible à la vente.
                       </div>
                     ) : (
                       <>
@@ -967,13 +963,13 @@ export default function PublicAssistantPage() {
                                 </div>
                               )}
                               {order.payment_status === "paid" && !order.document && <p className="mt-3 rounded-xl bg-neutral-50 p-3 text-[11px] leading-5 text-neutral-600">Paiement confirmé. La livraison du PDF dans cette conversation est en cours de synchronisation ; actualisez dans quelques instants.</p>}
-                              {order.document && <p className="mt-3 text-[11px] text-neutral-600">Le PDF du billet est disponible dans l'historique de cette conversation, ci-dessous ou plus haut.</p>}
+                              {order.document && <p className="mt-3 text-[11px] text-neutral-600">Le PDF du billet est disponible dans l&apos;historique de cette conversation, ci-dessous ou plus haut.</p>}
                               {(order.payment_status === "pending_payment" || order.payment_status === "rejected") && (
                                 <form onSubmit={event => { event.preventDefault(); void submitAssistantTicketPayment(order); }} className="mt-3 rounded-xl bg-neutral-50 p-3">
                                   <p className="text-[11px] font-semibold text-neutral-800">Après votre transfert {order.payment_method === "airtel_money" ? "Airtel Money" : "Moov Money"}, saisissez la référence de transaction.</p>
                                   <input value={paymentReferenceDrafts[order.order_id] || ""} onChange={event => setPaymentReferenceDrafts(current => ({ ...current, [order.order_id]: event.target.value }))} minLength={3} maxLength={120} required placeholder="Référence de paiement" className="mt-2 h-10 w-full rounded-xl border border-neutral-200 bg-white px-3 text-xs outline-none focus:border-neutral-500" />
                                   <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                                    <p className="text-[10px] text-neutral-500">Le marchand doit contrôler l'encaissement. La saisie de la référence ne confirme pas le paiement.</p>
+                                    <p className="text-[10px] text-neutral-500">Le marchand doit contrôler l&apos;encaissement. La saisie de la référence ne confirme pas le paiement.</p>
                                     <button type="submit" disabled={submittingPaymentOrderId === order.order_id || !paymentReferenceDrafts[order.order_id]?.trim()} className="inline-flex h-9 items-center gap-2 rounded-lg bg-neutral-950 px-3 text-[10px] font-semibold text-white disabled:opacity-40">
                                       {submittingPaymentOrderId === order.order_id && <LoaderCircle size={12} className="animate-spin" />}
                                       Envoyer la référence
