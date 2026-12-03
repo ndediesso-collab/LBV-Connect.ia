@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from io import BytesIO
 from datetime import date
 from decimal import Decimal
 from typing import Literal
@@ -9,9 +10,14 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ConfigDict
 
 from app.core.supabase import supabase
+from app.services.oria_commerce_assistant_documents_service import (
+    AssistantDocumentError,
+    OriaCommerceAssistantDocumentsService,
+)
 from app.services.oria_assistant_service import (
     archive_owner_assistant,
     create_owner_assistant,
@@ -55,6 +61,7 @@ from app.services.oria_assistant_commercial_service import (
 
 router = APIRouter(prefix="/assistant", tags=["ORIA Assistant"])
 logger = logging.getLogger("oria_assistant.public")
+assistant_documents_service = OriaCommerceAssistantDocumentsService(supabase)
 
 
 class AssistantCreatePayload(BaseModel):
@@ -444,6 +451,33 @@ def public_get_messages(
     messages = visitor_messages(str(assistant["id"]), str(conversation_id), visitor_token or "")
     pending_request = visitor_pending_request(str(assistant["id"]), str(conversation_id), visitor_token or "")
     return {"success": True, "messages": messages, "pending_request": pending_request}
+
+
+@router.get("/public/{slug}/conversations/{conversation_id}/documents/{document_id}")
+def public_get_document(
+    slug: str,
+    conversation_id: UUID,
+    document_id: UUID,
+    download: bool = Query(default=False),
+    visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
+):
+    assistant = get_public_assistant(slug)
+    try:
+        pdf_bytes, file_name = assistant_documents_service.get_public_pdf(
+            str(assistant["id"]), str(conversation_id), str(document_id), visitor_token or "",
+        )
+    except AssistantDocumentError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
+    disposition = "attachment" if download else "inline"
+    return StreamingResponse(
+        BytesIO(pdf_bytes),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'{disposition}; filename="{file_name}"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.post("/public/{slug}/conversations/{conversation_id}/requests/confirm")
