@@ -562,6 +562,7 @@ def _complete_saved_run(run: Mapping[str, Any]) -> dict[str, Any]:
                     "owner_user_id": run["owner_user_id"],
                     "run_id": run["id"],
                     "role": "assistant",
+                    "sender_type": "assistant",
                     "content": answer,
                 }).execute()
             except Exception:
@@ -774,6 +775,7 @@ def send_visitor_message(
             "owner_user_id": owner_user_id,
             "run_id": run_id,
             "role": "user",
+            "sender_type": "visitor",
             "content": clean_message,
         }).execute()
     except Exception as exc:
@@ -899,6 +901,7 @@ def send_visitor_message(
             "owner_user_id": owner_user_id,
             "run_id": run_id,
             "role": "assistant",
+            "sender_type": "assistant",
             "content": result["message"],
         }).execute()
         _update_run(run_id, {"status": "completed"})
