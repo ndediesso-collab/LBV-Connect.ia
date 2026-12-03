@@ -267,21 +267,7 @@ export default function TicketCheckinPage() {
         </form>
 
         {error && <div role="alert" className="mt-4 rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-800">{error}</div>}
-        {result && (
-          <div className={`mt-4 rounded-2xl border p-5 ${resultColor}`}>
-            <div className="flex items-center gap-2">
-              {result.result === "accepted" ? <CheckCircle2 size={21} /> : <XCircle size={21} />}
-              <h2 className="text-lg font-semibold">
-                {result.result === "accepted" ? "Entrée autorisée" :
-                  result.result === "already_used" ? "Billet déjà utilisé" :
-                  result.result === "invalidated" ? "Billet annulé ou remboursé" : "Billet introuvable"}
-              </h2>
-            </div>
-            {result.holder_name && <p className="mt-3 text-sm font-medium">{result.holder_name}</p>}
-            {result.ticket_code && <p className="mt-1 text-xs">Code : {result.ticket_code}</p>}
-            {result.checked_in_at && <p className="mt-1 text-xs">Premier passage : {new Date(result.checked_in_at).toLocaleString("fr-GA")}</p>}
-          </div>
-        )}
+
         <p className="mt-5 text-center text-[11px] text-muted">Une connexion Internet est nécessaire pour confirmer chaque entrée en temps réel.</p>
       </div>
     </main>
