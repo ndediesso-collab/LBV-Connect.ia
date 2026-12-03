@@ -73,6 +73,7 @@ type PublicAttachment = {
 type Message = {
   id: string;
   role: "user" | "assistant";
+  sender_type?: "visitor" | "assistant" | "owner" | "system";
   content: string;
   created_at?: string;
   attachments?: PublicAttachment[];
@@ -141,6 +142,7 @@ export default function PublicAssistantPage() {
   const [assistant, setAssistant] = useState<PublicAssistant | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [pendingRequest, setPendingRequest] = useState<PendingRequest | null>(null);
+  const [humanTakeoverActive, setHumanTakeoverActive] = useState(false);
   const [confirmingRequest, setConfirmingRequest] = useState(false);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [visitor, setVisitor] = useState<VisitorSession | null>(null);
@@ -211,6 +213,7 @@ export default function PublicAssistantPage() {
       return unchanged ? current : incomingMessages;
     });
     setPendingRequest(payload.pending_request && typeof payload.pending_request === "object" ? payload.pending_request as PendingRequest : null);
+    setHumanTakeoverActive(payload.human_takeover_active === true);
   }, [fetchPublic, slug]);
 
   const loadTicketingData = useCallback(async (session: VisitorSession) => {
@@ -495,12 +498,20 @@ export default function PublicAssistantPage() {
         },
       );
       pendingRequestRef.current = null;
-      setMessages((current) => [
-        ...current.map((item) => item.id === optimisticId ? { ...item, id: `user-${crypto.randomUUID()}` } : item),
-        { id: `answer-${crypto.randomUUID()}`, role: "assistant", content: String(payload.message || "") },
-      ]);
+      setMessages((current) => current.map((item) => item.id === optimisticId
+        ? { ...item, id: `user-${crypto.randomUUID()}`, sender_type: "visitor" }
+        : item));
       setPendingRequest(payload.request_confirmation && typeof payload.request_confirmation === "object"
         ? payload.request_confirmation as PendingRequest : null);
+      if (payload.human_takeover_active === true || payload.owner_reply_pending === true) {
+        setHumanTakeoverActive(true);
+        await loadMessages(visitor);
+      } else {
+        setMessages((current) => [
+          ...current,
+          { id: `answer-${crypto.randomUUID()}`, role: "assistant", sender_type: "assistant", content: String(payload.message || "") },
+        ]);
+      }
     } catch (err) {
       setMessages((current) => current.filter((item) => item.id !== optimisticId));
       setDraft(text);
@@ -1032,7 +1043,7 @@ export default function PublicAssistantPage() {
                     <div key={message.id} className={`oria-message-row ${message.role === "user" ? "user" : ""}`}>
                       {message.role !== "user" && <div className="oria-mini-avatar" aria-hidden="true">{initials}</div>}
                       <div className="oria-message-content">
-                        <div className="oria-message-meta">{message.role === "user" ? "Vous · à l'instant" : `${assistant.name} · à l'instant`}</div>
+                        <div className="oria-message-meta">{message.role === "user" || message.sender_type === "visitor" ? "Vous · à l'instant" : message.sender_type === "owner" ? "Équipe · à l'instant" : `${assistant.name} · à l'instant`}</div>
                         <div className="oria-bubble oria-bubble-markdown"><OriaRichMessage content={message.content} language="fr" /></div>
                         {message.attachments?.map(attachment => (
                           <div key={attachment.id} className="mt-2 rounded-xl border border-neutral-200 bg-white p-3 text-neutral-900 shadow-sm">
@@ -1100,6 +1111,11 @@ export default function PublicAssistantPage() {
             <>
               {error && <div className="oria-error" role="alert">{error}</div>}
               <div className="oria-composer-wrap">
+                {humanTakeoverActive && (
+                  <div className="mb-2 rounded-xl border border-border bg-surface-secondary px-3 py-2 text-xs leading-5 text-muted">
+                    Un membre de l&apos;équipe a pris la main. Vous pouvez continuer à écrire ici ; vos messages lui seront transmis directement.
+                  </div>
+                )}
                 <form className="oria-composer" onSubmit={submit}>
                   <textarea
                     ref={inputRef}
