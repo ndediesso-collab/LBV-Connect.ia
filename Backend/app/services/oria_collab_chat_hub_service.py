@@ -85,6 +85,8 @@ class ChatHubService:
                 raise HTTPException(403, "Suppression réservée à l'auteur du message ou au propriétaire.") from exc
             if "collab_group_delete_not_found" in msg or "collab_message_delete_not_found" in msg:
                 raise HTTPException(404, "Groupe ou message introuvable.") from exc
+            if "collab_group_delete_ai_pending" in msg:
+                raise HTTPException(409, "Une génération IA est encore en cours ou doit être rapprochée. Réessayez après sa régularisation.") from exc
             if "collab_group_deleted" in msg:
                 raise HTTPException(404, "Ce groupe a été supprimé.") from exc
             if "collab_message_delete_ai_forbidden" in msg:
