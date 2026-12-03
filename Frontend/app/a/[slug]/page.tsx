@@ -5,8 +5,8 @@ import { OriaRichMessage } from "@/components/oria-chat/OriaRichMessage";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
-  ArrowUp, Building2, CarFront, Check, Copy, Download, Eye, FileText, Hotel, LoaderCircle,
-  LockKeyhole, MessageCircle, Plus, Store,
+  ArrowUp, Building2, CalendarDays, CarFront, Check, Copy, Download, Eye, FileText, Hotel, LoaderCircle,
+  LockKeyhole, MapPin, MessageCircle, Plus, Store, Ticket, Wallet,
 } from "lucide-react";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
@@ -16,6 +16,51 @@ type PublicAssistant = {
   description: string;
   welcome_message: string;
   slug: string;
+  ticketing_enabled?: boolean;
+  banner_url?: string | null;
+};
+type PublicTicketType = {
+  id: string;
+  name: string;
+  description: string | null;
+  unit_price: number;
+  available: number;
+};
+type PublicTicketEvent = {
+  id: string;
+  slug: string;
+  title: string;
+  description: string | null;
+  venue: string;
+  starts_at: string;
+  ends_at: string | null;
+  timezone: string;
+  currency: string;
+  airtel_money_number: string | null;
+  moov_money_number: string | null;
+  payment_instructions: string | null;
+  ticket_types: PublicTicketType[];
+};
+type AssistantTicketOrder = {
+  order_id: string;
+  event_id: string;
+  event_title: string;
+  event_slug: string;
+  ticket_type_id: string;
+  ticket_type_name: string;
+  quantity: number;
+  unit_price: number;
+  total_amount: number;
+  currency: string;
+  payment_method: "airtel_money" | "moov_money";
+  payment_status: string;
+  payment_reference: string | null;
+  reference: string;
+  expires_at: string | null;
+  airtel_money_number: string | null;
+  moov_money_number: string | null;
+  payment_instructions: string | null;
+  document?: { id: string; title: string; file_name: string; published_at: string } | null;
 };
 type PublicAttachment = {
   id: string;
@@ -105,6 +150,22 @@ export default function PublicAssistantPage() {
   const [sending, setSending] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [error, setError] = useState("");
+  const [ticketEvents, setTicketEvents] = useState<PublicTicketEvent[]>([]);
+  const [ticketOrders, setTicketOrders] = useState<AssistantTicketOrder[]>([]);
+  const [ticketingLoading, setTicketingLoading] = useState(true);
+  const [ticketingError, setTicketingError] = useState("");
+  const [ticketingNotice, setTicketingNotice] = useState("");
+  const [selectedTicketEventSlug, setSelectedTicketEventSlug] = useState("");
+  const [selectedTicketTypeId, setSelectedTicketTypeId] = useState("");
+  const [ticketQuantity, setTicketQuantity] = useState(1);
+  const [ticketBuyerName, setTicketBuyerName] = useState("");
+  const [ticketBuyerPhone, setTicketBuyerPhone] = useState("");
+  const [ticketBuyerEmail, setTicketBuyerEmail] = useState("");
+  const [ticketPaymentMethod, setTicketPaymentMethod] = useState<"airtel_money" | "moov_money">("airtel_money");
+  const [creatingTicketOrder, setCreatingTicketOrder] = useState(false);
+  const [paymentReferenceDrafts, setPaymentReferenceDrafts] = useState<Record<string, string>>({});
+  const [submittingPaymentOrderId, setSubmittingPaymentOrderId] = useState<string | null>(null);
+  const ticketOrderRequestRef = useRef<{ fingerprint: string; requestId: string } | null>(null);
   const conversationRef = useRef<HTMLElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -151,6 +212,28 @@ export default function PublicAssistantPage() {
     });
     setPendingRequest(payload.pending_request && typeof payload.pending_request === "object" ? payload.pending_request as PendingRequest : null);
   }, [fetchPublic, slug]);
+
+  const loadTicketingData = useCallback(async (session: VisitorSession) => {
+    const eventPayload = await fetchPublic(
+      `/assistant/public/${encodeURIComponent(slug)}/ticketing/events`,
+    );
+    const orderPayload = await fetchPublic(
+      `/assistant/public/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(session.conversation_id)}/ticket-orders`,
+      { headers: { "x-oria-visitor-token": session.visitor_token } },
+    );
+    const events = Array.isArray(eventPayload.events) ? eventPayload.events as PublicTicketEvent[] : [];
+    const orders = Array.isArray(orderPayload.orders) ? orderPayload.orders as AssistantTicketOrder[] : [];
+    setTicketEvents(events);
+    setTicketOrders(orders);
+    setSelectedTicketEventSlug(current => events.some(item => item.slug === current) ? current : events[0]?.slug || "");
+    setSelectedTicketTypeId(current => {
+      const selectedEvent = events.find(item => item.slug === selectedTicketEventSlug) || events[0];
+      return selectedEvent?.ticket_types.some(item => item.id === current)
+        ? current
+        : selectedEvent?.ticket_types[0]?.id || "";
+    });
+    setTicketingError("");
+  }, [fetchPublic, selectedTicketEventSlug, slug]);
 
   const createVisitorSession = useCallback(async (existingVisitorToken?: string): Promise<VisitorSession> => {
     const started = await fetchPublic(
@@ -294,6 +377,100 @@ export default function PublicAssistantPage() {
       window.removeEventListener("focus", refresh);
     };
   }, [visitor, loading, loadMessages]);
+
+  useEffect(() => {
+    if (!assistant?.ticketing_enabled || !visitor || loading) return;
+    let active = true;
+    const refresh = () => {
+      if (document.visibilityState !== "visible") return;
+      void loadTicketingData(visitor)
+        .catch((err) => {
+          if (active) setTicketingError(err instanceof PublicApiError ? err.message : "La billetterie est momentanément indisponible.");
+        })
+        .finally(() => { if (active) setTicketingLoading(false); });
+    };
+    // Start the first fetch from a scheduled callback rather than synchronously
+    // from the effect; this keeps the subscription effect render-neutral.
+    const initialRefresh = window.setTimeout(refresh, 0);
+    const interval = window.setInterval(refresh, 20_000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      active = false;
+      window.clearTimeout(initialRefresh);
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [assistant?.ticketing_enabled, visitor, loading, loadTicketingData]);
+
+  const selectedTicketEvent = ticketEvents.find(item => item.slug === selectedTicketEventSlug) || ticketEvents[0] || null;
+  const selectedTicketType = selectedTicketEvent?.ticket_types.find(item => item.id === selectedTicketTypeId)
+    || selectedTicketEvent?.ticket_types[0] || null;
+
+  const createAssistantTicketOrder = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!visitor || !selectedTicketEvent || !selectedTicketType || creatingTicketOrder) return;
+    setCreatingTicketOrder(true);
+    setTicketingError("");
+    setTicketingNotice("");
+    const orderInput = {
+      ticket_type_id: selectedTicketType.id,
+      quantity: ticketQuantity,
+      buyer_name: ticketBuyerName.trim(),
+      buyer_phone: ticketBuyerPhone.trim(),
+      buyer_email: ticketBuyerEmail.trim() || null,
+      payment_method: ticketPaymentMethod,
+    };
+    const fingerprint = JSON.stringify(orderInput);
+    if (!ticketOrderRequestRef.current || ticketOrderRequestRef.current.fingerprint !== fingerprint) {
+      ticketOrderRequestRef.current = { fingerprint, requestId: crypto.randomUUID() };
+    }
+    try {
+      const created = await fetchPublic(
+        `/assistant/public/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(visitor.conversation_id)}/ticket-orders`,
+        {
+          method: "POST",
+          headers: { "x-oria-visitor-token": visitor.visitor_token },
+          body: JSON.stringify({ ...orderInput, request_id: ticketOrderRequestRef.current.requestId }),
+        },
+      );
+      setTicketingNotice("Votre commande est enregistrée. Suivez les instructions de paiement ci-dessous ; le marchand doit confirmer l'encaissement avant l'émission des billets.");
+      setTicketBuyerName("");
+      setTicketBuyerPhone("");
+      setTicketBuyerEmail("");
+      await loadTicketingData(visitor);
+      if (!created.order) throw new PublicApiError("La commande n'a pas pu être récupérée.", 503);
+      ticketOrderRequestRef.current = null;
+    } catch (err) {
+      setTicketingError(err instanceof PublicApiError ? err.message : "La commande n'a pas pu être enregistrée. Vérifiez votre connexion puis réessayez.");
+    } finally {
+      setCreatingTicketOrder(false);
+    }
+  };
+
+  const submitAssistantTicketPayment = async (order: AssistantTicketOrder) => {
+    const reference = (paymentReferenceDrafts[order.order_id] || "").trim();
+    if (!visitor || !reference || submittingPaymentOrderId) return;
+    setSubmittingPaymentOrderId(order.order_id);
+    setTicketingError("");
+    setTicketingNotice("");
+    try {
+      await fetchPublic(
+        `/assistant/public/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(visitor.conversation_id)}/ticket-orders/${encodeURIComponent(order.order_id)}/payment`,
+        {
+          method: "POST",
+          headers: { "x-oria-visitor-token": visitor.visitor_token },
+          body: JSON.stringify({ payment_reference: reference, payer_phone: null }),
+        },
+      );
+      setPaymentReferenceDrafts(current => ({ ...current, [order.order_id]: "" }));
+      setTicketingNotice("Référence transmise. Le marchand doit vérifier le paiement dans son compte Airtel Money ou Moov Money. Aucun billet ne sera émis avant sa validation.");
+      await loadTicketingData(visitor);
+    } catch (err) {
+      setTicketingError(err instanceof PublicApiError ? err.message : "La référence n'a pas pu être transmise. Réessayez.");
+    } finally {
+      setSubmittingPaymentOrderId(null);
+    }
+  };
 
   const sendMessage = async (rawText: string) => {
     const text = rawText.trim();
@@ -514,6 +691,10 @@ export default function PublicAssistantPage() {
         .oria-app-shell { width: 100%; height: 100dvh; min-height: 100svh; display: flex; align-items: stretch; justify-content: stretch; padding: 0; overflow: hidden; }
         .oria-chat-card { width: 100%; height: 100dvh; min-height: 100svh; display: flex; flex-direction: column; overflow: hidden; background: #fff; border: 0; border-radius: 0; box-shadow: none; }
         .oria-business-header { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px clamp(20px, 4vw, 64px); border-bottom: 1px solid #e9e9e7; background: rgba(255,255,255,.98); flex-shrink: 0; }
+        .oria-business-banner { position: relative; display: flex; align-items: flex-end; flex-shrink: 0; width: 100%; height: clamp(112px, 20vh, 190px); overflow: hidden; background-color: #242424; background-position: center; background-size: cover; }
+        .oria-business-banner::before { position: absolute; inset: 0; content: ""; background: linear-gradient(90deg, rgba(0,0,0,.56), rgba(0,0,0,.08) 78%), linear-gradient(0deg, rgba(0,0,0,.24), transparent 65%); }
+        .oria-business-banner-copy { position: relative; z-index: 1; max-width: 100%; padding: 18px clamp(20px, 5vw, 72px); color: #fff; font-size: clamp(18px, 3vw, 28px); font-weight: 760; letter-spacing: -.035em; text-shadow: 0 1px 12px rgba(0,0,0,.25); overflow-wrap: anywhere; }
+        @media (max-width: 640px) { .oria-business-banner { height: 116px; } .oria-business-banner-copy { padding: 14px 20px; } }
         .oria-business-identity { display: flex; align-items: center; gap: 14px; min-width: 0; }
         .oria-avatar { flex: 0 0 48px; width: 48px; height: 48px; display: grid; place-items: center; border-radius: 16px; background: #171717; color: #fff; font-size: 14px; font-weight: 750; letter-spacing: -.04em; }
         .oria-identity-copy { min-width: 0; }
@@ -636,6 +817,17 @@ export default function PublicAssistantPage() {
             </div>
           </header>
 
+          {assistant?.banner_url && (
+            <div
+              className="oria-business-banner"
+              role="img"
+              aria-label={`Bannière de ${name}`}
+              style={{ backgroundImage: `url("${assistant.banner_url}")` }}
+            >
+              <div className="oria-business-banner-copy">{name}</div>
+            </div>
+          )}
+
           <section className="oria-conversation" ref={conversationRef} aria-live="polite">
             {loading ? (
               <div className="oria-loading"><LoaderCircle size={19} className="animate-spin" /> Chargement de l&apos;assistant…</div>
@@ -647,6 +839,170 @@ export default function PublicAssistantPage() {
               </div>
             ) : assistant ? (
               <>
+                {assistant.ticketing_enabled && (
+                  <section className="mx-auto mb-8 w-full max-w-5xl rounded-3xl border border-neutral-200 bg-white p-4 shadow-sm sm:p-6" aria-label="Événements et billetterie">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <span className="grid size-11 place-items-center rounded-2xl bg-neutral-950 text-white"><Ticket size={19} /></span>
+                        <div>
+                          <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-neutral-500">Boutique officielle</p>
+                          <h2 className="text-base font-bold tracking-tight text-neutral-950">Événements & billets</h2>
+                        </div>
+                      </div>
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200 px-3 py-1.5 text-[10px] font-semibold text-neutral-600">
+                        <span className="size-1.5 rounded-full bg-neutral-900" /> Paiement vérifié par le marchand
+                      </span>
+                    </div>
+
+                    {ticketingLoading && ticketEvents.length === 0 ? (
+                      <div className="mt-5 flex items-center gap-2 text-xs text-neutral-500"><LoaderCircle size={15} className="animate-spin" /> Chargement des événements…</div>
+                    ) : ticketEvents.length === 0 ? (
+                      <div className="mt-5 rounded-2xl bg-neutral-50 p-4 text-sm text-neutral-600">
+                        Aucun événement publié n&apos;est actuellement disponible à la vente.
+                      </div>
+                    ) : (
+                      <>
+                        <div className="mt-5 grid gap-3 md:grid-cols-2">
+                          {ticketEvents.map(eventItem => (
+                            <button
+                              key={eventItem.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedTicketEventSlug(eventItem.slug);
+                                setSelectedTicketTypeId(eventItem.ticket_types[0]?.id || "");
+                              }}
+                              aria-pressed={selectedTicketEvent?.slug === eventItem.slug}
+                              className={`rounded-2xl border p-4 text-left transition ${selectedTicketEvent?.slug === eventItem.slug ? "border-neutral-950 bg-neutral-50 shadow-sm" : "border-neutral-200 hover:border-neutral-400"}`}
+                            >
+                              <div className="flex items-start justify-between gap-3">
+                                <h3 className="text-sm font-bold text-neutral-950">{eventItem.title}</h3>
+                                <span className="shrink-0 rounded-full bg-neutral-100 px-2 py-1 text-[9px] font-semibold text-neutral-600">{eventItem.ticket_types.length} catégorie{eventItem.ticket_types.length > 1 ? "s" : ""}</span>
+                              </div>
+                              <p className="mt-2 flex items-center gap-1.5 text-[11px] text-neutral-600"><CalendarDays size={13} /> {new Date(eventItem.starts_at).toLocaleString("fr-GA", { dateStyle: "medium", timeStyle: "short" })}</p>
+                              <p className="mt-1 flex items-center gap-1.5 text-[11px] text-neutral-600"><MapPin size={13} /> {eventItem.venue}</p>
+                              {eventItem.description && <p className="mt-2 line-clamp-2 text-xs leading-5 text-neutral-500">{eventItem.description}</p>}
+                            </button>
+                          ))}
+                        </div>
+
+                        {selectedTicketEvent && (
+                          <form onSubmit={createAssistantTicketOrder} className="mt-5 rounded-2xl border border-neutral-200 p-4 sm:p-5">
+                            <div className="mb-4 flex items-center gap-2 text-sm font-bold text-neutral-950"><Ticket size={16} /> Commander des billets</div>
+                            <div className="grid gap-3 sm:grid-cols-2">
+                              <label className="grid gap-1.5 text-[11px] font-semibold text-neutral-700">
+                                Événement
+                                <select value={selectedTicketEvent.slug} onChange={event => {
+                                  const nextEvent = ticketEvents.find(item => item.slug === event.target.value);
+                                  setSelectedTicketEventSlug(event.target.value);
+                                  setSelectedTicketTypeId(nextEvent?.ticket_types[0]?.id || "");
+                                }} className="h-11 rounded-xl border border-neutral-200 bg-white px-3 text-sm outline-none focus:border-neutral-500">
+                                  {ticketEvents.map(eventItem => <option key={eventItem.id} value={eventItem.slug}>{eventItem.title}</option>)}
+                                </select>
+                              </label>
+                              <label className="grid gap-1.5 text-[11px] font-semibold text-neutral-700">
+                                Catégorie de billet
+                                <select value={selectedTicketType?.id || ""} onChange={event => setSelectedTicketTypeId(event.target.value)} className="h-11 rounded-xl border border-neutral-200 bg-white px-3 text-sm outline-none focus:border-neutral-500" required>
+                                  {selectedTicketEvent.ticket_types.map(ticketType => <option key={ticketType.id} value={ticketType.id} disabled={ticketType.available < 1}>{ticketType.name} · {new Intl.NumberFormat("fr-GA").format(ticketType.unit_price)} {selectedTicketEvent.currency} · {ticketType.available} dispo.</option>)}
+                                </select>
+                              </label>
+                              <label className="grid gap-1.5 text-[11px] font-semibold text-neutral-700">
+                                Quantité
+                                <input type="number" min={1} max={Math.min(8, selectedTicketType?.available || 1)} value={ticketQuantity} onChange={event => setTicketQuantity(Math.max(1, Math.min(8, Number(event.target.value) || 1)))} className="h-11 rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-neutral-500" />
+                              </label>
+                              <label className="grid gap-1.5 text-[11px] font-semibold text-neutral-700">
+                                Moyen de paiement
+                                <select value={ticketPaymentMethod} onChange={event => setTicketPaymentMethod(event.target.value as "airtel_money" | "moov_money")} className="h-11 rounded-xl border border-neutral-200 bg-white px-3 text-sm outline-none focus:border-neutral-500">
+                                  <option value="airtel_money">Airtel Money</option>
+                                  <option value="moov_money">Moov Money</option>
+                                </select>
+                              </label>
+                              <label className="grid gap-1.5 text-[11px] font-semibold text-neutral-700">
+                                Nom complet
+                                <input value={ticketBuyerName} onChange={event => setTicketBuyerName(event.target.value)} maxLength={160} required autoComplete="name" placeholder="Ex. Jean Moussavou" className="h-11 rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-neutral-500" />
+                              </label>
+                              <label className="grid gap-1.5 text-[11px] font-semibold text-neutral-700">
+                                Téléphone avec indicatif
+                                <input value={ticketBuyerPhone} onChange={event => setTicketBuyerPhone(event.target.value)} minLength={9} maxLength={16} required autoComplete="tel" placeholder="+241 06 00 00 00" className="h-11 rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-neutral-500" />
+                              </label>
+                              <label className="grid gap-1.5 text-[11px] font-semibold text-neutral-700 sm:col-span-2">
+                                E-mail (facultatif)
+                                <input type="email" value={ticketBuyerEmail} onChange={event => setTicketBuyerEmail(event.target.value)} maxLength={320} autoComplete="email" placeholder="vous@exemple.com" className="h-11 rounded-xl border border-neutral-200 px-3 text-sm outline-none focus:border-neutral-500" />
+                              </label>
+                            </div>
+                            {selectedTicketType && (
+                              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-neutral-50 p-3">
+                                <div>
+                                  <p className="text-[10px] font-medium text-neutral-500">Total estimé</p>
+                                  <p className="text-lg font-bold text-neutral-950">{new Intl.NumberFormat("fr-GA").format(selectedTicketType.unit_price * ticketQuantity)} {selectedTicketEvent.currency}</p>
+                                </div>
+                                <p className="text-[10px] text-neutral-500">{selectedTicketType.available} place{selectedTicketType.available > 1 ? "s" : ""} disponible{selectedTicketType.available > 1 ? "s" : ""}</p>
+                              </div>
+                            )}
+                            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                              <p className="max-w-lg text-[10px] leading-4 text-neutral-500">La commande réserve temporairement vos places. Le montant est calculé par ORIA à partir du tarif officiel.</p>
+                              <button type="submit" disabled={!visitor || creatingTicketOrder || !selectedTicketType || selectedTicketType.available < 1 || !ticketBuyerName.trim() || !ticketBuyerPhone.trim()} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-neutral-950 px-5 text-xs font-bold text-white transition hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-40">
+                                {creatingTicketOrder ? <LoaderCircle size={14} className="animate-spin" /> : <Wallet size={14} />}
+                                {creatingTicketOrder ? "Création…" : "Commander"}
+                              </button>
+                            </div>
+                            <div className="mt-4 rounded-xl border border-neutral-200 p-3 text-[11px] leading-5 text-neutral-600">
+                              <strong className="text-neutral-900">Paiement :</strong>
+                              {ticketPaymentMethod === "airtel_money" ? selectedTicketEvent.airtel_money_number ? ` Airtel Money au ${selectedTicketEvent.airtel_money_number}.` : " Airtel Money n'est pas configuré pour cet événement." : selectedTicketEvent.moov_money_number ? ` Moov Money au ${selectedTicketEvent.moov_money_number}.` : " Moov Money n'est pas configuré pour cet événement."}
+                              {selectedTicketEvent.payment_instructions && <p className="mt-1 whitespace-pre-wrap">{selectedTicketEvent.payment_instructions}</p>}
+                            </div>
+                          </form>
+                        )}
+                      </>
+                    )}
+
+                    {ticketOrders.length > 0 && (
+                      <div className="mt-6">
+                        <h3 className="mb-3 text-xs font-bold uppercase tracking-[0.14em] text-neutral-500">Mes commandes de billets</h3>
+                        <div className="grid gap-3">
+                          {ticketOrders.map(order => (
+                            <div key={order.order_id} className="rounded-2xl border border-neutral-200 p-4">
+                              <div className="flex flex-wrap items-start justify-between gap-3">
+                                <div>
+                                  <p className="text-sm font-bold text-neutral-950">{order.event_title}</p>
+                                  <p className="mt-1 text-[11px] text-neutral-600">{order.ticket_type_name} · {order.quantity} billet{order.quantity > 1 ? "s" : ""} · Réf. {order.reference}</p>
+                                </div>
+                                <div className="text-right">
+                                  <p className="text-sm font-bold text-neutral-950">{new Intl.NumberFormat("fr-GA").format(order.total_amount)} {order.currency}</p>
+                                  <p className="mt-1 text-[10px] font-semibold text-neutral-600">{order.payment_status === "paid" ? "Paiement validé" : order.payment_status === "payment_submitted" ? "Référence transmise · vérification en cours" : order.payment_status === "rejected" ? "Paiement refusé" : order.payment_status === "expired" ? "Réservation expirée" : order.payment_status === "cancelled" ? "Commande annulée" : "En attente de paiement"}</p>
+                                </div>
+                              </div>
+                              {(order.payment_status === "pending_payment" || order.payment_status === "rejected") && (
+                                <div className="mt-3 rounded-xl bg-neutral-50 p-3 text-[11px] leading-5 text-neutral-600">
+                                  <strong className="text-neutral-900">À régler :</strong>{" "}
+                                  {order.payment_method === "airtel_money" ? "Airtel Money · " + (order.airtel_money_number || "numéro non configuré") : "Moov Money · " + (order.moov_money_number || "numéro non configuré")}
+                                  {order.payment_instructions && <p className="mt-1 whitespace-pre-wrap">{order.payment_instructions}</p>}
+                                </div>
+                              )}
+                              {order.payment_status === "paid" && !order.document && <p className="mt-3 rounded-xl bg-neutral-50 p-3 text-[11px] leading-5 text-neutral-600">Paiement confirmé. La livraison du PDF dans cette conversation est en cours de synchronisation ; actualisez dans quelques instants.</p>}
+                              {order.document && <p className="mt-3 text-[11px] text-neutral-600">Le PDF du billet est disponible dans l&apos;historique de cette conversation, ci-dessous ou plus haut.</p>}
+                              {(order.payment_status === "pending_payment" || order.payment_status === "rejected") && (
+                                <form onSubmit={event => { event.preventDefault(); void submitAssistantTicketPayment(order); }} className="mt-3 rounded-xl bg-neutral-50 p-3">
+                                  <p className="text-[11px] font-semibold text-neutral-800">Après votre transfert {order.payment_method === "airtel_money" ? "Airtel Money" : "Moov Money"}, saisissez la référence de transaction.</p>
+                                  <input value={paymentReferenceDrafts[order.order_id] || ""} onChange={event => setPaymentReferenceDrafts(current => ({ ...current, [order.order_id]: event.target.value }))} minLength={3} maxLength={120} required placeholder="Référence de paiement" className="mt-2 h-10 w-full rounded-xl border border-neutral-200 bg-white px-3 text-xs outline-none focus:border-neutral-500" />
+                                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                                    <p className="text-[10px] text-neutral-500">Le marchand doit contrôler l&apos;encaissement. La saisie de la référence ne confirme pas le paiement.</p>
+                                    <button type="submit" disabled={submittingPaymentOrderId === order.order_id || !paymentReferenceDrafts[order.order_id]?.trim()} className="inline-flex h-9 items-center gap-2 rounded-lg bg-neutral-950 px-3 text-[10px] font-semibold text-white disabled:opacity-40">
+                                      {submittingPaymentOrderId === order.order_id && <LoaderCircle size={12} className="animate-spin" />}
+                                      Envoyer la référence
+                                    </button>
+                                  </div>
+                                </form>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {ticketingNotice && <p className="mt-4 rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-[11px] leading-5 text-neutral-700" role="status">{ticketingNotice}</p>}
+                    {ticketingError && <p className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-[11px] leading-5 text-red-800" role="alert">{ticketingError}</p>}
+                    <p className="mt-4 text-[10px] leading-4 text-neutral-500">Les billets avec QR code sont générés uniquement après vérification manuelle du paiement par le marchand. La commande et les places sont gérées par ORIA Commerce.</p>
+                  </section>
+                )}
                 {messages.length === 0 && (
                   <>
                     <div className="oria-welcome-block">
@@ -718,7 +1074,7 @@ export default function PublicAssistantPage() {
                         {Object.entries(pendingRequest.details || {}).map(([key, value]) => <p key={key}><strong>{key} :</strong> {value}</p>)}
                       </div>
                       <p className="mt-3 text-xs leading-5 text-neutral-600">En cliquant sur le bouton ci-dessous, vous autorisez la communication de ces informations à l&apos;entreprise afin qu&apos;elle puisse vous recontacter. ORIA ne réalise pas l&apos;opération demandée.</p>
-                      <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950"><strong>Important :</strong> votre ticket ou votre reçu ne sera pas généré ni livré automatiquement. Le marchand doit d&apos;abord vérifier et valider votre demande ou votre paiement. Vous serez informé dans cette boutique dès que le document sera publié et prêt à être consulté ou téléchargé.</p>
+                      <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950"><strong>Important :</strong> {assistant.ticketing_enabled ? "Cette demande de recontact ne constitue pas une commande de billet et ne réserve aucune place. Pour acheter vos billets, utilisez la billetterie de cette page. Le paiement d'une commande de billets doit être vérifié par le marchand avant l'émission des QR codes." : "Votre ticket ou votre reçu ne sera pas généré ni livré automatiquement. Le marchand doit d'abord vérifier et valider votre demande ou votre paiement. Vous serez informé dans cette boutique dès que le document sera publié et prêt à être consulté ou téléchargé."}</p>
                       <div className="mt-4 flex flex-wrap gap-2">
                         <button type="button" onClick={() => void confirmPendingRequest()} disabled={confirmingRequest} className="rounded-xl bg-neutral-900 px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-50">{confirmingRequest ? "Traitement…" : "Transmettre"}</button>
                         <button type="button" onClick={() => void cancelPendingRequest()} disabled={confirmingRequest} className="rounded-xl border border-neutral-300 px-4 py-2.5 text-xs font-semibold text-neutral-700 disabled:opacity-50">Ne pas transmettre</button>

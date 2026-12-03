@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { Archive, BellRing, Bot, Check, Copy, ExternalLink, LoaderCircle, Plus, RotateCcw, RotateCw, Save, Smartphone } from "lucide-react";
+import { Archive, BellRing, Bot, Check, Copy, ExternalLink, ImagePlus, LoaderCircle, Plus, RotateCcw, RotateCw, Save, Smartphone, Trash2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
@@ -23,6 +23,7 @@ type Assistant = {
   is_public: boolean;
   created_at: string;
   archived_at?: string | null;
+  banner_url?: string | null;
 };
 type CommerceBusiness = {
   id: string;
@@ -85,12 +86,16 @@ export default function AssistantWorkspacePage() {
   const [pushBusy, setPushBusy] = useState(false);
   const [pushNotice, setPushNotice] = useState("");
   const [pushError, setPushError] = useState("");
+  const [bannerBusy, setBannerBusy] = useState(false);
+  const [bannerError, setBannerError] = useState("");
+  const [bannerNotice, setBannerNotice] = useState("");
 
   const api = useCallback(async (path: string, init: RequestInit = {}) => {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session?.user?.id || !session.access_token) throw new Error("Session ORIA expirée. Reconnecte-toi.");
     const headers = new Headers(init.headers);
-    headers.set("Content-Type", "application/json");
+    const isBinaryBody = typeof Blob !== "undefined" && init.body instanceof Blob;
+    if (init.body && !isBinaryBody && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
     headers.set("user-id", session.user.id);
     headers.set("authorization", `Bearer ${session.access_token}`);
     let response: Response;
@@ -149,6 +154,8 @@ export default function AssistantWorkspacePage() {
 
   const beginCreate = () => {
     setSelected(null);
+    setBannerError("");
+    setBannerNotice("");
     setEditor(emptyEditor);
     setCreating(true);
     setNotice("");
@@ -157,6 +164,8 @@ export default function AssistantWorkspacePage() {
 
   const openAssistant = (assistant: Assistant) => {
     setSelected(assistant);
+    setBannerError("");
+    setBannerNotice("");
     setCreating(false);
     setEditor({
       name: assistant.name,
@@ -211,6 +220,59 @@ export default function AssistantWorkspacePage() {
       setError(err instanceof Error ? err.message : "Enregistrement impossible.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const uploadBanner = async (file: File) => {
+    if (!selected) {
+      setBannerError("Enregistre d'abord l'assistant avant d'ajouter une bannière.");
+      return;
+    }
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setBannerError("Choisis une image JPG, PNG ou WebP.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setBannerError("L'image ne doit pas dépasser 5 Mo.");
+      return;
+    }
+
+    setBannerBusy(true);
+    setBannerError("");
+    setBannerNotice("");
+    try {
+      const payload = await api(`/assistant/assistants/${selected.id}/banner`, {
+        method: "PUT",
+        headers: { "Content-Type": file.type },
+        body: file,
+      });
+      const updated = { ...selected, banner_url: String(payload.banner_url || "") || null };
+      setSelected(updated);
+      setAssistants(current => current.map(item => item.id === updated.id ? updated : item));
+      setBannerNotice("La bannière publique a été mise à jour.");
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Impossible d'enregistrer la bannière.");
+    } finally {
+      setBannerBusy(false);
+    }
+  };
+
+  const removeBanner = async () => {
+    if (!selected?.banner_url) return;
+    if (!window.confirm("Retirer l'image de bannière de cette page publique ?")) return;
+    setBannerBusy(true);
+    setBannerError("");
+    setBannerNotice("");
+    try {
+      await api(`/assistant/assistants/${selected.id}/banner`, { method: "DELETE" });
+      const updated = { ...selected, banner_url: null };
+      setSelected(updated);
+      setAssistants(current => current.map(item => item.id === updated.id ? updated : item));
+      setBannerNotice("La bannière a été supprimée.");
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "Impossible de supprimer la bannière.");
+    } finally {
+      setBannerBusy(false);
     }
   };
 
@@ -548,6 +610,55 @@ export default function AssistantWorkspacePage() {
                   <div className="mt-3">
                     <Link href="/commerce" className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary">Ouvrir ORIA Commerce <ExternalLink size={12} /></Link>
                   </div>
+                </div>
+
+                <div className="rounded-2xl border border-border p-4 sm:p-5">
+                  <div className="flex items-start gap-3">
+                    <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-surface-secondary"><ImagePlus size={18} /></span>
+                    <div>
+                      <h3 className="text-sm font-semibold">Bannière de la page publique</h3>
+                      <p className="mt-1 text-xs leading-5 text-muted">Ajoute une image horizontale qui apparaîtra en haut de la page de ton assistant. Elle est indépendante de ton activité et peut être changée à tout moment.</p>
+                    </div>
+                  </div>
+                  {selected ? (
+                    <>
+                      <div
+                        className="mt-4 h-32 overflow-hidden rounded-xl border border-border bg-surface-secondary bg-cover bg-center"
+                        style={selected.banner_url ? { backgroundImage: `linear-gradient(90deg, rgba(0,0,0,.34), rgba(0,0,0,.04)), url("${selected.banner_url}")` } : undefined}
+                        role="img"
+                        aria-label={selected.banner_url ? `Aperçu de la bannière de ${selected.name}` : "Aucune bannière configurée"}
+                      >
+                        {!selected.banner_url && <div className="grid h-full place-items-center text-xs text-muted">Aucune image configurée</div>}
+                      </div>
+                      <div className="mt-4 flex flex-wrap items-center gap-3">
+                        <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background has-[:disabled]:cursor-wait has-[:disabled]:opacity-50">
+                          {bannerBusy ? <LoaderCircle size={14} className="animate-spin" /> : <ImagePlus size={14} />}
+                          {selected.banner_url ? "Remplacer l'image" : "Ajouter une image"}
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            className="sr-only"
+                            disabled={bannerBusy}
+                            onChange={event => {
+                              const file = event.currentTarget.files?.[0];
+                              if (file) void uploadBanner(file);
+                              event.currentTarget.value = "";
+                            }}
+                          />
+                        </label>
+                        {selected.banner_url && (
+                          <button type="button" onClick={() => void removeBanner()} disabled={bannerBusy} className="inline-flex items-center gap-2 rounded-xl border border-border px-4 py-2.5 text-xs font-semibold hover:bg-surface-secondary disabled:opacity-50">
+                            <Trash2 size={14} /> Supprimer
+                          </button>
+                        )}
+                        <span className="text-[11px] text-muted">JPG, PNG ou WebP · 5 Mo maximum</span>
+                      </div>
+                    </>
+                  ) : (
+                    <p className="mt-4 rounded-xl bg-surface-secondary p-3 text-xs leading-5 text-muted">Enregistre d&apos;abord l&apos;assistant. Tu pourras ensuite ajouter ou remplacer sa bannière ici.</p>
+                  )}
+                  {bannerError && <p role="alert" className="mt-3 text-xs leading-5 text-red-600">{bannerError}</p>}
+                  {bannerNotice && <p role="status" className="mt-3 text-xs leading-5 text-emerald-700">{bannerNotice}</p>}
                 </div>
 
                 <div className="rounded-2xl border border-border p-4 sm:p-5">

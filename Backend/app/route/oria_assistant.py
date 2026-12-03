@@ -9,11 +9,18 @@ from typing import Literal
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ConfigDict
 
 from app.core.supabase import supabase
+from app.services.oria_assistant_banner_service import (
+    MAX_BANNER_BYTES,
+    AssistantBannerError,
+    OriaAssistantBannerService,
+)
+from app.services.oria_commerce_service import CommerceError
+from app.services.oria_commerce_ticketing_service import OriaCommerceTicketingService
 from app.services.oria_commerce_assistant_documents_service import (
     AssistantDocumentError,
     OriaCommerceAssistantDocumentsService,
@@ -62,6 +69,15 @@ from app.services.oria_assistant_commercial_service import (
 router = APIRouter(prefix="/assistant", tags=["ORIA Assistant"])
 logger = logging.getLogger("oria_assistant.public")
 assistant_documents_service = OriaCommerceAssistantDocumentsService(supabase)
+assistant_ticketing_service = OriaCommerceTicketingService(supabase)
+assistant_banner_service = OriaAssistantBannerService(supabase)
+
+
+def _assistant_ticketing_run(call, *args, **kwargs):
+    try:
+        return call(*args, **kwargs)
+    except CommerceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
 class AssistantCreatePayload(BaseModel):
@@ -107,6 +123,23 @@ class VisitorMessagePayload(BaseModel):
 
 class VisitorRequestConfirmationPayload(BaseModel):
     draft_id: UUID
+
+
+class AssistantTicketOrderPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    request_id: UUID
+    ticket_type_id: UUID
+    quantity: int = Field(ge=1, le=8)
+    buyer_name: str = Field(min_length=1, max_length=160)
+    buyer_phone: str = Field(min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
+    buyer_email: str | None = Field(default=None, max_length=320)
+    payment_method: Literal["airtel_money", "moov_money"]
+
+
+class AssistantTicketPaymentPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    payment_reference: str = Field(min_length=3, max_length=120)
+    payer_phone: str | None = Field(default=None, min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
 
 
 class AssistantRequestAccessCodePayload(BaseModel):
@@ -218,6 +251,49 @@ def owner_update_assistant(
         raise HTTPException(422, "Les champs transmis ne peuvent pas être nuls.")
     assistant = update_owner_assistant(owner_user_id, str(assistant_id), values)
     return {"success": True, "assistant": assistant}
+
+
+@router.put("/assistants/{assistant_id}/banner")
+async def owner_upload_assistant_banner(
+    assistant_id: UUID,
+    request: Request,
+    owner_user_id: str = Depends(_owner_headers),
+):
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > MAX_BANNER_BYTES:
+                raise HTTPException(413, "L'image dépasse la limite de 5 Mo.")
+        except ValueError:
+            raise HTTPException(400, "Taille de fichier invalide.") from None
+
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > MAX_BANNER_BYTES:
+            raise HTTPException(413, "L'image dépasse la limite de 5 Mo.")
+        chunks.append(chunk)
+    try:
+        result = assistant_banner_service.upload_banner(
+            owner_user_id, str(assistant_id), b"".join(chunks), content_type,
+        )
+    except AssistantBannerError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
+    return {"success": True, **result}
+
+
+@router.delete("/assistants/{assistant_id}/banner")
+def owner_delete_assistant_banner(
+    assistant_id: UUID,
+    owner_user_id: str = Depends(_owner_headers),
+):
+    try:
+        result = assistant_banner_service.delete_banner(owner_user_id, str(assistant_id))
+    except AssistantBannerError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
+    return {"success": True, **result}
 
 
 @router.post("/assistants/{assistant_id}/regenerate-link")
@@ -414,6 +490,8 @@ def public_assistant_info(slug: str):
             "description": assistant.get("description") or "",
             "welcome_message": assistant.get("welcome_message") or "Bonjour ! Comment puis-je vous aider ?",
             "slug": assistant["slug"],
+            "ticketing_enabled": bool(assistant.get("commerce_business_id")),
+            "banner_url": assistant.get("banner_url"),
         },
     }
 
@@ -451,6 +529,82 @@ def public_get_messages(
     messages = visitor_messages(str(assistant["id"]), str(conversation_id), visitor_token or "")
     pending_request = visitor_pending_request(str(assistant["id"]), str(conversation_id), visitor_token or "")
     return {"success": True, "messages": messages, "pending_request": pending_request}
+
+
+@router.get("/public/{slug}/ticketing/events")
+def public_assistant_ticket_events(slug: str):
+    assistant = get_public_assistant(slug)
+    if not assistant.get("commerce_business_id"):
+        return {"success": True, "events": []}
+    events = _assistant_ticketing_run(
+        assistant_ticketing_service.list_public_events_for_assistant, slug,
+    )
+    return {"success": True, "events": events}
+
+
+@router.post("/public/{slug}/conversations/{conversation_id}/ticket-orders", status_code=201)
+def public_assistant_create_ticket_order(
+    slug: str,
+    conversation_id: UUID,
+    payload: AssistantTicketOrderPayload,
+    visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
+):
+    assistant = get_public_assistant(slug)
+    if not assistant.get("commerce_business_id"):
+        raise HTTPException(404, "La billetterie n'est pas activée pour cet assistant.")
+    result = _assistant_ticketing_run(
+        assistant_ticketing_service.create_assistant_order,
+        slug,
+        str(assistant["id"]),
+        str(conversation_id),
+        visitor_token or "",
+        str(payload.request_id),
+        payload.model_dump(),
+    )
+    return {"success": True, **result}
+
+
+@router.get("/public/{slug}/conversations/{conversation_id}/ticket-orders")
+def public_assistant_list_ticket_orders(
+    slug: str,
+    conversation_id: UUID,
+    visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
+):
+    assistant = get_public_assistant(slug)
+    if not assistant.get("commerce_business_id"):
+        raise HTTPException(404, "La billetterie n'est pas activée pour cet assistant.")
+    orders = _assistant_ticketing_run(
+        assistant_ticketing_service.list_assistant_orders,
+        str(assistant["id"]), str(conversation_id), visitor_token or "",
+    )
+    return {"success": True, "orders": orders}
+
+
+@router.post("/public/{slug}/conversations/{conversation_id}/ticket-orders/{order_id}/payment")
+def public_assistant_submit_ticket_payment(
+    slug: str,
+    conversation_id: UUID,
+    order_id: UUID,
+    payload: AssistantTicketPaymentPayload,
+    visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
+):
+    assistant = get_public_assistant(slug)
+    if not assistant.get("commerce_business_id"):
+        raise HTTPException(404, "La billetterie n'est pas activée pour cet assistant.")
+    order = _assistant_ticketing_run(
+        assistant_ticketing_service.submit_assistant_order_payment,
+        str(assistant["id"]),
+        str(conversation_id),
+        visitor_token or "",
+        str(order_id),
+        payload.payment_reference,
+        payload.payer_phone,
+    )
+    return {
+        "success": True,
+        "order": order,
+        "message": "Référence transmise. Le marchand doit vérifier le paiement dans son compte Airtel Money ou Moov Money avant toute émission de billet.",
+    }
 
 
 @router.get("/public/{slug}/conversations/{conversation_id}/documents/{document_id}")
