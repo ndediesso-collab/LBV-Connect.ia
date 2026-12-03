@@ -338,7 +338,7 @@ def delete_owner_assistant(owner_user_id: str, assistant_id: str) -> None:
 def get_public_assistant(slug: str) -> dict[str, Any]:
     response = (
         supabase.table("oria_assistants").select(
-            "id,name,description,welcome_message,slug,is_public,owner_user_id"
+            "id,name,description,welcome_message,slug,is_public,owner_user_id,commerce_business_id"
         ).eq("slug", slug).eq("is_public", True).is_("archived_at", "null").limit(1).execute()
     )
     item = _first(response.data)
