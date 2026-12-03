@@ -380,6 +380,8 @@ export default function CommerceAssistantRequestsPage() {
                       </div>
                       <p className="mt-2 line-clamp-2 text-xs leading-5 text-muted">{row.summary}</p>
                       {row.access_code && <p className="mt-2 text-xs font-semibold tracking-wide text-foreground">Code : {row.access_code}{row.access_validated_at ? " · Entrée validée" : " · Non utilisé"}</p>}
+                      {row.email_delivery && <p className="mt-2 text-[10px] text-muted">{emailLabel(row.email_delivery.status)} · {row.email_delivery.attempt_count || 0} tentative(s)</p>}
+                      {row.access_code && <p className="mt-2 text-xs font-semibold tracking-wide text-foreground">Code : {row.access_code}{row.access_validated_at ? " · Entrée validée" : " · Non utilisé"}</p>}
                       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[10px] text-muted"><span>{row.assistant_name || "Assistant ORIA"}</span><span>{dateLabel(row.created_at)}</span></div>
                       {row.email_delivery && <p className="mt-2 text-[10px] text-muted">{emailLabel(row.email_delivery.status)} · {row.email_delivery.attempt_count || 0} tentative(s)</p>}
                       {row.commerce_customer_name && <p className="mt-2 flex items-center gap-1.5 text-[11px] text-muted"><UserRound size={12} /> Fiche client : {row.commerce_customer_name}</p>}
@@ -427,12 +429,48 @@ export default function CommerceAssistantRequestsPage() {
                     <p className="mt-2 text-[11px] leading-5 text-muted">La validation est définitive : un code déjà utilisé ne pourra pas être validé une seconde fois.</p>
                   </section>}
 
+                  {selected.assistant_name?.toLocaleLowerCase("fr").includes("after school party") && <section className="mt-5 rounded-xl border border-border p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <h3 className="text-sm font-semibold">Code d’accès à l’événement</h3>
+                        <p className="mt-1 text-xs leading-5 text-muted">Un code unique par réservation. Pour un achat groupé, le code représente toutes les places de cette demande.</p>
+                      </div>
+                      {selected.access_validated_at
+                        ? <span className="rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800">Entrée validée</span>
+                        : <span className="rounded-full border border-border px-2.5 py-1 text-xs font-medium text-muted">En attente</span>}
+                    </div>
+                    <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                      <input
+                        value={accessCodeInput}
+                        onChange={event => setAccessCodeInput(event.target.value.toUpperCase())}
+                        disabled={Boolean(selected.access_validated_at) || savingAccessCode}
+                        maxLength={32}
+                        placeholder="Saisir le code unique (4 à 32 caractères)"
+                        aria-label="Code d’accès unique"
+                        className="min-w-0 flex-1 rounded-xl border border-border bg-background px-3 py-2.5 text-sm font-semibold tracking-wider text-foreground outline-none placeholder:font-normal placeholder:tracking-normal"
+                      />
+                      <button type="button" onClick={() => void saveAccessCode()} disabled={savingAccessCode || Boolean(selected.access_validated_at) || accessCodeInput.trim().length < 4} className="inline-flex items-center justify-center gap-2 rounded-xl border border-border px-4 py-2.5 text-xs font-semibold hover:bg-surface-secondary disabled:cursor-not-allowed disabled:opacity-50">
+                        {savingAccessCode ? <LoaderCircle size={14} className="animate-spin" /> : null} Enregistrer le code
+                      </button>
+                    </div>
+                    {selected.access_code && <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-surface-secondary px-3 py-2.5">
+                      <div><p className="text-[10px] font-medium uppercase tracking-wider text-muted">Code enregistré</p><p className="mt-0.5 text-base font-bold tracking-[0.16em]">{selected.access_code}</p></div>
+                      {selected.access_validated_at
+                        ? <p className="text-xs font-medium text-emerald-700">Validé le {dateLabel(selected.access_validated_at)}</p>
+                        : <button type="button" onClick={() => void validateEntry()} disabled={validatingEntry} className="inline-flex items-center justify-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background hover:opacity-90 disabled:opacity-50">
+                            {validatingEntry ? <LoaderCircle size={14} className="animate-spin" /> : null} Valider l’entrée
+                          </button>}
+                    </div>}
+                    <p className="mt-2 text-[11px] leading-5 text-muted">La validation est définitive : un code déjà utilisé ne pourra pas être validé une seconde fois.</p>
+                  </section>}
+
                   <div className="mt-5 grid gap-3 sm:grid-cols-2">
                     <div className="rounded-xl border border-border p-3"><p className="text-[11px] text-muted">Nom du client</p><p className="mt-1 text-sm font-semibold">{selected.customer_name}</p></div>
                     <div className="rounded-xl border border-border p-3"><p className="text-[11px] text-muted">Téléphone</p><a href={`tel:${selected.customer_phone}`} className="mt-1 block text-sm font-semibold underline">{selected.customer_phone}</a></div>
                     {selected.customer_email && <div className="rounded-xl border border-border p-3 sm:col-span-2"><p className="text-[11px] text-muted">E-mail</p><p className="mt-1 text-sm font-semibold">{selected.customer_email}</p></div>}
                     {selected.commerce_customer_name && <div className="rounded-xl border border-border p-3 sm:col-span-2"><p className="text-[11px] text-muted">Fiche client Commerce</p><p className="mt-1 text-sm font-semibold">{selected.commerce_customer_name}</p><p className="mt-1 text-[10px] text-muted">Cette demande est rattachée à cette fiche client unique.</p></div>}
                   </div>
+                  <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl bg-surface-secondary p-3 text-xs"><Mail size={15} /><span className="font-medium">{emailLabel(selected.email_delivery?.status)}</span>{selected.email_delivery?.attempt_count ? <span className="text-muted">· {selected.email_delivery.attempt_count} tentative(s)</span> : null}</div>
                   <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl bg-surface-secondary p-3 text-xs"><Mail size={15} /><span className="font-medium">{emailLabel(selected.email_delivery?.status)}</span>{selected.email_delivery?.attempt_count ? <span className="text-muted">· {selected.email_delivery.attempt_count} tentative(s)</span> : null}</div>
                   <div className="mt-4 rounded-xl border border-border p-4"><p className="text-xs font-semibold">Résumé</p><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-muted">{selected.summary}</p></div>
                   {selected.customer_details && Object.keys(selected.customer_details).length > 0 && <div className="mt-4 rounded-xl border border-border p-4"><p className="text-xs font-semibold">Informations complémentaires</p><dl className="mt-3 grid gap-3 sm:grid-cols-2">{Object.entries(selected.customer_details).map(([key, value]) => <div key={key}><dt className="text-[11px] text-muted">{key}</dt><dd className="mt-0.5 whitespace-pre-wrap text-sm font-medium">{String(value)}</dd></div>)}</dl></div>}
