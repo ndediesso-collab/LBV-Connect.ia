@@ -412,7 +412,7 @@ export default function AssistantWorkspacePage() {
                 ? `${pushStatus.device_count} appareil(s) enregistré(s) pour ce compte.`
                 : "Enregistre cet appareil pour recevoir les alertes ORIA, même lorsque le site n’est pas ouvert."}
             </p>
-            {!pushStatus.ready && <p className="mt-2 text-xs leading-5 text-amber-700">Le service Push du serveur doit être activé pour terminer l'inscription.</p>}
+            {!pushStatus.ready && <p className="mt-2 text-xs leading-5 text-amber-700">Le service Push du serveur doit être activé pour terminer l&apos;inscription.</p>}
             {pushError && <p role="alert" className="mt-2 text-xs leading-5 text-red-600">{pushError}</p>}
             {pushNotice && <p role="status" className="mt-2 text-xs leading-5 text-emerald-700">{pushNotice}</p>}
             <div className="mt-3 flex flex-wrap gap-2">
