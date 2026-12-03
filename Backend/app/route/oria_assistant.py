@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from io import BytesIO
 from datetime import date
 from decimal import Decimal
@@ -48,6 +49,7 @@ from app.services.oria_assistant_customer_service import (
     get_owner_conversation,
     link_ticket_order_customer,
     list_owner_conversations,
+    register_visitor_push_subscription,
     send_owner_message,
     set_owner_takeover,
 )
@@ -141,6 +143,17 @@ class AssistantOwnerMessagePayload(BaseModel):
 class AssistantOwnerTakeoverPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
     active: bool
+
+
+class VisitorPushSubscriptionKeys(BaseModel):
+    p256dh: str = Field(min_length=40, max_length=300)
+    auth: str = Field(min_length=10, max_length=300)
+
+
+class VisitorPushSubscriptionPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    endpoint: str = Field(min_length=20, max_length=2048, pattern=r"^https://")
+    keys: VisitorPushSubscriptionKeys
 
 
 class AssistantTicketOrderPayload(BaseModel):
@@ -551,6 +564,7 @@ def public_assistant_info(slug: str):
             "slug": assistant["slug"],
             "ticketing_enabled": bool(assistant.get("commerce_business_id")),
             "banner_url": assistant.get("banner_url"),
+            "visitor_push_public_key": os.getenv("ORIA_COLLAB_VAPID_PUBLIC_KEY", "").strip() or None,
         },
     }
 
@@ -596,6 +610,29 @@ def public_get_messages(
         "pending_request": pending_request,
         **conversation_status,
     }
+
+
+@router.post("/public/{slug}/conversations/{conversation_id}/push-subscriptions")
+def public_register_visitor_push_subscription(
+    slug: str,
+    conversation_id: UUID,
+    payload: VisitorPushSubscriptionPayload,
+    visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
+):
+    assistant = get_public_assistant(slug)
+    if not os.getenv("ORIA_COLLAB_VAPID_PUBLIC_KEY", "").strip():
+        raise HTTPException(503, "Les notifications navigateur ne sont pas encore activées sur ce service.")
+    try:
+        result = register_visitor_push_subscription(
+            assistant, str(conversation_id), visitor_token or "",
+            payload.endpoint, payload.keys.p256dh, payload.keys.auth,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("ORIA Assistant visitor push registration failed")
+        raise HTTPException(503, "Impossible d'activer les notifications pour cette conversation.") from exc
+    return {"success": True, **result}
 
 
 @router.get("/public/{slug}/ticketing/events")
