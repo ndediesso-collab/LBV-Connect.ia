@@ -430,7 +430,7 @@ def visitor_messages(assistant_id: str, conversation_id: str, visitor_token: str
     for run in _rows(settled_runs.data):
         _complete_saved_run(run)
     response = (
-        supabase.table("oria_assistant_messages").select("id,role,content,created_at")
+        supabase.table("oria_assistant_messages").select("id,role,content,attachments,created_at")
         .eq("conversation_id", conversation_id).order("created_at", desc=True)
         .limit(100).execute()
     )
