@@ -80,6 +80,16 @@ class ChatHubService:
             if any(s in msg for s in ("collab_edit_not_owner_or_ai_message",
                                   "collab_edit_attachment_message", "collab_edit_ai_prompt_forbidden")):
                 raise HTTPException(403, "Ce message ne peut pas etre modifie.") from exc
+            if "collab_group_delete_forbidden" in msg or "collab_message_delete_forbidden" in msg:
+                raise HTTPException(403, "Suppression réservée à l'auteur du message ou au propriétaire.") from exc
+            if "collab_group_delete_not_found" in msg or "collab_message_delete_not_found" in msg:
+                raise HTTPException(404, "Groupe ou message introuvable.") from exc
+            if "collab_group_deleted" in msg:
+                raise HTTPException(404, "Ce groupe a été supprimé.") from exc
+            if "collab_message_delete_ai_forbidden" in msg:
+                raise HTTPException(403, "Les réponses IA et les demandes facturées ne peuvent pas être supprimées.") from exc
+            if "collab_group_delete_invalid_input" in msg or "collab_message_delete_invalid_input" in msg:
+                raise HTTPException(422, "Sélection de suppression invalide (1 à 50 messages).") from exc
             if any(s in msg for s in ("forbidden", "unauthorized", "not_participant")):
                 raise HTTPException(404, "Conversation inaccessible.") from exc
             if any(s in msg for s in ("inactive", "pack_inactive", "capacity_exceeded")):
@@ -97,13 +107,27 @@ class ChatHubService:
         else:
             general = {"workspace_id": uuid(space), "group_id": None}
         groups = self._rpc("oria_collab_workspace_groups_v3", actor, space)
+        group_rows = groups.get("groups", [])
+        try:
+            persisted_groups = (self.db.table("oria_collab_groups")
+                .select("id,deleted_at").eq("workspace_id", uuid(space)).execute().data or [])
+            deleted_ids = {str(row.get("id")) for row in persisted_groups if row.get("deleted_at")}
+            group_rows = [row for row in group_rows if str(row.get("id")) not in deleted_ids]
+        except Exception as exc:
+            # P9 est une migration optionnelle avant son déploiement.
+            if "deleted_at" not in str(exc).lower():
+                raise HTTPException(503, "Liste des groupes indisponible.") from exc
         profiles = self._rpc("oria_collab_workspace_profiles_v3", actor, space)
         privates = {"conversations": []}
         directs = {"threads": []}
         notices = self._rpc("oria_collab_chat_notifications_v1", actor, space, p_limit=30)
+        visible_ids = {str(row.get("id")) for row in group_rows if row.get("id")}
+        general_id = general.get("group_id")
+        if general_id and str(general_id) not in visible_ids:
+            general_id = next((row.get("id") for row in group_rows if not row.get("archived")), None)
         return {"success": True, "workspace_id": uuid(space), "context": context,
-                "general_group_id": general.get("group_id"),
-                "groups": groups.get("groups", []), "profiles": profiles.get("profiles", []),
+                "general_group_id": general_id,
+                "groups": group_rows, "profiles": profiles.get("profiles", []),
                 "privates": privates.get("conversations", []), "directs": directs.get("threads", []),
                 "unread": notices.get("unread", 0)}
 
@@ -113,21 +137,58 @@ class ChatHubService:
                            p_limit=limit)
         if result.get("group_id") != uuid(group):
             raise HTTPException(503, "Historique de salon incohérent.")
-        # La RPC a valide l'identite/adhesion. Enrichit les messages avec edited_at
-        # sans exposer d'autre groupe. Ancienne migration: lecture toujours possible.
+        # Vérifie le soft-delete de P9 après l'autorisation RPC de la salle.
+        try:
+            group_rows = (self.db.table("oria_collab_groups")
+                .select("id,deleted_at").eq("id", uuid(group))
+                .eq("workspace_id", uuid(space)).limit(1).execute().data or [])
+            if not group_rows or group_rows[0].get("deleted_at"):
+                raise HTTPException(404, "Groupe supprimé ou introuvable.")
+        except HTTPException:
+            raise
+        except Exception as exc:
+            if "deleted_at" not in str(exc).lower():
+                raise HTTPException(503, "Vérification du groupe indisponible.") from exc
+
+        # Enrichit les messages avec les métadonnées de P7/P9 sans exposer d'autre groupe.
         rows = result.get("messages") or []
         if rows:
             try:
                 ids = [r["id"] for r in rows if isinstance(r, dict) and r.get("id")]
                 if ids:
                     stamps = (self.db.table("oria_collab_group_messages")
-                              .select("id,edited_at").eq("group_id",uuid(group))
+                              .select("id,edited_at,deleted_at").eq("group_id",uuid(group))
                               .in_("id",ids).execute().data or [])
-                    mapping = {r["id"]:r.get("edited_at") for r in stamps}
+                    mapping = {r["id"]:r for r in stamps}
                     for row in rows:
-                        if isinstance(row,dict): row["edited_at"] = mapping.get(row.get("id"))
+                        if isinstance(row,dict):
+                            meta = mapping.get(row.get("id"), {})
+                            row["edited_at"] = meta.get("edited_at")
+                            if meta.get("deleted_at"):
+                                row["content"] = "Ce message a été supprimé."
+                                row["deleted_at"] = meta.get("deleted_at")
             except Exception:
-                pass  # Lecture des messages possible meme avant migration SQL P7.
+                pass  # Lecture sans enrichissement si les migrations de métadonnées ne sont pas installées.
+        return result
+
+    def delete_group(self, actor: str, space: str, group: str) -> dict:
+        result = self._rpc("oria_collab_chat_group_delete_v1", actor, space,
+                           p_group_id=uuid(group))
+        if result.get("group_id") != uuid(group):
+            raise HTTPException(503, "Confirmation de suppression du groupe incohérente.")
+        return result
+
+    def delete_messages(self, actor: str, space: str, group: str,
+                        message_ids: list[str]) -> dict:
+        if not isinstance(message_ids, list) or not 1 <= len(message_ids) <= 50:
+            raise HTTPException(422, "Sélectionnez de 1 à 50 messages.")
+        clean_ids = [uuid(item) for item in message_ids]
+        if len(set(clean_ids)) != len(clean_ids):
+            raise HTTPException(422, "La sélection contient des doublons.")
+        result = self._rpc("oria_collab_chat_group_messages_delete_v1", actor, space,
+                           p_group_id=uuid(group), p_message_ids=clean_ids)
+        if result.get("group_id") != uuid(group):
+            raise HTTPException(503, "Confirmation de suppression des messages incohérente.")
         return result
 
     def edit_human(self, actor: str, space: str, group: str,
@@ -161,6 +222,8 @@ class ChatHubService:
         room_id = uuid(room)
         request_id = uuid(client_message_id)
         if room_type == "group":
+            # Refuse tout nouvel envoi même si l'ancienne RPC ne connaît pas P9.
+            self.group_read(actor, space, room_id, None, 1)
             name, field = "oria_collab_chat_group_send_v1", "p_group_id"
         elif room_type == "direct":
             name, field = "oria_collab_chat_direct_send_v1", "p_thread_id"
@@ -179,13 +242,39 @@ class ChatHubService:
         return self._rpc("oria_collab_chat_notifications_read_v1",actor,space)
 
     def files(self, actor: str, space: str, room_type: str, room: str) -> dict:
+        if room_type == "group":
+            self.group_read(actor, space, room, None, 1)
         result = self._rpc("oria_collab_chat_files_v1",actor,space,
                            p_room_type=room_type,p_room_id=uuid(room))
         if result.get("room_id") != uuid(room):
             raise HTTPException(503, "Pièces jointes hors de cet espace.")
+        if room_type == "group":
+            file_rows = result.get("files") or []
+            ids = [str(row.get("id") or row.get("file_id")) for row in file_rows
+                   if isinstance(row, dict) and (row.get("id") or row.get("file_id"))]
+            if ids:
+                try:
+                    deleted = (self.db.table("oria_collab_chat_files")
+                        .select("id,deleted_at").in_("id", ids).execute().data or [])
+                    hidden = {str(row.get("id")) for row in deleted if row.get("deleted_at")}
+                    result["files"] = [row for row in file_rows
+                        if str(row.get("id") or row.get("file_id")) not in hidden]
+                except Exception as exc:
+                    if "deleted_at" not in str(exc).lower():
+                        raise HTTPException(503, "Galerie des fichiers indisponible.") from exc
         return result
 
     def file_url(self, actor: str, space: str, file_id: str) -> dict:
+        try:
+            rows = (self.db.table("oria_collab_chat_files")
+                .select("id,deleted_at").eq("id", uuid(file_id)).limit(1).execute().data or [])
+            if rows and rows[0].get("deleted_at"):
+                raise HTTPException(404, "Cette pièce jointe a été supprimée.")
+        except HTTPException:
+            raise
+        except Exception as exc:
+            if "deleted_at" not in str(exc).lower():
+                raise HTTPException(503, "Vérification du fichier indisponible.") from exc
         result = self._rpc("oria_collab_chat_file_access_v1",actor,space,p_file_id=uuid(file_id))
         if result.get("file_id") != uuid(file_id):
             raise HTTPException(503, "Pièce jointe incohérente.")
