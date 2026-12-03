@@ -5,7 +5,7 @@ import { OriaRichMessage } from "@/components/oria-chat/OriaRichMessage";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
-  ArrowUp, Building2, CarFront, Check, Hotel, LoaderCircle,
+  ArrowUp, Building2, CarFront, Check, Copy, Hotel, LoaderCircle,
   LockKeyhole, MessageCircle, RefreshCw, Store,
 } from "lucide-react";
 
@@ -82,6 +82,7 @@ export default function PublicAssistantPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [pendingRequest, setPendingRequest] = useState<PendingRequest | null>(null);
   const [confirmingRequest, setConfirmingRequest] = useState(false);
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [visitor, setVisitor] = useState<VisitorSession | null>(null);
   const [draft, setDraft] = useState("");
   const [loading, setLoading] = useState(true);
@@ -228,6 +229,18 @@ export default function PublicAssistantPage() {
   const submit = (event: FormEvent) => {
     event.preventDefault();
     void sendMessage(draft);
+  };
+
+  const copyMessage = async (message: Message) => {
+    try {
+      await navigator.clipboard.writeText(message.content);
+      setCopiedMessageId(message.id);
+      window.setTimeout(() => {
+        setCopiedMessageId((current) => current === message.id ? null : current);
+      }, 1800);
+    } catch {
+      setError("La copie du message n'a pas pu être effectuée. Vérifiez les autorisations de votre navigateur.");
+    }
   };
 
   const confirmPendingRequest = async () => {
@@ -479,6 +492,12 @@ export default function PublicAssistantPage() {
                       <div className="oria-message-content">
                         <div className="oria-message-meta">{message.role === "user" ? "Vous · à l'instant" : `${assistant.name} · à l'instant`}</div>
                         <div className="oria-bubble oria-bubble-markdown"><OriaRichMessage content={message.content} language="fr" /></div>
+                        <div className="mt-1 flex justify-end">
+                          <button type="button" onClick={() => void copyMessage(message)} className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-900" aria-label={copiedMessageId === message.id ? "Message copié" : "Copier le message"} title="Copier le message">
+                            {copiedMessageId === message.id ? <Check size={12} /> : <Copy size={12} />}
+                            {copiedMessageId === message.id ? "Copié" : "Copier"}
+                          </button>
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -494,6 +513,7 @@ export default function PublicAssistantPage() {
                         {Object.entries(pendingRequest.details || {}).map(([key, value]) => <p key={key}><strong>{key} :</strong> {value}</p>)}
                       </div>
                       <p className="mt-3 text-xs leading-5 text-neutral-600">En cliquant sur le bouton ci-dessous, vous autorisez la communication de ces informations à l&apos;entreprise afin qu&apos;elle puisse vous recontacter. ORIA ne réalise pas l&apos;opération demandée.</p>
+                      <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950"><strong>Important :</strong> votre ticket ou votre reçu ne sera pas généré ni livré automatiquement. Le marchand doit d&apos;abord vérifier et valider votre demande ou votre paiement. Vous serez informé dans cette boutique dès que le document sera publié et prêt à être consulté ou téléchargé.</p>
                       <div className="mt-4 flex flex-wrap gap-2">
                         <button type="button" onClick={() => void confirmPendingRequest()} disabled={confirmingRequest} className="rounded-xl bg-neutral-900 px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-50">{confirmingRequest ? "Traitement…" : "Transmettre"}</button>
                         <button type="button" onClick={() => void cancelPendingRequest()} disabled={confirmingRequest} className="rounded-xl border border-neutral-300 px-4 py-2.5 text-xs font-semibold text-neutral-700 disabled:opacity-50">Ne pas transmettre</button>
@@ -529,7 +549,7 @@ export default function PublicAssistantPage() {
                       event.currentTarget.style.height = `${Math.min(event.currentTarget.scrollHeight, 130)}px`;
                     }}
                     onKeyDown={(event) => {
-                      if (event.key === "Enter" && !event.shiftKey) {
+                      if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
                         event.preventDefault();
                         event.currentTarget.form?.requestSubmit();
                       }
@@ -545,7 +565,7 @@ export default function PublicAssistantPage() {
                   </button>
                 </form>
                 <div className="oria-composer-hint">
-                  <span>{pendingRequest ? "Confirmez ou annulez la demande ci-dessus." : "Entrée pour envoyer · Maj + Entrée pour une nouvelle ligne"}</span>
+                  <span>{pendingRequest ? "Confirmez ou annulez la demande ci-dessus." : "Entrée pour revenir à la ligne · Ctrl + Entrée pour envoyer"}</span>
                   <span className="oria-privacy"><LockKeyhole size={11} /> Session temporaire</span>
                 </div>
               </div>
