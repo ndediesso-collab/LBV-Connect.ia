@@ -566,22 +566,28 @@ begin
        and s.visitor_token_sha256 = p_visitor_token_sha256
      for update;
 
-    if not found then
-        raise exception 'Recovery verification failed' using errcode = 'P0002';
-    end if;
+    if found then
+        if v_new_session.customer_id <> v_customer.id then
+            v_old_customer_id := v_new_session.customer_id;
+        end if;
 
-    if v_new_session.customer_id <> v_customer.id then
-        v_old_customer_id := v_new_session.customer_id;
+        update public.oria_commerce_assistant_customer_sessions
+           set customer_id = v_customer.id,
+               last_seen_at = now(),
+               identity_recovered_at = now(),
+               identity_recovery_method = 'known_device_code'
+         where business_id = v_assistant.commerce_business_id
+           and assistant_id = p_assistant_id
+           and visitor_token_sha256 = p_visitor_token_sha256;
+    else
+        -- The first visit on a new browser may not have created a CRM session yet.
+        insert into public.oria_commerce_assistant_customer_sessions
+            (business_id, assistant_id, visitor_token_sha256, customer_id,
+             identity_recovered_at, identity_recovery_method)
+        values
+            (v_assistant.commerce_business_id, p_assistant_id, p_visitor_token_sha256,
+             v_customer.id, now(), 'known_device_code');
     end if;
-
-    update public.oria_commerce_assistant_customer_sessions
-       set customer_id = v_customer.id,
-           last_seen_at = now(),
-           identity_recovered_at = now(),
-           identity_recovery_method = 'known_device_code'
-     where business_id = v_assistant.commerce_business_id
-       and assistant_id = p_assistant_id
-       and visitor_token_sha256 = p_visitor_token_sha256;
 
     update public.oria_assistant_conversations
        set visitor_token_hash = p_visitor_token_sha256
