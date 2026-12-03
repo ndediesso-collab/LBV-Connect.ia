@@ -827,7 +827,6 @@ begin
         payment_status='payment_submitted',
         payer_name=btrim(p_payer_name),
         payer_phone=btrim(p_payer_phone),
-        payment_reference=null,
         payment_submitted_at=now(),
         expires_at=now()+interval '24 hours',
         updated_at=now()
@@ -1081,8 +1080,10 @@ begin
                    count(*) as row_count,
                    count(*) filter(where identity_count>0) as identified_count,
                    count(*) filter(where identity_count=0 and source_channel='whatsapp') as unlinked_whatsapp_count,
-                   max(id) filter(where identity_count>0) as canonical_id,
-                   max(id) filter(where identity_count=0 and source_channel='whatsapp') as duplicate_id,
+                   (array_agg(id order by case when identity_count>0 then 0 else 1 end,created_at,id)
+                      filter(where identity_count>0))[1] as canonical_id,
+                   (array_agg(id order by created_at,id)
+                      filter(where identity_count=0 and source_channel='whatsapp'))[1] as duplicate_id,
                    max(created_at)-min(created_at) as age_gap
               from identity_counts
              group by business_id,lower(regexp_replace(btrim(display_name),'[[:space:]]+',' ','g'))
