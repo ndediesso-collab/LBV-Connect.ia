@@ -120,7 +120,6 @@ class OriaAssistantBannerService:
     ) -> dict[str, Any]:
         owner = str(UUID(str(owner_user_id)))
         assistant_id = str(UUID(str(assistant_id)))
-        self._validate_image(content, content_type)
         _, extension = self._validate_image(content, content_type)
         assistant = self._get_owned_assistant(owner, assistant_id)
         old_path = str(assistant.get("banner_storage_path") or "") or None
