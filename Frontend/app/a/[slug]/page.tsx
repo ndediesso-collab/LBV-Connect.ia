@@ -436,13 +436,13 @@ export default function PublicAssistantPage() {
           body: JSON.stringify({ ...orderInput, request_id: ticketOrderRequestRef.current.requestId }),
         },
       );
-      ticketOrderRequestRef.current = null;
       setTicketingNotice("Votre commande est enregistrée. Suivez les instructions de paiement ci-dessous ; le marchand doit confirmer l'encaissement avant l'émission des billets.");
       setTicketBuyerName("");
       setTicketBuyerPhone("");
       setTicketBuyerEmail("");
       await loadTicketingData(visitor);
       if (!created.order) throw new PublicApiError("La commande n'a pas pu être récupérée.", 503);
+      ticketOrderRequestRef.current = null;
     } catch (err) {
       setTicketingError(err instanceof PublicApiError ? err.message : "La commande n'a pas pu être enregistrée. Vérifiez votre connexion puis réessayez.");
     } finally {
@@ -462,7 +462,7 @@ export default function PublicAssistantPage() {
         {
           method: "POST",
           headers: { "x-oria-visitor-token": visitor.visitor_token },
-          body: JSON.stringify({ payment_reference: reference, payer_phone: order.buyer_phone || null }),
+          body: JSON.stringify({ payment_reference: reference, payer_phone: null }),
         },
       );
       setPaymentReferenceDrafts(current => ({ ...current, [order.order_id]: "" }));
@@ -959,6 +959,13 @@ export default function PublicAssistantPage() {
                                   <p className="mt-1 text-[10px] font-semibold text-neutral-600">{order.payment_status === "paid" ? "Paiement validé" : order.payment_status === "payment_submitted" ? "Référence transmise · vérification en cours" : order.payment_status === "rejected" ? "Paiement refusé" : order.payment_status === "expired" ? "Réservation expirée" : order.payment_status === "cancelled" ? "Commande annulée" : "En attente de paiement"}</p>
                                 </div>
                               </div>
+                              {(order.payment_status === "pending_payment" || order.payment_status === "rejected") && (
+                                <div className="mt-3 rounded-xl bg-neutral-50 p-3 text-[11px] leading-5 text-neutral-600">
+                                  <strong className="text-neutral-900">À régler :</strong>{" "}
+                                  {order.payment_method === "airtel_money" ? "Airtel Money · " + (order.airtel_money_number || "numéro non configuré") : "Moov Money · " + (order.moov_money_number || "numéro non configuré")}
+                                  {order.payment_instructions && <p className="mt-1 whitespace-pre-wrap">{order.payment_instructions}</p>}
+                                </div>
+                              )}
                               {order.payment_status === "paid" && !order.document && <p className="mt-3 rounded-xl bg-neutral-50 p-3 text-[11px] leading-5 text-neutral-600">Paiement confirmé. La livraison du PDF dans cette conversation est en cours de synchronisation ; actualisez dans quelques instants.</p>}
                               {order.document && <p className="mt-3 text-[11px] text-neutral-600">Le PDF du billet est disponible dans l'historique de cette conversation, ci-dessous ou plus haut.</p>}
                               {(order.payment_status === "pending_payment" || order.payment_status === "rejected") && (
