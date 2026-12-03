@@ -10,6 +10,7 @@ on:
       - "chantier/oria-assistant-crm-inbox-c6"
       - "chantier/oria-assistant-identity-recovery-c7"
       - "chantier/oria-assistant-identity-email-recovery-c8"
+      - "main"
   pull_request:
     branches:
       - "chantier/oria-commerce"
