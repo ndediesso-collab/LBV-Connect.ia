@@ -94,6 +94,9 @@ def verify_recovery_challenge(
             raise HTTPException(401, "Le code de récupération est invalide ou expiré.") from exc
         raise HTTPException(503, "Impossible de vérifier ce code pour le moment.") from exc
 
+    if result.get("success") is not True:
+        raise HTTPException(401, "Le code de récupération est invalide ou expiré.")
+
     return {
         "success": True,
         "customer_id": result.get("customer_id"),
