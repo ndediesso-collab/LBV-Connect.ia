@@ -197,7 +197,7 @@ class OriaCommerceTicketingService:
         phone = str(payer_phone or "").strip()
         if not 2 <= len(name) <= 160:
             raise CommerceError(422, "Saisis le nom du titulaire du compte Mobile Money.")
-        if not re.fullmatch(r"\\+[1-9][0-9]{7,14}", phone):
+        if not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
             raise CommerceError(422, "Saisis le numéro international du compte ayant effectué le paiement.")
         return self._object("oria_commerce_public_order_submit_payment_v2", {
             "p_access_token_sha256": _hash_token(access_token),
@@ -292,7 +292,7 @@ class OriaCommerceTicketingService:
         phone = str(payer_phone or "").strip()
         if not 2 <= len(name) <= 160:
             raise CommerceError(422, "Saisis le nom du titulaire du compte Mobile Money.")
-        if not re.fullmatch(r"\\+[1-9][0-9]{7,14}", phone):
+        if not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
             raise CommerceError(422, "Saisis le numéro international du compte ayant effectué le paiement.")
         return self._object("oria_commerce_assistant_ticket_payment_submit_v2", {
             "p_assistant_id": _uuid(assistant_id, "assistant"),
