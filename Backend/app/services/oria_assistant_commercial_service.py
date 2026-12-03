@@ -163,6 +163,226 @@ def _fetch_sales_rows(
     return kept
 
 
+def _parse_timestamp(value: Any) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _fetch_assistant_ticket_orders(
+    owner_user_id: str,
+    assistant: dict[str, Any],
+    start_utc: datetime,
+    end_utc: datetime,
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Fetch ticket orders only for events explicitly linked to this owner's Assistant."""
+    assistant_id = str(assistant.get("id") or "")
+    business_id = str(assistant.get("commerce_business_id") or "")
+    if not assistant_id or not business_id:
+        return [], {}
+
+    try:
+        links_response = (
+            supabase.table("oria_commerce_assistant_event_links")
+            .select("event_id")
+            .eq("assistant_id", assistant_id)
+            .eq("business_id", business_id)
+            .execute()
+        )
+    except Exception as exc:
+        logger.exception("Commercial Assistant event-link query failed")
+        raise HTTPException(503, "Impossible de récupérer les événements reliés à la billetterie.") from exc
+
+    event_ids = list(dict.fromkeys(
+        str(row.get("event_id")) for row in _rows(getattr(links_response, "data", None)) if row.get("event_id")
+    ))
+    if not event_ids:
+        return [], {}
+
+    try:
+        event_response = (
+            supabase.table("oria_commerce_events")
+            .select("id,title,slug,currency")
+            .eq("business_id", business_id)
+            .in_("id", event_ids)
+            .execute()
+        )
+        events = {
+            str(row["id"]): row for row in _rows(getattr(event_response, "data", None)) if row.get("id")
+        }
+    except Exception as exc:
+        logger.exception("Commercial linked Commerce events query failed")
+        raise HTTPException(503, "Impossible de récupérer les événements de la billetterie.") from exc
+
+    orders_by_id: dict[str, dict[str, Any]] = {}
+    # Include orders created during the period and older orders paid during it.
+    # This attributes cash collection to paid_at instead of reservation creation.
+    for field in ("created_at", "paid_at"):
+        offset = 0
+        while True:
+            try:
+                query = (
+                    supabase.table("oria_commerce_ticket_orders")
+                    .select(
+                        "id,business_id,event_id,ticket_type_id,quantity,total_amount,currency,"
+                        "payment_status,payment_method,payer_name,payer_phone,created_at,paid_at,source"
+                    )
+                    .eq("business_id", business_id)
+                    .in_("event_id", event_ids)
+                    .gte(field, start_utc.isoformat())
+                    .lt(field, end_utc.isoformat())
+                    .order("created_at", desc=False)
+                    .order("id", desc=False)
+                    .range(offset, offset + PAGE_SIZE - 1)
+                )
+                response = query.execute()
+            except Exception as exc:
+                logger.exception("Commercial ticket-order query failed (%s)", field)
+                raise HTTPException(503, "Impossible de récupérer les commandes de billetterie.") from exc
+            page = _rows(getattr(response, "data", None))
+            for row in page:
+                if row.get("id"):
+                    orders_by_id[str(row["id"])] = row
+            if len(page) < PAGE_SIZE:
+                break
+            offset += PAGE_SIZE
+
+    orders: list[dict[str, Any]] = []
+    for row in orders_by_id.values():
+        created_at = _parse_timestamp(row.get("created_at"))
+        paid_at = _parse_timestamp(row.get("paid_at"))
+        row["_created_in_period"] = bool(created_at and start_utc <= created_at < end_utc)
+        row["_paid_in_period"] = bool(
+            row.get("payment_status") == "paid" and paid_at and start_utc <= paid_at < end_utc
+        )
+        if not row["_created_in_period"] and not row["_paid_in_period"]:
+            continue
+        row["_event"] = events.get(str(row.get("event_id")), {})
+        orders.append(row)
+    orders.sort(key=lambda item: str(item.get("created_at") or ""))
+    return orders, events
+
+
+def _ticketing_metrics(
+    orders: list[dict[str, Any]],
+    events: dict[str, dict[str, Any]],
+    zone: ZoneInfo,
+) -> tuple[dict[str, Any], dict[str, dict[str, int]]]:
+    by_currency: dict[str, dict[str, Any]] = defaultdict(lambda: {
+        "orders_created": 0,
+        "tickets_reserved": 0,
+        "awaiting_payment_orders": 0,
+        "paid_orders": 0,
+        "tickets_paid": 0,
+        "collected_total": Decimal("0"),
+        "pending_total": Decimal("0"),
+    })
+    event_buckets: dict[str, dict[str, Any]] = {}
+    daily: dict[str, dict[str, int]] = defaultdict(lambda: {"ticket_orders": 0})
+    totals = {
+        "orders_created": 0,
+        "tickets_reserved": 0,
+        "awaiting_payment_orders": 0,
+        "paid_orders": 0,
+        "tickets_paid": 0,
+        "payer_identity_complete_orders": 0,
+        "payer_identity_missing_orders": 0,
+    }
+    reserved_statuses = {"pending_payment", "payment_submitted", "paid"}
+    pending_statuses = {"pending_payment", "payment_submitted"}
+
+    for row in orders:
+        currency = str(row.get("currency") or row.get("_event", {}).get("currency") or "XAF").upper()
+        bucket = by_currency[currency]
+        quantity = max(0, int(_decimal(row.get("quantity"))))
+        amount = _decimal(row.get("total_amount"))
+        status = str(row.get("payment_status") or "")
+        event = row.get("_event") or {}
+        event_key = str(row.get("event_id") or "")
+        event_bucket = event_buckets.setdefault(event_key, {
+            "event_title": str(event.get("title") or "Événement"),
+            "event_slug": str(event.get("slug") or ""),
+            "currency": currency,
+            "orders_created": 0,
+            "tickets_reserved": 0,
+            "awaiting_payment_orders": 0,
+            "paid_orders": 0,
+            "tickets_paid": 0,
+            "collected_total": Decimal("0"),
+            "_daily": {},
+        })
+
+        if row.get("_created_in_period"):
+            totals["orders_created"] += 1
+            bucket["orders_created"] += 1
+            event_bucket["orders_created"] += 1
+            if status in reserved_statuses:
+                totals["tickets_reserved"] += quantity
+                bucket["tickets_reserved"] += quantity
+                event_bucket["tickets_reserved"] += quantity
+            if status in pending_statuses:
+                totals["awaiting_payment_orders"] += 1
+                bucket["awaiting_payment_orders"] += 1
+                bucket["pending_total"] += amount
+                event_bucket["awaiting_payment_orders"] += 1
+            if row.get("payer_name") and row.get("payer_phone"):
+                totals["payer_identity_complete_orders"] += 1
+            else:
+                totals["payer_identity_missing_orders"] += 1
+            created_at = _parse_timestamp(row.get("created_at"))
+            if created_at:
+                day = created_at.astimezone(zone).date().isoformat()
+                daily[day]["ticket_orders"] += 1
+
+        if row.get("_paid_in_period"):
+            totals["paid_orders"] += 1
+            totals["tickets_paid"] += quantity
+            bucket["paid_orders"] += 1
+            bucket["tickets_paid"] += quantity
+            bucket["collected_total"] += amount
+            event_bucket["paid_orders"] += 1
+            event_bucket["tickets_paid"] += quantity
+            event_bucket["collected_total"] += amount
+
+    normalized_currency = {
+        currency: {
+            "orders_created": int(bucket["orders_created"]),
+            "tickets_reserved": int(bucket["tickets_reserved"]),
+            "awaiting_payment_orders": int(bucket["awaiting_payment_orders"]),
+            "paid_orders": int(bucket["paid_orders"]),
+            "tickets_paid": int(bucket["tickets_paid"]),
+            "collected_total": _money(bucket["collected_total"]),
+            "pending_total": _money(bucket["pending_total"]),
+        }
+        for currency, bucket in by_currency.items()
+    }
+    normalized_events = [{
+        "event_title": item["event_title"],
+        "event_slug": item["event_slug"],
+        "currency": item["currency"],
+        "orders_created": item["orders_created"],
+        "tickets_reserved": item["tickets_reserved"],
+        "awaiting_payment_orders": item["awaiting_payment_orders"],
+        "paid_orders": item["paid_orders"],
+        "tickets_paid": item["tickets_paid"],
+        "collected_total": _money(item["collected_total"]),
+    } for item in event_buckets.values()]
+
+    return ({
+        **totals,
+        "events_linked": len(events),
+        "by_currency": normalized_currency,
+        "by_event": normalized_events,
+        "revenue_attribution": "Les recettes sont comptabilisées à la date de confirmation du paiement (paid_at), jamais à la simple création de la réservation.",
+    }, daily)
+
+
 def _fetch_sales_for_requests(
     owner_user_id: str, assistant_id: str, request_ids: list[str],
 ) -> list[dict[str, Any]]:
