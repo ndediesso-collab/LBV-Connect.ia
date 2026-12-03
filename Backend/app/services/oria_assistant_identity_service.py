@@ -149,8 +149,8 @@ def _send_email_recovery_code(email: str, code: str) -> None:
         "<p>ORIA Assistant</p></div>"
     )
     text_content = (
-        "Récupération de votre fiche client ORIA\\n\\n"
-        f"Votre code : {code}\\n\\n"
+        "Récupération de votre fiche client ORIA\n\n"
+        f"Votre code : {code}\n\n"
         "Il expire dans 10 minutes et ne peut être utilisé qu'une seule fois. "
         "Ne le communiquez à personne. Si vous n'avez pas demandé cette récupération, ignorez ce message."
     )
