@@ -35,8 +35,43 @@ type CurrencyBucket = {
   average_won_quoted: string | null;
   average_won_collected: string | null;
 };
+type TicketingCurrencyBucket = {
+  orders_created: number;
+  tickets_reserved: number;
+  awaiting_payment_orders: number;
+  paid_orders: number;
+  tickets_paid: number;
+  collected_total: string;
+  pending_total: string;
+};
+
+type TicketingEventBucket = {
+  event_title: string;
+  event_slug: string;
+  currency: string;
+  orders_created: number;
+  tickets_reserved: number;
+  awaiting_payment_orders: number;
+  paid_orders: number;
+  tickets_paid: number;
+  collected_total: string;
+};
+
 type CommercialSummary = {
   period: { start: string; end: string; timezone: string };
+  ticketing: {
+    events_linked: number;
+    orders_created: number;
+    tickets_reserved: number;
+    awaiting_payment_orders: number;
+    paid_orders: number;
+    tickets_paid: number;
+    payer_identity_complete_orders: number;
+    payer_identity_missing_orders: number;
+    by_currency: Record<string, TicketingCurrencyBucket>;
+    by_event: TicketingEventBucket[];
+    revenue_attribution: string;
+  };
   activity: {
     conversations_initiated: number;
     completed_ai_responses: number;
@@ -79,7 +114,7 @@ type CommercialSummary = {
     api_cost_available_runs: number;
     api_cost_missing_runs: number;
   };
-  trends: Array<{ date: string; conversations: number; confirmed_requests: number }>;
+  trends: Array<{ date: string; conversations: number; confirmed_requests: number; ticket_orders: number }>;
   comparison?: {
     previous_period: { start: string; end: string };
     metrics: Record<string, { current: number; previous: number; absolute_change: number; percentage_change: number | null }>;
@@ -635,6 +670,91 @@ export default function AssistantCommercialDashboardPage() {
                 {summary.leads.by_type.length ? <ReactECharts option={requestTypeOptions} style={{ height: 280, width: "100%" }} notMerge lazyUpdate /> : <div className="grid h-[280px] place-items-center text-sm text-muted">Pas encore de type de demande exploitable.</div>}
                 <div className="border-t border-border pt-3"><p className="text-xs font-medium text-muted">Thèmes récurrents observés</p><div className="mt-2 flex flex-wrap gap-2">{summary.leads.themes.slice(0, 10).map((item) => <span key={item.theme} className="rounded-full border border-border px-2.5 py-1 text-[11px] text-muted-strong">{item.theme} <strong className="ml-1 tabular-nums">{item.mentions}</strong></span>)}{summary.leads.themes.length === 0 && <span className="text-xs text-muted">Aucun thème récurrent.</span>}</div></div>
               </div>
+            </section>
+
+            <section className="rounded-2xl border border-border bg-surface p-4 sm:p-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold">Billetterie ORIA Commerce</h2>
+                  <p className="mt-1 text-xs text-muted">Commandes des événements explicitement associés à cet assistant. Les recettes sont comptées uniquement à la confirmation du paiement.</p>
+                </div>
+                <span className="rounded-full border border-border px-2.5 py-1 text-[10px] text-muted">{numberLabel(summary.ticketing.events_linked)} événement(s) relié(s)</span>
+              </div>
+              <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                <div className="rounded-xl bg-surface-secondary p-3">
+                  <p className="text-[10px] text-muted">Réservations créées</p>
+                  <p className="mt-1 text-xl font-semibold tabular-nums">{numberLabel(summary.ticketing.orders_created)}</p>
+                </div>
+                <div className="rounded-xl bg-surface-secondary p-3">
+                  <p className="text-[10px] text-muted">Billets réservés</p>
+                  <p className="mt-1 text-xl font-semibold tabular-nums">{numberLabel(summary.ticketing.tickets_reserved)}</p>
+                </div>
+                <div className="rounded-xl bg-surface-secondary p-3">
+                  <p className="text-[10px] text-muted">Commandes payées</p>
+                  <p className="mt-1 text-xl font-semibold tabular-nums">{numberLabel(summary.ticketing.paid_orders)}</p>
+                </div>
+                <div className="rounded-xl bg-surface-secondary p-3">
+                  <p className="text-[10px] text-muted">Billets effectivement vendus</p>
+                  <p className="mt-1 text-xl font-semibold tabular-nums">{numberLabel(summary.ticketing.tickets_paid)}</p>
+                </div>
+              </div>
+
+              {Object.keys(summary.ticketing.by_currency || {}).length > 0 ? (
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  {Object.entries(summary.ticketing.by_currency).map(([currency, bucket]) => (
+                    <div key={currency} className="rounded-xl border border-border p-4">
+                      <p className="text-xs font-semibold">{currency} · Billetterie</p>
+                      <p className="mt-3 text-[10px] text-muted">Recettes confirmées</p>
+                      <p className="mt-1 text-2xl font-semibold tracking-tight tabular-nums">{amountLabel(bucket.collected_total, currency)}</p>
+                      <div className="mt-3 grid grid-cols-2 gap-3 border-t border-border pt-3">
+                        <div>
+                          <p className="text-[10px] text-muted">En attente de paiement</p>
+                          <p className="mt-1 text-sm font-semibold tabular-nums">{amountLabel(bucket.pending_total, currency)}</p>
+                          <p className="text-[10px] text-muted">{numberLabel(bucket.awaiting_payment_orders)} commande(s)</p>
+                        </div>
+                        <div>
+                          <p className="text-[10px] text-muted">Billets payés</p>
+                          <p className="mt-1 text-sm font-semibold tabular-nums">{numberLabel(bucket.tickets_paid)}</p>
+                          <p className="text-[10px] text-muted">{numberLabel(bucket.paid_orders)} commande(s)</p>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="mt-4 rounded-xl bg-surface-secondary p-4 text-xs text-muted">
+                  Aucune commande de billetterie liée à cet assistant sur cette période. Les événements Commerce indépendants ne sont pas inclus dans ce bilan Assistant.
+                </p>
+              )}
+
+              {summary.ticketing.by_event.length > 0 && (
+                <div className="mt-4 overflow-x-auto rounded-xl border border-border">
+                  <table className="w-full min-w-[560px] text-left text-xs">
+                    <thead className="bg-surface-secondary text-muted">
+                      <tr>
+                        <th className="px-3 py-2.5 font-medium">Événement</th>
+                        <th className="px-3 py-2.5 text-right font-medium">Réservations</th>
+                        <th className="px-3 py-2.5 text-right font-medium">Billets payés</th>
+                        <th className="px-3 py-2.5 text-right font-medium">Recettes confirmées</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {summary.ticketing.by_event.map((item) => (
+                        <tr key={item.event_slug || item.event_title} className="border-t border-border">
+                          <td className="px-3 py-3 font-semibold">{item.event_title}</td>
+                          <td className="px-3 py-3 text-right tabular-nums">{numberLabel(item.orders_created)}</td>
+                          <td className="px-3 py-3 text-right tabular-nums">{numberLabel(item.tickets_paid)}</td>
+                          <td className="px-3 py-3 text-right font-semibold tabular-nums">{amountLabel(item.collected_total, item.currency)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <p className="mt-3 text-[10px] leading-4 text-muted">{summary.ticketing.revenue_attribution}</p>
+              <p className="mt-1 text-[10px] leading-4 text-muted">
+                Coordonnées Mobile Money complètes pour {numberLabel(summary.ticketing.payer_identity_complete_orders)} réservation(s) ; incomplètes pour {numberLabel(summary.ticketing.payer_identity_missing_orders)}. Aucun nom ou numéro de payeur n'est transmis dans les indicateurs agrégés.
+              </p>
             </section>
 
             <section className="grid gap-4 lg:grid-cols-2">
