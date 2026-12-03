@@ -251,6 +251,23 @@ begin
        and src.identity_type=dst.identity_type
        and src.value_normalized=dst.value_normalized;
 
+    -- Keep only one primary identity per customer and identity type.
+    -- When merging web and WhatsApp copies of the same phone, the canonical
+    -- customer's existing primary phone wins; the incoming channel identity
+    -- is retained as a secondary identity.
+    update public.oria_commerce_customer_identities src
+       set is_primary=false,updated_at=now()
+     where src.business_id=p_business_id
+       and src.customer_id=p_source_customer_id
+       and src.is_primary=true
+       and exists (
+           select 1 from public.oria_commerce_customer_identities dst
+            where dst.business_id=p_business_id
+              and dst.customer_id=p_target_customer_id
+              and dst.identity_type=src.identity_type
+              and dst.is_primary=true
+       );
+
     update public.oria_commerce_customer_identities
        set customer_id=p_target_customer_id,updated_at=now()
      where business_id=p_business_id and customer_id=p_source_customer_id;
