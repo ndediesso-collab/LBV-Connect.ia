@@ -220,7 +220,7 @@ export default function TicketCheckinPage() {
             {!cameraActive && <div className="absolute inset-0 grid place-items-center text-white"><div className="text-center"><ScanLine className="mx-auto" size={42} /><p className="mt-3 text-sm">Caméra inactive</p></div></div>}
             {cameraActive && !result && <div className="pointer-events-none absolute inset-0 grid place-items-center"><div className="h-48 w-48 rounded-3xl border-2 border-white/90 shadow-[0_0_0_999px_rgba(0,0,0,0.25)]" /></div>}
             {scanning && <div className="absolute left-3 top-3 inline-flex items-center gap-2 rounded-full bg-black/70 px-3 py-1.5 text-xs text-white"><LoaderCircle size={13} className="animate-spin" /> Vérification…</div>}
-            {false && result && (
+            {result && (
               <div
                 role="status"
                 aria-live="polite"
