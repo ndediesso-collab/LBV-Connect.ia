@@ -159,16 +159,18 @@ class TicketingServiceTests(unittest.TestCase):
         self.assertEqual(name, "oria_commerce_assistant_ticket_orders_list_v1")
         self.assertEqual(params["p_visitor_token_sha256"], hashlib.sha256(visitor_token.encode()).hexdigest())
 
-        self.client.responses["oria_commerce_assistant_ticket_payment_submit_v1"] = {
+        self.client.responses["oria_commerce_assistant_ticket_payment_submit_v2"] = {
             "order_id": ORDER_ID, "order": {"payment_status": "payment_submitted"}
         }
         payment = self.service.submit_assistant_order_payment(
-            ASSISTANT_ID, CONVERSATION_ID, visitor_token, ORDER_ID, "AIR-REF-123456", None,
+            ASSISTANT_ID, CONVERSATION_ID, visitor_token, ORDER_ID,
+            "Aline Moussavou", "+24106000999",
         )
         name, params = self.client.calls[-1]
-        self.assertEqual(name, "oria_commerce_assistant_ticket_payment_submit_v1")
-        self.assertEqual(params["p_payment_reference"], "AIR-REF-123456")
-        self.assertEqual(params["p_payer_phone"], None)
+        self.assertEqual(name, "oria_commerce_assistant_ticket_payment_submit_v2")
+        self.assertEqual(params["p_payer_name"], "Aline Moussavou")
+        self.assertEqual(params["p_payer_phone"], "+24106000999")
+        self.assertNotIn("p_payment_reference", params)
         self.assertEqual(payment["order"]["payment_status"], "payment_submitted")
 
     def test_assistant_public_event_discovery_rejects_malformed_slug(self):
