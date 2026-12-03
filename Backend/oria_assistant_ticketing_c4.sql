@@ -101,7 +101,6 @@ declare
     v_conversation public.oria_assistant_conversations%rowtype;
     v_event public.oria_commerce_events%rowtype;
     v_event_id uuid;
-    v_type public.oria_commerce_ticket_types%rowtype;
     v_existing public.oria_commerce_assistant_ticket_orders%rowtype;
     v_order public.oria_commerce_ticket_orders%rowtype;
     v_type public.oria_commerce_ticket_types%rowtype;
