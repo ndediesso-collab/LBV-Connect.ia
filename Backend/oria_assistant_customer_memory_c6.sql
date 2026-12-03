@@ -100,7 +100,7 @@ create index if not exists oria_commerce_assistant_customer_memory_recent_idx
     on public.oria_commerce_assistant_customer_memory (business_id, customer_id, last_seen_at desc);
 
 create table if not exists public.oria_commerce_assistant_customer_turns (
-    run_id uuid primary key references public.oria_assistant_runs(id) on delete cascade,
+    run_id uuid primary key,
     business_id uuid not null,
     assistant_id uuid not null references public.oria_assistants(id) on delete restrict,
     conversation_id uuid not null references public.oria_assistant_conversations(id) on delete restrict,
@@ -710,6 +710,69 @@ grant execute on function public.oria_commerce_assistant_owner_conversation_get_
 grant execute on function public.oria_commerce_assistant_owner_message_send_v1(uuid,uuid,text)
     to service_role;
 grant execute on function public.oria_commerce_assistant_owner_takeover_set_v1(uuid,uuid,boolean)
+    to service_role;
+
+
+create or replace function public.oria_commerce_assistant_visitor_message_send_v1(
+    p_assistant_id uuid,
+    p_conversation_id uuid,
+    p_visitor_token_sha256 text,
+    p_content text
+) returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+    v_conversation public.oria_assistant_conversations%rowtype;
+    v_message public.oria_assistant_messages%rowtype;
+begin
+    if p_content is null or char_length(btrim(p_content)) < 1 or char_length(p_content) > 8000 then
+        raise exception 'Invalid visitor message content' using errcode = '22023';
+    end if;
+
+    select * into v_conversation
+      from public.oria_assistant_conversations c
+     where c.id = p_conversation_id and c.assistant_id = p_assistant_id
+       and c.visitor_token_hash = p_visitor_token_sha256
+     for update;
+    if not found then raise exception 'Visitor conversation not found' using errcode = '42501'; end if;
+    if v_conversation.human_takeover_active is not true then
+        raise exception 'Owner is not handling this conversation' using errcode = '55000';
+    end if;
+
+    insert into public.oria_assistant_messages
+        (conversation_id, owner_user_id, role, sender_type, content)
+    values
+        (p_conversation_id, v_conversation.owner_user_id, 'user', 'visitor', btrim(p_content))
+    returning * into v_message;
+
+    if v_conversation.commerce_customer_id is not null
+       and v_conversation.commerce_business_id is not null then
+        insert into public.oria_commerce_customer_activities
+            (business_id, customer_id, activity_type, channel, direction,
+             subject, content, created_by_user_id)
+        values
+            (v_conversation.commerce_business_id, v_conversation.commerce_customer_id,
+             'message', 'web', 'inbound', 'Message client pendant intervention humaine',
+             left(btrim(p_content), 6000), v_conversation.owner_user_id);
+    end if;
+
+    return jsonb_build_object(
+        'success', true,
+        'message', jsonb_build_object(
+            'id', v_message.id, 'role', v_message.role, 'sender_type', v_message.sender_type,
+            'content', v_message.content, 'created_at', v_message.created_at
+        ),
+        'human_takeover_active', true,
+        'owner_reply_pending', true
+    );
+end;
+$function$;
+
+revoke all on function public.oria_commerce_assistant_visitor_message_send_v1(uuid,uuid,text,text)
+    from public, anon, authenticated;
+grant execute on function public.oria_commerce_assistant_visitor_message_send_v1(uuid,uuid,text,text)
     to service_role;
 
 commit;
