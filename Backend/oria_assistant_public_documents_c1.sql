@@ -305,25 +305,12 @@ begin
                c.id as commerce_customer_id,
                c.display_name as commerce_customer_name,
                l.merchant_validated_at,
-               l.merchant_validated_by_user_id,
-               o.email_delivery
+               l.merchant_validated_by_user_id
           from public.oria_assistant_requests r
           join public.oria_commerce_assistant_request_links l on l.request_id = r.id
           join public.oria_assistants a on a.id = l.assistant_id
           join public.oria_commerce_customers c
             on c.id = l.customer_id and c.business_id = l.business_id
-          left join lateral (
-              select jsonb_build_object(
-                  'status', e.status,
-                  'attempt_count', e.attempt_count,
-                  'sent_at', e.sent_at,
-                  'last_error', e.last_error
-              ) as email_delivery
-                from public.oria_assistant_email_outbox e
-               where e.request_id = r.id
-               order by e.created_at desc
-               limit 1
-          ) o on true
          where l.business_id = p_business_id
            and (
                p_status is null
