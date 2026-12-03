@@ -162,6 +162,23 @@ def test_visitor_conversation_list_rejects_short_secret(monkeypatch):
     assert error.value.status_code == 401
 
 
+def test_public_assistant_endpoint_enables_ticketing_only_when_commerce_is_linked(monkeypatch):
+    assistant = {
+        "id": "private-id",
+        "name": "Support",
+        "description": "Aide les visiteurs.",
+        "welcome_message": "Bonjour.",
+        "slug": "support-abc",
+        "commerce_business_id": "business-123",
+    }
+    monkeypatch.setattr(assistant_routes, "get_public_assistant", lambda _slug: assistant)
+
+    result = assistant_routes.public_assistant_info("support-abc")
+
+    assert result["assistant"]["ticketing_enabled"] is True
+    assert "commerce_business_id" not in result["assistant"]
+
+
 def test_public_assistant_endpoint_exposes_only_the_public_allowlist(monkeypatch):
     monkeypatch.setattr(assistant_routes, "get_public_assistant", lambda _slug: {
         "id": "private-id",
