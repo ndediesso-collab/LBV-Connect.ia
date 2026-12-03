@@ -1170,4 +1170,114 @@ begin
 end;
 $ticket_history_backfill$;
 
+-- Enforce the same-service selection even if a caller bypasses the UI and
+-- attempts to write the Assistant ticket-order bridge directly.
+create or replace function public.oria_commerce_assistant_ticket_event_link_guard_v1()
+returns trigger
+language plpgsql
+security definer
+set search_path=pg_catalog,public
+as $function$
+begin
+    if not exists (
+        select 1
+          from public.oria_commerce_assistant_event_links l
+          join public.oria_assistants a
+            on a.id=l.assistant_id
+           and a.commerce_business_id=l.business_id
+           and a.is_public=true
+           and a.archived_at is null
+         where l.assistant_id=new.assistant_id
+           and l.event_id=new.event_id
+           and l.business_id=new.business_id
+    ) then
+        raise exception 'Cet événement doit être explicitement associé à la boutique de cet assistant.'
+            using errcode='55000';
+    end if;
+    return new;
+end;
+$function$;
+
+drop trigger if exists oria_commerce_assistant_ticket_event_link_guard
+    on public.oria_commerce_assistant_ticket_orders;
+create trigger oria_commerce_assistant_ticket_event_link_guard
+before insert or update of assistant_id,event_id,business_id
+on public.oria_commerce_assistant_ticket_orders
+for each row execute function public.oria_commerce_assistant_ticket_event_link_guard_v1();
+
+revoke all on function public.oria_commerce_assistant_ticket_event_link_guard_v1()
+    from public,anon,authenticated;
+
+-- Extend the private visitor order response with both buyer identity and
+-- payer identity. The payer can be different from the ticket holder.
+create or replace function public.oria_commerce_assistant_ticket_orders_list_v1(
+    p_assistant_id uuid,
+    p_conversation_id uuid,
+    p_visitor_token_sha256 text
+) returns jsonb
+language plpgsql
+security definer
+set search_path=pg_catalog,public
+as $function$
+declare
+    v_result jsonb;
+begin
+    if p_visitor_token_sha256 is null or p_visitor_token_sha256 !~ '^[0-9a-f]{64}$' then
+        raise exception 'Visitor session invalid' using errcode='42501';
+    end if;
+    if not exists (
+        select 1 from public.oria_assistant_conversations c
+         where c.id=p_conversation_id and c.assistant_id=p_assistant_id
+           and c.visitor_token_hash=p_visitor_token_sha256
+    ) then
+        raise exception 'Visitor conversation not found' using errcode='42501';
+    end if;
+
+    select coalesce(jsonb_agg(jsonb_build_object(
+        'order_id',o.id,
+        'event_id',e.id,
+        'event_title',e.title,
+        'event_slug',e.slug,
+        'ticket_type_id',t.id,
+        'ticket_type_name',t.name,
+        'buyer_name',o.buyer_name,
+        'buyer_phone',o.buyer_phone,
+        'payer_name',o.payer_name,
+        'payer_phone',o.payer_phone,
+        'quantity',o.quantity,
+        'unit_price',o.unit_price,
+        'total_amount',o.total_amount,
+        'currency',o.currency,
+        'payment_method',o.payment_method,
+        'payment_status',o.payment_status,
+        'payment_reference',o.payment_reference,
+        'reference',o.reference,
+        'expires_at',o.expires_at,
+        'created_at',o.created_at,
+        'airtel_money_number',e.airtel_money_number,
+        'moov_money_number',e.moov_money_number,
+        'payment_instructions',e.payment_instructions,
+        'document',case when d.id is null then null else jsonb_build_object(
+            'id',d.id,'title',d.title,'file_name',d.file_name,'published_at',d.published_at
+        ) end
+    ) order by o.created_at desc),'[]'::jsonb)
+      into v_result
+      from public.oria_commerce_assistant_ticket_orders m
+      join public.oria_commerce_ticket_orders o on o.id=m.order_id
+      join public.oria_commerce_events e on e.id=o.event_id
+      join public.oria_commerce_ticket_types t on t.id=o.ticket_type_id
+      left join public.oria_commerce_assistant_documents d
+        on d.ticket_order_id=o.id and d.status='published'
+     where m.assistant_id=p_assistant_id
+       and m.conversation_id=p_conversation_id
+       and m.visitor_token_sha256=p_visitor_token_sha256;
+    return v_result;
+end;
+$function$;
+
+revoke all on function public.oria_commerce_assistant_ticket_orders_list_v1(uuid,uuid,text)
+    from public,anon,authenticated;
+grant execute on function public.oria_commerce_assistant_ticket_orders_list_v1(uuid,uuid,text)
+    to service_role;
+
 commit;
