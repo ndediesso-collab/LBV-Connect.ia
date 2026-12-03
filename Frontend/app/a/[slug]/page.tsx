@@ -104,13 +104,14 @@ class PublicApiError extends Error {
   }
 }
 
-function decodeVapidPublicKey(value: string): Uint8Array {
+function decodeVapidPublicKey(value: string): ArrayBuffer {
   const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
   const padded = normalized + "=".repeat((4 - normalized.length % 4) % 4);
   const raw = atob(padded);
-  const bytes = new Uint8Array(raw.length);
+  const buffer = new ArrayBuffer(raw.length);
+  const bytes = new Uint8Array(buffer);
   for (let index = 0; index < raw.length; index += 1) bytes[index] = raw.charCodeAt(index);
-  return bytes;
+  return buffer;
 }
 
 function initialsFromName(name: string): string {
