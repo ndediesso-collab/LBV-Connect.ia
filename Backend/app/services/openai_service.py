@@ -4411,7 +4411,8 @@ class OpenAIService:
         tools = self._build_tools(web)
         if tools:
             request["tools"] = tools
-            request["include"] = ["web_search_call.results"]
+            if web:
+                request["include"] = ["web_search_call.results"]
 
         resolved_reasoning_effort = self._apply_reasoning_to_request(
             request,
