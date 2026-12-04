@@ -50,7 +50,7 @@ jobs:
       - name: Compile plugin backend
         run: python -m py_compile app/services/oria_plugins_service.py app/route/oria_plugins.py app/main.py
       - name: Test encrypted credential and OAuth policies
-        run: python -m pytest -q tests/test_oria_plugins_service.py
+        run: python -m pytest -q tests/test_oria_plugins_service.py tests/test_oria_plugin_tools.py
 
   frontend:
     runs-on: ubuntu-latest
