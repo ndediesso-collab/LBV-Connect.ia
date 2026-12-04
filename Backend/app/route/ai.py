@@ -7817,8 +7817,7 @@ async def chat_stream(
                         control_queue=generation_state.control_queue,
                         visual_mode=visual_mode,
                         artifact_types=document_types,
-                        max_output_tokens=paid_output_cap,
-                        plugin_user_id=authenticated_user_id,
+                        max_output_tokens=paid_output_cap
                     )
 
                     try:
@@ -7986,6 +7985,7 @@ async def chat_stream(
                         visual_mode=visual_mode,
                         artifact_types=document_types,
                         max_output_tokens=paid_output_cap,
+                        plugin_user_id=authenticated_user_id,
                     )
 
                     for item in stream_result:
