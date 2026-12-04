@@ -181,77 +181,80 @@ def _fetch_assistant_ticket_orders(
     start_utc: datetime,
     end_utc: datetime,
 ) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
-    """Fetch ticket orders only for events explicitly linked to this owner's Assistant."""
+    """Load this Assistant's Commerce-business events and orders through owner-scoped RPCs.
+
+    Commerce tables deliberately revoke direct SELECT from service_role. The C3 RPCs
+    perform the active-membership check and are the supported read path.
+    """
     assistant_id = str(assistant.get("id") or "")
     business_id = str(assistant.get("commerce_business_id") or "")
     if not assistant_id or not business_id:
         return [], {}
 
     try:
-        links_response = (
-            supabase.table("oria_commerce_assistant_event_links")
-            .select("event_id")
-            .eq("assistant_id", assistant_id)
-            .eq("business_id", business_id)
-            .execute()
-        )
-    except Exception as exc:
-        logger.exception("Commercial Assistant event-link query failed")
-        raise HTTPException(503, "Impossible de récupérer les événements reliés à la billetterie.") from exc
-
-    event_ids = list(dict.fromkeys(
-        str(row.get("event_id")) for row in _rows(getattr(links_response, "data", None)) if row.get("event_id")
-    ))
-    if not event_ids:
-        return [], {}
-
-    try:
-        event_response = (
-            supabase.table("oria_commerce_events")
-            .select("id,title,slug,currency")
-            .eq("business_id", business_id)
-            .in_("id", event_ids)
-            .execute()
-        )
+        event_response = supabase.rpc("oria_commerce_event_list_v1", {
+            "p_user_id": owner_user_id,
+            "p_business_id": business_id,
+        }).execute()
+        event_rows = _rows(getattr(event_response, "data", None))
+        # An Assistant is linked to its Commerce business; its public event
+        # catalogue is sourced from that business.
         events = {
-            str(row["id"]): row for row in _rows(getattr(event_response, "data", None)) if row.get("id")
+            str(row["id"]): {
+                "id": str(row["id"]),
+                "title": str(row.get("title") or "Événement"),
+                "slug": str(row.get("slug") or ""),
+                "currency": str(row.get("currency") or "XAF").upper(),
+            }
+            for row in event_rows
+            if row.get("id") and str(row.get("business_id") or "") == business_id
         }
     except Exception as exc:
-        logger.exception("Commercial linked Commerce events query failed")
-        raise HTTPException(503, "Impossible de récupérer les événements de la billetterie.") from exc
+        logger.exception("Commercial Commerce event RPC failed")
+        raise HTTPException(
+            503,
+            "Impossible de récupérer les événements du compte de billetterie associé à cet assistant.",
+        ) from exc
+
+    if not events:
+        return [], {}
 
     orders_by_id: dict[str, dict[str, Any]] = {}
-    # Include orders created during the period and older orders paid during it.
-    # This attributes cash collection to paid_at instead of reservation creation.
-    for field in ("created_at", "paid_at"):
-        offset = 0
-        while True:
-            try:
-                query = (
-                    supabase.table("oria_commerce_ticket_orders")
-                    .select(
-                        "id,business_id,event_id,ticket_type_id,quantity,total_amount,currency,"
-                        "payment_status,payment_method,payer_name,payer_phone,created_at,paid_at,source"
-                    )
-                    .eq("business_id", business_id)
-                    .in_("event_id", event_ids)
-                    .gte(field, start_utc.isoformat())
-                    .lt(field, end_utc.isoformat())
-                    .order("created_at", desc=False)
-                    .order("id", desc=False)
-                    .range(offset, offset + PAGE_SIZE - 1)
-                )
-                response = query.execute()
-            except Exception as exc:
-                logger.exception("Commercial ticket-order query failed (%s)", field)
-                raise HTTPException(503, "Impossible de récupérer les commandes de billetterie.") from exc
-            page = _rows(getattr(response, "data", None))
-            for row in page:
-                if row.get("id"):
-                    orders_by_id[str(row["id"])] = row
-            if len(page) < PAGE_SIZE:
-                break
-            offset += PAGE_SIZE
+    # The C3 order-list RPC verifies that the owner is an active Commerce member.
+    # It returns C3's real columns (buyer_name and payer_phone); retain only
+    # presence flags so customer identities never enter the analytics snapshot.
+    for event_id in sorted(events):
+        try:
+            order_response = supabase.rpc("oria_commerce_order_list_v1", {
+                "p_user_id": owner_user_id,
+                "p_event_id": event_id,
+            }).execute()
+        except Exception as exc:
+            logger.exception("Commercial Commerce order RPC failed (event_id=%s)", event_id)
+            raise HTTPException(503, "Impossible de récupérer les commandes de billetterie.") from exc
+
+        for source in _rows(getattr(order_response, "data", None)):
+            order_id = str(source.get("id") or "")
+            source_event_id = str(source.get("event_id") or event_id)
+            if not order_id or source_event_id != event_id:
+                continue
+            if source.get("business_id") and str(source.get("business_id")) != business_id:
+                continue
+            orders_by_id[order_id] = {
+                "id": order_id,
+                "business_id": business_id,
+                "event_id": event_id,
+                "quantity": source.get("quantity"),
+                "total_amount": source.get("total_amount"),
+                "currency": source.get("currency"),
+                "payment_status": source.get("payment_status"),
+                "payment_method": source.get("payment_method"),
+                "payer_name": bool(source.get("buyer_name") or source.get("payer_name")),
+                "payer_phone": bool(source.get("payer_phone")),
+                "created_at": source.get("created_at"),
+                "paid_at": source.get("paid_at"),
+                "source": source.get("source"),
+            }
 
     orders: list[dict[str, Any]] = []
     for row in orders_by_id.values():

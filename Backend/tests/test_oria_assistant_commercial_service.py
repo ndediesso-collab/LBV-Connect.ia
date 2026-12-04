@@ -71,9 +71,36 @@ class FakeQuery:
         return FakeResponse(matches[self.start:self.end + 1])
 
 
+class FakeRpcQuery:
+    def __init__(self, db, function_name, params):
+        self.db = db
+        self.function_name = function_name
+        self.params = params
+
+    def execute(self):
+        if self.function_name == "oria_commerce_event_list_v1":
+            business_id = str(self.params["p_business_id"])
+            rows = self.db.tables.get("oria_commerce_events", [])
+            return FakeResponse([dict(row) for row in rows
+                                 if str(row.get("business_id")) == business_id])
+        if self.function_name == "oria_commerce_order_list_v1":
+            event_id = str(self.params["p_event_id"])
+            rows = self.db.tables.get("oria_commerce_ticket_orders", [])
+            return FakeResponse([dict(row) for row in rows
+                                 if str(row.get("event_id")) == event_id])
+        raise AssertionError(f"Unexpected RPC: {self.function_name}")
+
+
 class FakeSupabase:
-    def __init__(self, tables): self.tables = tables
+    def __init__(self, tables):
+        self.tables = tables
+        self.rpc_calls = []
+
     def table(self, name): return FakeQuery(self, name)
+
+    def rpc(self, function_name, params):
+        self.rpc_calls.append((function_name, dict(params)))
+        return FakeRpcQuery(self, function_name, params)
 
 
 def _db():
@@ -521,28 +548,26 @@ def test_report_snapshot_removes_assistant_identity_before_ai(monkeypatch):
     assert "private-assistant-id" not in json.dumps(safe)
     assert "Entreprise confidentielle" not in json.dumps(safe)
 
-def test_linked_ticketing_summary_counts_revenue_only_when_payment_was_confirmed(monkeypatch):
+def test_linked_ticketing_summary_uses_owner_scoped_commerce_rpcs_and_actual_c3_columns(monkeypatch):
     db = _db()
-    assistant_id = "11111111-1111-4111-8111-111111111111"
     db.tables["oria_assistants"][0]["commerce_business_id"] = "business-1"
-    db.tables["oria_commerce_assistant_event_links"] = [{
-        "assistant_id": assistant_id,
-        "business_id": "business-1",
-        "event_id": "event-1",
-    }]
-    db.tables["oria_commerce_events"] = [{
-        "id": "event-1",
-        "business_id": "business-1",
-        "title": "After School Party",
-        "slug": "after-school-party",
-        "currency": "XAF",
-    }]
+    db.tables["oria_commerce_events"] = [
+        {
+            "id": "event-1", "business_id": "business-1",
+            "title": "After School Party", "slug": "after-school-party", "currency": "XAF",
+        },
+        {
+            "id": "foreign-event", "business_id": "business-2",
+            "title": "Événement étranger", "slug": "foreign-event", "currency": "XAF",
+        },
+    ]
     db.tables["oria_commerce_ticket_orders"] = [
         {
             "id": "order-pending", "business_id": "business-1", "event_id": "event-1",
             "quantity": 2, "total_amount": 7000, "currency": "XAF",
             "payment_status": "payment_submitted", "payment_method": "airtel_money",
-            "payer_name": "Aline Moussavou", "payer_phone": "+24106000999",
+            "buyer_name": "Aline Moussavou", "buyer_phone": "+24106000001",
+            "payer_phone": "+24106000999",
             "created_at": "2026-11-05T10:00:00+00:00", "paid_at": None,
         },
         {
@@ -550,15 +575,25 @@ def test_linked_ticketing_summary_counts_revenue_only_when_payment_was_confirmed
             "id": "order-paid-later", "business_id": "business-1", "event_id": "event-1",
             "quantity": 1, "total_amount": 3500, "currency": "XAF",
             "payment_status": "paid", "payment_method": "moov_money",
-            "payer_name": "Paul Mba", "payer_phone": "+24107700111",
+            "buyer_name": "Paul Mba", "buyer_phone": "+24107700001",
+            "payer_phone": "+24107700111",
             "created_at": "2026-10-30T10:00:00+00:00", "paid_at": "2026-11-08T14:00:00+00:00",
         },
         {
             "id": "order-awaiting", "business_id": "business-1", "event_id": "event-1",
             "quantity": 1, "total_amount": 5000, "currency": "XAF",
             "payment_status": "pending_payment", "payment_method": "airtel_money",
-            "payer_name": None, "payer_phone": None,
+            "buyer_name": "Client sans preuve", "buyer_phone": "+24107700002",
+            "payer_phone": None,
             "created_at": "2026-11-12T12:00:00+00:00", "paid_at": None,
+        },
+        {
+            "id": "foreign-order", "business_id": "business-2", "event_id": "foreign-event",
+            "quantity": 20, "total_amount": 999999, "currency": "XAF",
+            "payment_status": "paid", "payment_method": "moov_money",
+            "buyer_name": "Client étranger", "buyer_phone": "+24107700003",
+            "payer_phone": "+24107700004",
+            "created_at": "2026-11-05T10:00:00+00:00", "paid_at": "2026-11-05T10:10:00+00:00",
         },
     ]
     monkeypatch.setattr(service, "supabase", db)
@@ -580,10 +615,18 @@ def test_linked_ticketing_summary_counts_revenue_only_when_payment_was_confirmed
     assert ticketing["by_event"][0]["event_title"] == "After School Party"
     assert ticketing["by_event"][0]["paid_orders"] == 1
     assert "ticket_orders" in result["trends"][0]
+    assert ("oria_commerce_event_list_v1", {
+        "p_user_id": "owner-1", "p_business_id": "business-1",
+    }) in db.rpc_calls
+    assert all(name != "oria_commerce_assistant_event_links" for name, _ in db.rpc_calls)
+    assert any(name == "oria_commerce_order_list_v1" and params["p_event_id"] == "event-1"
+               for name, params in db.rpc_calls)
 
     serialized = json.dumps(result, ensure_ascii=False)
-    assert "Aline Moussavou" not in serialized
-    assert "Paul Mba" not in serialized
-    assert "+24106000999" not in serialized
-    assert "+24107700111" not in serialized
+    for private_value in (
+        "Aline Moussavou", "Paul Mba", "Client sans preuve", "Client étranger",
+        "+24106000999", "+24107700111",
+    ):
+        assert private_value not in serialized
+
 

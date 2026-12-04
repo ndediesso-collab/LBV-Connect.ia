@@ -676,7 +676,7 @@ export default function AssistantCommercialDashboardPage() {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h2 className="text-sm font-semibold">Billetterie ORIA Commerce</h2>
-                  <p className="mt-1 text-xs text-muted">Commandes des événements explicitement associés à cet assistant. Les recettes sont comptées uniquement à la confirmation du paiement.</p>
+                  <p className="mt-1 text-xs text-muted">Commandes des événements du compte de billetterie associé à cet assistant. Les recettes sont comptées uniquement à la confirmation du paiement.</p>
                 </div>
                 <span className="rounded-full border border-border px-2.5 py-1 text-[10px] text-muted">{numberLabel(summary.ticketing.events_linked)} événement(s) relié(s)</span>
               </div>
