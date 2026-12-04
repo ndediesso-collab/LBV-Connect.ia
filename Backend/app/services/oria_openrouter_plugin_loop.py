@@ -9,15 +9,18 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from app.services.oria_plugin_tools import OriaPluginToolExecutor
+from app.services.oria_plugin_tools import (
+    OriaPluginToolExecutor, MAX_PLUGIN_TOOL_RESULT_CHARS,
+)
 from app.services.provider_usage_adapter import ProviderUsageError, normalize_provider_usage
 from app.services.token_billing_service import OpenRouterTokenBillingService
 
 MAX_PROVIDER_ROUNDS = 3
 MAX_TOOL_CALLS = OriaPluginToolExecutor.MAX_CALLS_PER_TURN
 MAX_ARGUMENT_CHARS = 12_000
-MAX_TOOL_RESULT_CHARS = 24_000
-MAX_FINAL_CHARS = 80_000
+MAX_TOOL_RESULT_CHARS = MAX_PLUGIN_TOOL_RESULT_CHARS
+# Collaboratif persists answers in a 4k field; keep a safety margin here too.
+MAX_FINAL_CHARS = 3_800
 
 
 def execute_openrouter_plugin_chat(
@@ -137,6 +140,11 @@ def execute_openrouter_plugin_chat(
         assistant_message: dict[str, Any] = {"role": "assistant", "tool_calls": []}
         if isinstance(assistant.get("content"), str) and assistant.get("content"):
             assistant_message["content"] = assistant["content"]
+        # OpenRouter may require the exact reasoning_details when continuing
+        # a tool-call turn (notably for reasoning-enabled Claude/Gemini routes).
+        reasoning_details = assistant.get("reasoning_details")
+        if isinstance(reasoning_details, list) and reasoning_details:
+            assistant_message["reasoning_details"] = reasoning_details
         outputs: list[dict[str, str]] = []
         seen_ids: set[str] = set()
         for item in tool_calls:
