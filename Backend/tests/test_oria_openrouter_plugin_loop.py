@@ -197,6 +197,7 @@ def test_openrouter_plugin_final_answer_respects_collaborative_storage_limit(mon
     from app.services.oria_openrouter_plugin_loop import MAX_FINAL_CHARS
 
     service = _Service([
+        _function_response("resp-start", tool_calls=[_call()]),
         _function_response("resp-long", content="x" * 5_000),
     ])
     executor = _Executor()

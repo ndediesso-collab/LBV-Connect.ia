@@ -277,7 +277,7 @@ def test_openrouter_plugin_tool_models_must_belong_to_active_pack(monkeypatch):
     with pytest.raises(ValueError, match="pack ORIA actif"):
         executor.tools_for_openrouter_message(
             "Consulte mes mails Gmail", model="anthropic/claude-sonnet-5.5",
-            pack_id="light_pack", oria_model="claude-sonnet-5.5",
+            pack_id="pro_pack", oria_model="claude-sonnet-5.5",
         )
 
     with pytest.raises(ValueError, match="ne prend pas encore en charge"):

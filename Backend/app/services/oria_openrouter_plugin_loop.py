@@ -106,6 +106,10 @@ def execute_openrouter_plugin_chat(
             raise OpenRouterBillingUncertainError(
                 "Usage OpenRouter impossible à vérifier pendant l'appel d'un plugin."
             ) from exc
+        if normalized.reported_cost_usd is not None and normalized.reported_cost_usd <= 0:
+            raise OpenRouterBillingUncertainError(
+                "Coût OpenRouter nul ou invalide pendant l'appel d'un plugin."
+            )
         provider_results.append({
             "message": str(assistant.get("content") or ""),
             "model": final_model,
