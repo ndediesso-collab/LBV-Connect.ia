@@ -308,8 +308,8 @@ export default function OriaPluginsSettingsPage() {
     }
   }
 
-  const connectionByProvider = new Map(
-    connections.map((connection) => [connection.provider, connection]),
+  const connectionByProvider = new Map<Provider, Connection>(
+    connections.map((connection): [Provider, Connection] => [connection.provider, connection]),
   );
 
   return (
