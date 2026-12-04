@@ -11,6 +11,7 @@ from app.route.ai import _authenticate_chat_user
 from app.services.oria_plugins_service import (
     PluginConfigurationError,
     PluginCredentialError,
+    PluginReauthenticationRequired,
     complete_oauth_callback,
     connect_render,
     create_oauth_authorization_url,
@@ -46,6 +47,8 @@ def _user_id(
 def _raise_plugin_error(exc: Exception) -> None:
     if isinstance(exc, PluginConfigurationError):
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if isinstance(exc, PluginReauthenticationRequired):
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
     if isinstance(exc, PluginCredentialError):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if isinstance(exc, ValueError):
@@ -156,10 +159,8 @@ def test_plugin_connection(
         return {"success": True, "connection": result}
     except Exception as exc:
         status = "error"
-        if isinstance(exc, PluginCredentialError):
-            detail = str(exc).lower()
-            if "renouvel" in detail or "révoqu" in detail or "refusé" in detail:
-                status = "reauth_required"
+        if isinstance(exc, PluginReauthenticationRequired):
+            status = "reauth_required"
         mark_connection_status(user_id=uid, provider=provider, status=status)
         _raise_plugin_error(exc)
 
