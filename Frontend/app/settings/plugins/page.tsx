@@ -8,7 +8,7 @@ import {
   ChevronRight,
   CircleAlert,
   ExternalLink,
-  Github,
+  GitBranch,
   Loader2,
   Mail,
   PlugZap,
@@ -58,7 +58,7 @@ const PROVIDERS: Array<{
     subtitle: "Développement",
     description:
       "Connectez votre compte GitHub. L'accès aux dépôts privés sera accordé séparément, dépôt par dépôt, avec une GitHub App.",
-    icon: Github,
+    icon: GitBranch,
   },
   {
     id: "supabase",
@@ -449,7 +449,7 @@ export default function OriaPluginsSettingsPage() {
                         <button
                           type="button"
                           disabled={busy}
-                          onClick={() => void startOAuth(provider.id)}
+                          onClick={() => void startOAuth(provider.id as Exclude<Provider, "render">)}
                           className="inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-40"
                         >
                           {busy ? <Loader2 size={14} className="animate-spin" /> : <ExternalLink size={14} />}
