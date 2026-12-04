@@ -119,8 +119,11 @@ def _run(monkeypatch, service, executor):
 
 
 def test_openrouter_executes_plugin_calls_and_aggregates_provider_charges(monkeypatch):
+    first = _function_response("resp-1", tool_calls=[_call()])
+    reasoning_details = [{"type": "reasoning.encrypted", "data": "opaque"}]
+    first["choices"][0]["message"]["reasoning_details"] = reasoning_details
     service = _Service([
-        _function_response("resp-1", tool_calls=[_call()]),
+        first,
         _function_response("resp-2", content="J'ai trouvé une facture."),
     ])
     executor = _Executor()
@@ -133,6 +136,7 @@ def test_openrouter_executes_plugin_calls_and_aggregates_provider_charges(monkey
     assert service.payloads[0]["tool_choice"] == "required"
     assert service.payloads[1]["tool_choice"] == "auto"
     assert service.payloads[1]["messages"][-1]["role"] == "tool"
+    assert service.payloads[1]["messages"][-2]["reasoning_details"] == reasoning_details
 
 
 def test_openrouter_refuses_malformed_tool_arguments_without_execution(monkeypatch):
@@ -187,3 +191,15 @@ def test_shared_group_plugin_requires_explicit_share_phrase():
 
     assert plugin_group_share_confirmed("Consulte Gmail et partage avec le groupe")
     assert not plugin_group_share_confirmed("Consulte Gmail")
+
+def test_openrouter_plugin_final_answer_respects_collaborative_storage_limit(monkeypatch):
+    from app.services.oria_openrouter_plugin_loop import MAX_FINAL_CHARS
+
+    service = _Service([
+        _function_response("resp-long", content="x" * 5_000),
+    ])
+    executor = _Executor()
+    result = _run(monkeypatch, service, executor)
+
+    assert MAX_FINAL_CHARS <= 4_000
+    assert len(result["message"]) == MAX_FINAL_CHARS
