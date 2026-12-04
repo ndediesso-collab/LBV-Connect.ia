@@ -243,7 +243,8 @@ def test_openai_tool_loop_refuses_a_tool_not_enabled_for_the_requested_provider(
     assert "pas autorisé" in output
 
 
-def test_plugin_request_detector_requires_a_read_action_and_does_not_claim_render_deployments():
+def test_plugin_request_detector_requires_a_read_action_and_matches_only_supported_render_reads():
     assert plugin_tools_requested("Comment fonctionne Gmail ?") is False
     assert plugin_tools_requested("Consulte mes mails Gmail.") is True
+    assert plugin_tools_requested("Liste mes services Render.") is True
     assert plugin_tools_requested("Vérifie mes déploiements sur Render.") is False
