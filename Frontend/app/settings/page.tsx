@@ -13,6 +13,7 @@ import {
   MapPin,
   Moon,
   Palette,
+  PlugZap,
   Shield,
   ScrollText,
   Sparkles,
@@ -1642,6 +1643,32 @@ async function reverseGeocode(
                   </div>
                 </div>
               )}
+            </SettingsSection>
+
+            <SettingsSection
+              icon={<PlugZap size={18} />}
+              title={language === "fr" ? "Plugins ORIA" : "ORIA Plugins"}
+              description={language === "fr"
+                ? "Connectez Gmail, GitHub, Supabase et Render en toute sécurité."
+                : "Securely connect Gmail, GitHub, Supabase and Render."}
+            >
+              <Link
+                href="/settings/plugins"
+                className="flex w-full items-center gap-4 p-4 text-left transition-colors duration-200 hover:bg-surface-secondary/65 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--foreground)]"
+              >
+                <IconBox><PlugZap size={17} /></IconBox>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium">
+                    {language === "fr" ? "Gérer les connexions" : "Manage connections"}
+                  </p>
+                  <p className="mt-0.5 text-xs leading-5 text-[var(--muted)]">
+                    {language === "fr"
+                      ? "Autorisez ORIA à accéder à vos outils."
+                      : "Authorize ORIA to access your tools."}
+                  </p>
+                </div>
+                <ChevronRight size={17} className="shrink-0 text-[var(--muted)]" aria-hidden="true" />
+              </Link>
             </SettingsSection>
 
             {/* =================================================
