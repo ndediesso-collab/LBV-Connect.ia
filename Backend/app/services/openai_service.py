@@ -3890,7 +3890,12 @@ class OpenAIService:
         plugin_tool_definitions: list[dict[str, Any]] = []
         if plugin_user_id and not free_web_limits and plugin_tools_requested(message):
             candidate_executor = OriaPluginToolExecutor(plugin_user_id)
-            plugin_tool_definitions = candidate_executor.tools_for_message(message)
+            try:
+                plugin_tool_definitions = candidate_executor.tools_for_message(message)
+            except Exception:
+                # Un coffre non migré ou indisponible ne doit jamais faire croire
+                # que le compte est connecté, ni bloquer le chat général.
+                plugin_tool_definitions = []
             if plugin_tool_definitions:
                 plugin_executor = candidate_executor
                 tools.extend(plugin_tool_definitions)
@@ -3906,11 +3911,16 @@ class OpenAIService:
                         "action de déploiement n'est autorisée."
                     ),
                 })
-
-
-
-
-
+            else:
+                input_data.insert(0, {
+                    "role": "developer",
+                    "content": (
+                        "L'utilisateur demande une consultation d'un service externe via ORIA Plugins, mais "
+                        "aucun outil de lecture correspondant n'est actuellement disponible pour son compte. "
+                        "N'affirme pas avoir accédé au service ni inventé de résultats. Explique simplement "
+                        "qu'il doit connecter ou reconnecter ce service dans Paramètres > Plugins."
+                    ),
+                })
         if tools:
 
 
@@ -4174,7 +4184,8 @@ class OpenAIService:
         tools = self._build_tools(web)
         if tools:
             request["tools"] = tools
-            request["include"] = ["web_search_call.results"]
+            if web:
+                request["include"] = ["web_search_call.results"]
 
         resolved_reasoning_effort = self._apply_reasoning_to_request(
             request,
