@@ -51,6 +51,15 @@ class FakeHub(ChatHubService):
         return {"success": True, "workspace_id": WORKSPACE,
                 "room_id": GROUP, "files": self.file_rows}
 
+    def _files_for_messages(self, _actor, _space, _group, message_ids):
+        return [row for row in self.file_rows if row.get("message_id") in message_ids]
+
+    def _files_for_group(self, _actor, _space, _group):
+        return self.file_rows
+
+    def group_read(self, *_args, **_kwargs):
+        return {"success": True, "workspace_id": WORKSPACE, "messages": []}
+
     def _rpc(self, name, _actor, _space, **params):
         self.rpc_calls.append((name, params))
         if name == "oria_collab_chat_file_access_v1":
