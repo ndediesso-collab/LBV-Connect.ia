@@ -143,21 +143,52 @@ OPENROUTER_PLUGIN_TOOL_MODELS = frozenset({
     "google/gemini-3.5-flash-lite",
 })
 
+# Keep reservation and execution limits in one place: the provider loop may
+# return at most six tool results, each capped at 24k characters.
+MAX_PLUGIN_TOOL_CALLS = 6
+MAX_PLUGIN_TOOL_RESULT_CHARS = 24_000
+MAX_PLUGIN_TOOL_RESULT_RESERVE_TOKENS = (
+    MAX_PLUGIN_TOOL_CALLS * MAX_PLUGIN_TOOL_RESULT_CHARS + 3
+) // 4
+
 _SHARED_GROUP_PLUGIN_CONSENT = re.compile(
     r"\bpartage\s+avec\s+le\s+groupe\b",
     re.IGNORECASE,
 )
+_NEGATED_GROUP_PLUGIN_CONSENT = (
+    re.compile(
+        r"\bne\s+(?:veux|souhaite|souhaiterais|compte|peux|dois)\s+pas\s+"
+        r"partager\s+avec\s+le\s+groupe\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bne\s+(?:\w+\s+){0,2}partage\s+pas\s+avec\s+le\s+groupe\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:pas\s+(?:de\s+)?partage|sans\s+partage|ne\s+pas\s+partager)\s+"
+        r"avec\s+le\s+groupe\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bpartage(?:r)?\s+pas\s+avec\s+le\s+groupe\b",
+        re.IGNORECASE,
+    ),
+)
 
 
 def plugin_group_share_confirmed(message: str) -> bool:
-    """True only when the member explicitly authorizes sharing plugin results."""
-    return bool(_SHARED_GROUP_PLUGIN_CONSENT.search(str(message or "")))
+    """True only for an affirmative, non-negated group-sharing instruction."""
+    text = str(message or "")
+    if not _SHARED_GROUP_PLUGIN_CONSENT.search(text):
+        return False
+    return not any(pattern.search(text) for pattern in _NEGATED_GROUP_PLUGIN_CONSENT)
 
 
 class OriaPluginToolExecutor:
     """Exécuteur serveur des outils externes V1, limités à la lecture."""
 
-    MAX_CALLS_PER_TURN = 6
+    MAX_CALLS_PER_TURN = MAX_PLUGIN_TOOL_CALLS
 
     def __init__(self, user_id: str):
         self.user_id = str(user_id)
