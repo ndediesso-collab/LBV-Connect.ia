@@ -37,9 +37,19 @@ _PROVIDER_INTENTS = {
 }
 
 
+_READ_ACTION_INTENT = re.compile(
+    r"\\b(consult\\w*|recherch\\w*|cherch\\w*|retrouv\\w*|lis\\w*|lire|"
+    r"ouvr\\w*|montre\\w*|affich\\w*|list\\w*|v[eé]rif\\w*|regard\\w*|"
+    r"analys\\w*|check|search|read|open|show|list|review|look\\s+up)\\b",
+    re.IGNORECASE,
+)
+
+
 def plugin_tools_requested(message: str) -> bool:
     text = str(message or "")
-    return any(pattern.search(text) for pattern in _PROVIDER_INTENTS.values())
+    return bool(_READ_ACTION_INTENT.search(text)) and any(
+        pattern.search(text) for pattern in _PROVIDER_INTENTS.values()
+    )
 
 
 def _tool_schema(
