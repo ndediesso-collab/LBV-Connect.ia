@@ -195,14 +195,48 @@ class ChatHubService:
             logger.warning("ORIA_COLLAB_STORAGE_CLEANUP_PENDING count=%s", len(paths), exc_info=True)
             return False
 
+    def _files_for_messages(self, actor: str, space: str, group: str,
+                            message_ids: list[str]) -> list[dict]:
+        # Validate group visibility before using the privileged database client.
+        self.group_read(actor, space, group, None, 1)
+        rows = (self.db.table("oria_collab_chat_files").select("id")
+                .eq("workspace_id", uuid(space))
+                .in_("group_message_id", message_ids)
+                .is_("deleted_at", "null").execute().data or [])
+        return rows
+
+    def _files_for_group(self, actor: str, space: str, group: str) -> list[dict]:
+        # Validate access, then page all group messages so old attachments are not missed.
+        self.group_read(actor, space, group, None, 1)
+        message_ids: list[str] = []
+        offset = 0
+        page_size = 500
+        while True:
+            page = (self.db.table("oria_collab_group_messages").select("id")
+                    .eq("group_id", uuid(group))
+                    .range(offset, offset + page_size - 1).execute().data or [])
+            message_ids.extend(row["id"] for row in page if isinstance(row, dict) and row.get("id"))
+            if len(page) < page_size:
+                break
+            offset += page_size
+
+        files: list[dict] = []
+        for start in range(0, len(message_ids), 100):
+            batch = message_ids[start:start + 100]
+            rows = (self.db.table("oria_collab_chat_files").select("id")
+                    .eq("workspace_id", uuid(space))
+                    .in_("group_message_id", batch)
+                    .is_("deleted_at", "null").execute().data or [])
+            files.extend(rows)
+        return files
+
     def delete_human_messages(self, actor: str, space: str, group: str,
                               message_ids: list[str]) -> dict:
         ids = [uuid(value) for value in message_ids]
         if not 1 <= len(ids) <= 50 or len(set(ids)) != len(ids):
             raise HTTPException(422, "Sélection de messages invalide (1 à 50 messages uniques).")
-        # Resolve the corresponding private Storage paths before the RPC marks files deleted.
-        listed = self.files(actor, space, "group", group).get("files", [])
-        targets = [row for row in listed if isinstance(row, dict) and row.get("message_id") in set(ids)]
+        # Resolve all matching private Storage paths before the RPC marks files deleted.
+        targets = self._files_for_messages(actor, space, group, ids)
         paths = self._storage_paths(actor, space, targets) if targets else []
         result = self._rpc(
             "oria_collab_chat_group_messages_delete_v1", actor, space,
@@ -228,7 +262,7 @@ class ChatHubService:
             raise HTTPException(503, "Impossible de vérifier le groupe général avant suppression.") from exc
         if any(isinstance(row, dict) and row.get("group_id") == group_id for row in general_rows):
             raise HTTPException(409, "Le groupe général de l'espace ne peut pas être supprimé.")
-        listed = self.files(actor, workspace_id, "group", group_id).get("files", [])
+        listed = self._files_for_group(actor, workspace_id, group)
         paths = self._storage_paths(actor, workspace_id, listed) if listed else []
         result = self._rpc(
             "oria_collab_chat_group_delete_v1", actor, workspace_id,
