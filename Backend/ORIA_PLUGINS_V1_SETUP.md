@@ -70,3 +70,11 @@ Apply `Backend/oria_plugins_v1.sql` to the Supabase project before deploying the
 6. Add write actions only with a confirmation gate, audit record, least-privilege permission and a clear preview of the proposed change.
 
 No provider credentials, live connections, deployment, or production migration are included in the source-code branch itself.
+
+## Security and disconnection behavior
+
+The ORIA "Disconnect" action deletes ORIA's encrypted credential copy. It does not claim to revoke a token at the provider. For complete revocation, the account owner must also revoke the ORIA application in the provider's security/connected-app settings, or delete/rotate the Render API key. This distinction is shown in the Settings UI.
+
+## Scope of this first delivery
+
+This first delivery covers connection, encrypted storage, connection checks and disconnection. It does not yet expose Gmail messages, GitHub repositories, Supabase SQL/data access or Render deployments to the main chat model. The next stage will introduce an explicit read-only action allowlist and route those results into the main chat. Sending messages, changing repositories/databases or deploying services must remain behind a separate explicit confirmation step.
