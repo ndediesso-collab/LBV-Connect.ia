@@ -378,13 +378,13 @@ class OriaPluginToolExecutor:
         if not isinstance(arguments, dict):
             raise ValueError("Arguments d'outil invalides.")
 
-        credentials = self._connection_credentials(provider)
-        token = str(credentials.get("access_token") or "")
-        if not token:
-            raise plugins.PluginCredentialError("La connexion doit être renouvelée.")
-
         audit_id = self._audit_start(provider, tool_name)
         try:
+            credentials = self._connection_credentials(provider)
+            token = str(credentials.get("access_token") or "")
+            if not token:
+                raise plugins.PluginCredentialError("La connexion doit être renouvelée.")
+
             if tool_name == "gmail_search_messages":
                 result = self._gmail_search(token, arguments)
             elif tool_name == "gmail_read_message":
