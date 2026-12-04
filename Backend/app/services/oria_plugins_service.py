@@ -312,7 +312,6 @@ def _post_oauth_token(
         url = "https://github.com/login/oauth/access_token"
         headers = {
             "Accept": "application/json",
-            "Content-Type": "application/json",
         }
         data = {
             "client_id": config["client_id"],
@@ -706,3 +705,15 @@ def frontend_plugins_url(**params: str) -> str:
         )
     query = urlencode(params)
     return f"{base}/settings/plugins" + (f"?{query}" if query else "")
+
+
+def mark_connection_status(*, user_id: str, provider: str, status: str) -> None:
+    if provider not in PROVIDERS or status not in {"error", "reauth_required"}:
+        return
+    try:
+        supabase.table("oria_plugin_connections").update(
+            {"status": status, "updated_at": _utcnow().isoformat()}
+        ).eq("user_id", user_id).eq("provider", provider).execute()
+    except Exception:
+        # Status telemetry must never mask the original provider error.
+        return
