@@ -30,8 +30,7 @@ _PROVIDER_INTENTS = {
         re.IGNORECASE,
     ),
     "render": re.compile(
-        r"\b(render|services?\s+render|d[eé]ploiements?|instances?\s+render|"
-        r"serveurs?\s+render)\b",
+        r"\b(render|services?\s+render|instances?\s+render|serveurs?\s+render)\b",
         re.IGNORECASE,
     ),
 }
