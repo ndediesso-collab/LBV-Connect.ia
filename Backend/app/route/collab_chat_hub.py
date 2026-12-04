@@ -30,6 +30,10 @@ class EditHumanMessage(BaseModel):
     content: str = Field(min_length=1,max_length=4000)
 
 
+class DeleteGroupMessages(BaseModel):
+    message_ids: list[UUID] = Field(min_length=1, max_length=50)
+
+
 @router.get("/boot")
 def boot(workspace_id: UUID, user_id: str|None=Header(None,alias="user-id"),
          authorization: str|None=Header(None,alias="authorization")):
@@ -87,6 +91,24 @@ def edit_group_message(workspace_id: UUID, group_id: UUID, message_id: UUID,
                        authorization: str|None=Header(None,alias="authorization")):
     srv,actor=service(user_id,authorization)
     return srv.edit_human(actor,str(workspace_id),str(group_id),str(message_id),body.content)
+
+
+@router.post("/groups/{group_id}/messages/delete")
+def delete_group_messages(workspace_id: UUID, group_id: UUID, body: DeleteGroupMessages,
+                          user_id: str | None = Header(None, alias="user-id"),
+                          authorization: str | None = Header(None, alias="authorization")):
+    srv, actor = service(user_id, authorization)
+    return srv.delete_human_messages(
+        actor, str(workspace_id), str(group_id), [str(message_id) for message_id in body.message_ids]
+    )
+
+
+@router.post("/groups/{group_id}/delete")
+def delete_group(workspace_id: UUID, group_id: UUID,
+                 user_id: str | None = Header(None, alias="user-id"),
+                 authorization: str | None = Header(None, alias="authorization")):
+    srv, actor = service(user_id, authorization)
+    return srv.delete_group(actor, str(workspace_id), str(group_id))
 
 
 @router.get("/notifications")

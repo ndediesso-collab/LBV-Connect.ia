@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowDown, ArrowLeft, Bell, Check, ChevronLeft, FileText, Menu, MessageCircle, MessagesSquare,
-  Download, Eye, Paperclip, Plus, RefreshCcw, Send, Settings, ShieldCheck, Sparkles, Users, Wallet, X, Copy, Pencil, Mic, Square, Play } from "lucide-react";
+  Download, Eye, Images, Paperclip, Plus, RefreshCcw, Send, Settings, ShieldCheck, Sparkles, Trash2, Users, Wallet, X, Copy, Pencil, Mic, Square, Play } from "lucide-react";
 import { collabRequest, collabSupabase, COLLAB_API_URL } from "@/lib/collaboratif-api";
 import AllocationPrompt from "@/components/collaboratif/AllocationPrompt";
 import NotificationSettings from "@/components/collaboratif/NotificationSettings";
@@ -18,8 +18,8 @@ type Context = { workspace_id: string; member_user_id: string; name: string; is_
 type Boot = { success: boolean; workspace_id: string; context: Context; general_group_id?: string | null; groups: Group[]; profiles: Person[]; privates: PrivateAi[]; directs: Direct[]; unread: number };
 type RoomKind = "group" | "direct" | "private";
 type Selection = { kind: RoomKind; id: string };
-type Message = { id: string; sender_user_id?: string | null; sender_kind?: string; role?: string; content: string; created_at: string; edited_at?: string | null; ai_request_id?: string | null };
-type FileLink = { id: string; message_id: string; original_name: string; mime_type: string; size_bytes: number; private_ai?: boolean };
+type Message = { id: string; sender_user_id?: string | null; sender_kind?: string; role?: string; content: string; created_at: string; edited_at?: string | null; deleted_at?: string | null; ai_request_id?: string | null };
+type FileLink = { id: string; message_id: string; original_name: string; mime_type: string; size_bytes: number; created_at?: string; private_ai?: boolean };
 type OwnWallet = { success: boolean; workspace_id: string; member_user_id: string;
   personal_balance: number; pack_quota: { available?: number; reserved?: number; spent?: number } };
 type DeliveryState = {success: boolean;workspace_id:string;target_id:string;
@@ -62,6 +62,7 @@ function generationStatus(phase:string,text:string):string {
   }
 }
 const date = (value: string) => { try { return new Date(value).toLocaleTimeString("fr-GA", {hour:"2-digit",minute:"2-digit"}); } catch { return ""; } };
+const fileSize = (bytes: number) => bytes < 1024 ? `${bytes} o` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(0)} Ko` : `${(bytes / (1024 * 1024)).toFixed(1)} Mo`;
 const name = (p: { first_name?: string | null; last_name?: string | null }) => [p.first_name,p.last_name].filter(Boolean).join(" ").trim() || "Collaborateur";
 const merge = (old: Message[], incoming: Message[]) => {
   const map = new Map<string,Message>();
@@ -81,6 +82,9 @@ export default function OriaCollaboratifChat() {
   const [richByRequest,setRichByRequest] = useState<Record<string,RichItem>>({});
   const [files, setFiles] = useState<FileLink[]>([]);
   const [previewFile, setPreviewFile] = useState<{file:FileLink;url:string}|null>(null);
+  const [showGallery, setShowGallery] = useState(false);
+  const [galleryFilter, setGalleryFilter] = useState<"all" | "images" | "documents" | "audio">("all");
+  const [galleryUrls, setGalleryUrls] = useState<Record<string,string>>({});
   const [before, setBefore] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
@@ -871,11 +875,85 @@ export default function OriaCollaboratifChat() {
     }catch(e){setError(e instanceof Error?e.message:"Lecture non confirmée.");}
   }
 
+  async function deleteMessage(message:Message){
+    const current=selectedRef.current;
+    if(!current||current.kind!=="group"||busy||message.deleted_at)return;
+    if(!window.confirm("Supprimer ce message ? Les pièces jointes associées seront également supprimées."))return;
+    setBusy(true);setError("");setNotice("");
+    try{
+      const result=await collabRequest<{success:boolean;workspace_id:string;group_id:string;deleted_count:number;storage_cleanup_pending?:boolean}>(
+        `${hub}/groups/${current.id}/messages/delete`,"POST",{message_ids:[message.id]});
+      if(!result.success||result.workspace_id!==space||result.group_id!==current.id||result.deleted_count<1)
+        throw new Error("La suppression du message n'a pas été confirmée.");
+      await load(current);
+      await refreshBoot();
+      setNotice(result.storage_cleanup_pending
+        ? "Message supprimé. Le nettoyage de certaines pièces jointes reste à reprendre."
+        : "Message supprimé.");
+    }catch(e){setError(e instanceof Error?e.message:"Suppression du message refusée.");}
+    finally{setBusy(false);}
+  }
+
+  async function deleteSelectedGroup(){
+    const current=currentGroup;
+    if(!current||!canDeleteGroup||busy)return;
+    if(!window.confirm("Supprimer le groupe « "+current.title+" » et son historique ? Cette action le retirera de l'espace et supprimera ses pièces jointes."))return;
+    setBusy(true);setError("");setNotice("");
+    try{
+      const result=await collabRequest<{success:boolean;workspace_id:string;group_id:string;storage_cleanup_pending?:boolean}>(
+        `${hub}/groups/${current.id}/delete`,"POST",{});
+      if(!result.success||result.workspace_id!==space||result.group_id!==current.id)
+        throw new Error("La suppression du groupe n'a pas été confirmée.");
+      setShowGallery(false);setPreviewFile(null);setMessages([]);setFiles([]);
+      const updated=await collabRequest<Boot>(`${hub}/boot`);
+      if(!updated.success||updated.workspace_id!==space||updated.context.workspace_id!==space)
+        throw new Error("Groupe supprimé, mais actualisation de l'espace non confirmée.");
+      setBoot(updated);
+      const nextId=updated.general_group_id||updated.groups.find(group=>!group.archived)?.id;
+      if(nextId){
+        const next:Selection={kind:"group",id:nextId};
+        selectedRef.current=next;setSelection(next);setSidebarOpen(false);
+        await load(next);
+      }else{
+        selectedRef.current=null;setSelection(null);setFiles([]);setMessages([]);
+      }
+      setNotice(result.storage_cleanup_pending
+        ? "Groupe supprimé. Le nettoyage de certaines pièces jointes reste à reprendre."
+        : "Groupe supprimé de l'espace.");
+    }catch(e){setError(e instanceof Error?e.message:"Suppression du groupe refusée.");}
+    finally{setBusy(false);}
+  }
+
   const fileByMessage = useMemo(()=>{
     const index=new Map<string,FileLink[]>();files.forEach(f=>index.set(f.message_id,[...(index.get(f.message_id)??[]),f]));return index;
   },[files]);
+  const galleryFiles=useMemo(()=>files.filter(file=>{
+    if(galleryFilter==="images")return file.mime_type.startsWith("image/");
+    if(galleryFilter==="audio")return file.mime_type.startsWith("audio/");
+    if(galleryFilter==="documents")return !file.mime_type.startsWith("image/")&&!file.mime_type.startsWith("audio/");
+    return true;
+  }),[files,galleryFilter]);
+
+  useEffect(()=>{
+    if(!showGallery||selection?.kind!=="group"){setGalleryUrls({});return;}
+    let active=true;
+    const images=files.filter(file=>file.mime_type.startsWith("image/")).slice(0,48);
+    void Promise.all(images.map(async file=>{
+      try{return [file.id,await verifiedFileUrl(file)] as const;}
+      catch{return [file.id,null] as const;}
+    })).then(entries=>{
+      if(!active)return;
+      const next:Record<string,string>={};
+      for(const [id,url] of entries)if(url)next[id]=url;
+      setGalleryUrls(next);
+    });
+    return ()=>{active=false;};
+  },[showGallery,files,selection?.kind,selection?.id,space,root,hub]);
+
   const members=boot?.profiles.filter(p=>p.status==="active")??[];
   const peers=members.filter(p=>p.user_id!==ownId);
+  const canDeleteGroup=boot?.context.is_owner===true && selection?.kind==="group" &&
+    Boolean(currentGroup) && selection.id!==boot?.general_group_id;
 
   // Le conteneur est FIXE : iOS/Android ne doivent jamais faire défiler
   // la page entière pour mettre le textarea au-dessus du clavier.
@@ -924,7 +1002,9 @@ export default function OriaCollaboratifChat() {
         <button className="rounded-lg p-2 hover:bg-surface-secondary sm:hidden" aria-label="Afficher les conversations" onClick={()=>setSidebarOpen(true)}><Menu size={19}/></button>
         <span className="grid size-10 shrink-0 place-items-center rounded-full border border-border">{selection?.kind==="private"?<Sparkles size={21}/>:selection?.kind==="group"?<Users size={20}/>:<MessageCircle size={20}/>}</span>
         <div className="min-w-0 flex-1"><h1 className="truncate font-semibold">{title}</h1><p className="text-xs text-muted">{selection?.kind==="group"?`${currentGroup?.message_count??0} / ${currentGroup?.message_limit??20000} messages · groupe` : selection?.kind==="direct"?(currentDirect?.read_only?"Supervision professionnelle · lecture seule":"Conversation professionnelle privée"):selection?.kind==="private"?"Chat professionnel avec ORIA":"Messages professionnels"}</p></div>
+        {selection?.kind==="group"&&<button type="button" className={smallButton+" inline-flex items-center gap-1.5"} onClick={()=>setShowGallery(true)} title="Voir les médias et fichiers du groupe"><Images size={16}/><span className="hidden sm:inline">Galerie</span><span className="tabular-nums">({files.length})</span></button>}
         {boot?.context.is_owner&&selection?.kind==="group"&&<button className={smallButton} onClick={()=>setShowGroupMember(v=>!v)} title="Gérer les participants"><Users size={17}/></button>}
+        {canDeleteGroup&&<button type="button" className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/40 px-3 py-2 text-xs font-medium text-red-600 transition hover:bg-red-500/10 disabled:opacity-40" disabled={busy} onClick={()=>void deleteSelectedGroup()} title="Supprimer ce groupe"><Trash2 size={15}/><span className="hidden sm:inline">Supprimer</span></button>}
       </header>
       {!boot?.context.pack_active&&<div className="border-b border-border px-5 py-3 text-xs">Le pack de l'administrateur est inactif : historiques consultables, nouveaux messages bloqués.</div>}
       <AllocationPrompt workspaceId={space} isOwner={boot?.context.is_owner===true} />
@@ -938,8 +1018,10 @@ export default function OriaCollaboratifChat() {
         {messages.map(m=>{
           const mine=(m.role==="user"&&selection?.kind==="private")||(m.sender_user_id!==null&&m.sender_user_id===ownId);
           const oria=m.sender_kind==="oria"||m.role==="assistant";
-          const attachments=fileByMessage.get(m.id)??[];
+          const attachments=m.deleted_at?[]:(fileByMessage.get(m.id)??[]);
           const speaker=oria?"ORIA":selection?.kind==="private"?"Moi":names.get(m.sender_user_id??"")??"Membre";
+          const canDeleteMessage=selection?.kind==="group"&&!m.deleted_at&&!oria&&!m.ai_request_id&&
+            !mentionOria.test(m.content)&&(mine||boot?.context.is_owner===true);
           return <div key={m.id} className={`flex ${mine?"justify-end":"justify-start"}`}>
             <article className={`max-w-[88%] break-words rounded-2xl px-4 py-3 text-sm shadow-sm sm:max-w-[76%] ${mine?"rounded-br-sm bg-foreground text-background":"rounded-bl-sm border border-border bg-surface text-foreground"}`}>
               {selection?.kind==="group"&&!mine&&<div className="mb-1 text-xs font-semibold opacity-75">{speaker}</div>}
@@ -950,7 +1032,7 @@ export default function OriaCollaboratifChat() {
                   @{names.get(richByRequest[m.id].caller_user_id??"")??"Participant"}
                 </div>}
               {selection?.kind==="private"&&!mine&&<div className="mb-1 flex items-center gap-1 text-xs font-semibold"><Sparkles size={12}/> ORIA</div>}
-              {editingId===m.id?<div className="space-y-2">
+              {m.deleted_at?<p className="italic opacity-60">Ce message a été supprimé.</p>:editingId===m.id?<div className="space-y-2">
                 <textarea aria-label="Modifier mon message" className={`${input} min-h-[80px]`} maxLength={4000}
                   value={editText} onChange={e=>setEditText(e.target.value)}/>
                 <div className="flex gap-2"><button type="button" className={smallButton} disabled={busy} onClick={()=>void saveEditMessage(m)}>Enregistrer</button>
@@ -968,11 +1050,13 @@ export default function OriaCollaboratifChat() {
                 </div>}
               <div className="mt-1 flex items-center justify-end gap-2 opacity-70">
                 {m.edited_at&&<span className="text-[10px]">modifié</span>}
-                <button type="button" title="Copier le message" aria-label="Copier le message"
-                  onClick={()=>void copyMessage(m.content)}><Copy size={13}/></button>
-                {mine&&!oria&&!m.ai_request_id&&!mentionOria.test(m.content)&&attachments.length===0&&
+                {!m.deleted_at&&<button type="button" title="Copier le message" aria-label="Copier le message"
+                  onClick={()=>void copyMessage(m.content)}><Copy size={13}/></button>}
+                {mine&&!oria&&!m.deleted_at&&!m.ai_request_id&&!mentionOria.test(m.content)&&attachments.length===0&&
                   <button type="button" title="Modifier mon message" aria-label="Modifier mon message"
                     disabled={busy} onClick={()=>{setEditingId(m.id);setEditText(m.content);}}><Pencil size={13}/></button>}
+                {canDeleteMessage&&<button type="button" title="Supprimer le message" aria-label="Supprimer le message"
+                  disabled={busy} onClick={()=>void deleteMessage(m)}><Trash2 size={13}/></button>}
               </div>
                {attachments.map(f=>f.mime_type.startsWith("audio/")?
                  <div key={f.id} className="mt-2 rounded-lg border border-border p-2 text-xs">
@@ -1025,6 +1109,46 @@ export default function OriaCollaboratifChat() {
             </article>
           </div>}
       </div>
+      {showGallery&&selection?.kind==="group"&&<div role="dialog" aria-modal="true" aria-label="Galerie du groupe" className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 sm:p-6">
+        <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-border bg-background text-foreground shadow-2xl">
+          <div className="flex items-center justify-between gap-3 border-b border-border p-4 sm:p-5">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-surface"><Images size={20}/></span>
+              <div className="min-w-0"><h2 className="truncate font-semibold">Galerie du groupe</h2><p className="text-xs text-muted">{files.length} fichier(s) partagé(s)</p></div>
+            </div>
+            <button type="button" className="rounded-lg p-2 hover:bg-surface-secondary" aria-label="Fermer la galerie" onClick={()=>setShowGallery(false)}><X size={20}/></button>
+          </div>
+          <div className="flex flex-wrap gap-2 border-b border-border px-4 py-3">
+            <button type="button" onClick={()=>setGalleryFilter("all")} className={galleryFilter==="all"?"rounded-full border border-foreground bg-foreground px-3 py-1.5 text-xs text-background":"rounded-full border border-border px-3 py-1.5 text-xs text-muted"}>Tout · {files.length}</button>
+            <button type="button" onClick={()=>setGalleryFilter("images")} className={galleryFilter==="images"?"rounded-full border border-foreground bg-foreground px-3 py-1.5 text-xs text-background":"rounded-full border border-border px-3 py-1.5 text-xs text-muted"}>Photos · {files.filter(file=>file.mime_type.startsWith("image/")).length}</button>
+            <button type="button" onClick={()=>setGalleryFilter("documents")} className={galleryFilter==="documents"?"rounded-full border border-foreground bg-foreground px-3 py-1.5 text-xs text-background":"rounded-full border border-border px-3 py-1.5 text-xs text-muted"}>Documents · {files.filter(file=>!file.mime_type.startsWith("image/")&&!file.mime_type.startsWith("audio/")).length}</button>
+            <button type="button" onClick={()=>setGalleryFilter("audio")} className={galleryFilter==="audio"?"rounded-full border border-foreground bg-foreground px-3 py-1.5 text-xs text-background":"rounded-full border border-border px-3 py-1.5 text-xs text-muted"}>Audio · {files.filter(file=>file.mime_type.startsWith("audio/")).length}</button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
+            {!galleryFiles.length?<div className="grid min-h-56 place-items-center text-center text-sm text-muted"><div><Images size={30} className="mx-auto mb-3 opacity-60"/><p>Aucun fichier dans cette catégorie.</p><p className="mt-1 text-xs">Les fichiers et médias partagés dans ce groupe apparaîtront ici.</p></div></div>:
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                {galleryFiles.map(file=>{
+                  const isImage=file.mime_type.startsWith("image/");
+                  const isAudio=file.mime_type.startsWith("audio/");
+                  return <article key={file.id} className="overflow-hidden rounded-xl border border-border bg-surface">
+                    <button type="button" className="block aspect-[4/3] w-full overflow-hidden bg-surface-secondary" onClick={()=>{setShowGallery(false);if(isAudio)void listenVoice(file);else void previewAttachment(file);}} title={isAudio?"Écouter le fichier":"Ouvrir le fichier"}>
+                      {isImage&&galleryUrls[file.id]?<img src={galleryUrls[file.id]} alt={file.original_name} loading="lazy" className="h-full w-full object-cover transition hover:scale-[1.02]"/>:
+                        <span className="flex h-full flex-col items-center justify-center gap-2 text-muted">{isAudio?<Mic size={30}/>:<FileText size={30}/>}<span className="max-w-[90%] truncate px-2 text-[10px]">{isAudio?"Fichier audio":file.mime_type==="application/pdf"?"Document PDF":"Document"}</span></span>}
+                    </button>
+                    <div className="space-y-2 p-3">
+                      <p className="truncate text-xs font-medium" title={file.original_name}>{file.original_name}</p>
+                      <p className="text-[10px] text-muted">{fileSize(file.size_bytes)}{file.created_at&&" · "+date(file.created_at)}</p>
+                      <div className="flex items-center justify-between gap-2">
+                        <button type="button" className="text-xs underline underline-offset-2" onClick={()=>{setShowGallery(false);if(isAudio)void listenVoice(file);else void previewAttachment(file);}}>{isAudio?"Écouter":"Aperçu"}</button>
+                        <button type="button" className="rounded-lg p-1.5 hover:bg-surface-secondary" title="Télécharger" aria-label={"Télécharger "+file.original_name} onClick={()=>void openFile(file)}><Download size={15}/></button>
+                      </div>
+                    </div>
+                  </article>;
+                })}
+              </div>}
+          </div>
+        </div>
+      </div>}
       {previewFile&&<div role="dialog" aria-modal="true" aria-label={`Aperçu ${previewFile.file.original_name}`} className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"><div className="flex h-[min(85vh,850px)] w-[min(96vw,1050px)] flex-col overflow-hidden rounded-2xl bg-background text-foreground"><div className="flex items-center justify-between gap-3 border-b border-border p-3"><span className="truncate font-medium">{previewFile.file.original_name}</span><div className="flex items-center gap-3"><button type="button" aria-label="Télécharger" onClick={()=>void openFile(previewFile.file)}><Download size={18}/></button><button type="button" aria-label="Fermer l’aperçu" onClick={()=>setPreviewFile(null)}><X size={18}/></button></div></div><div className="min-h-0 flex-1 bg-surface p-2">{previewFile.file.mime_type.startsWith('image/')?<img src={previewFile.url} alt={previewFile.file.original_name} className="h-full w-full object-contain"/>:(['application/pdf','text/plain'].includes(previewFile.file.mime_type))?<iframe title={previewFile.file.original_name} src={previewFile.url} className="h-full w-full rounded-md bg-white"/>:<div className="grid h-full place-items-center text-center text-sm text-muted"><div>Aperçu natif non pris en charge pour ce format.<br/>Utilise Télécharger pour consulter le fichier original.</div></div>}</div></div></div>}
       {selection&&<div className={`relative z-10 shrink-0 border-t border-border bg-surface px-3 py-2 ${keyboardVisible ? "pb-3" : "pb-[max(12px,env(safe-area-inset-bottom))]"} sm:px-6 sm:py-3`}>
         {showJumpToBottom&&<button type="button" onClick={()=>jumpToLatest("smooth")}

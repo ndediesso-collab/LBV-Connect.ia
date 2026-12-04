@@ -5,6 +5,7 @@ claims about sender/workspace from the request body. Files are privately stored.
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 from pathlib import PurePosixPath
@@ -12,6 +13,8 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
+
+logger = logging.getLogger(__name__)
 
 BUCKET = "oria-collab-private"
 MAX_UPLOAD = 8 * 1024 * 1024
@@ -77,6 +80,22 @@ class ChatHubService:
             raise
         except Exception as exc:
             msg = str(exc).lower()
+            if "collab_group_delete_ai_pending" in msg:
+                raise HTTPException(409, "Suppression impossible : une génération ORIA est encore en cours dans ce groupe.") from exc
+            if "collab_group_delete_general_forbidden" in msg:
+                raise HTTPException(409, "Le groupe général de l'espace ne peut pas être supprimé.") from exc
+            if "collab_group_delete_not_found" in msg:
+                raise HTTPException(404, "Groupe introuvable dans cet espace.") from exc
+            if "collab_group_delete_forbidden" in msg:
+                raise HTTPException(403, "Seul l'administrateur de l'espace peut supprimer un groupe.") from exc
+            if "collab_message_delete_ai_forbidden" in msg:
+                raise HTTPException(403, "Les messages de facturation et les demandes adressées à ORIA ne peuvent pas être supprimés.") from exc
+            if "collab_message_delete_forbidden" in msg:
+                raise HTTPException(403, "Vous ne pouvez supprimer que vos propres messages.") from exc
+            if "collab_message_delete_not_found" in msg:
+                raise HTTPException(404, "Message introuvable dans ce groupe.") from exc
+            if "collab_message_delete_invalid_input" in msg:
+                raise HTTPException(422, "Sélection de messages invalide (1 à 50 messages uniques).") from exc
             if any(s in msg for s in ("collab_edit_not_owner_or_ai_message",
                                   "collab_edit_attachment_message", "collab_edit_ai_prompt_forbidden")):
                 raise HTTPException(403, "Ce message ne peut pas etre modifie.") from exc
@@ -142,6 +161,121 @@ class ChatHubService:
         if result.get("group_id") != uuid(group) or result.get("message_id") != uuid(message):
             raise HTTPException(503,"Confirmation d'edition incoherente.")
         return result
+
+    def _storage_paths(self, actor: str, space: str, files: list[dict]) -> list[str]:
+        """Resolve only authorized objects in this workspace before soft deletion."""
+        workspace_id = uuid(space)
+        paths: list[str] = []
+        seen: set[str] = set()
+        for row in files:
+            file_id = row.get("id") if isinstance(row, dict) else None
+            if not isinstance(file_id, str):
+                raise HTTPException(503, "Métadonnées de pièce jointe invalides.")
+            access = self._rpc(
+                "oria_collab_chat_file_access_v1", actor, workspace_id,
+                p_file_id=uuid(file_id),
+            )
+            path = access.get("storage_path")
+            if not isinstance(path, str) or not path.startswith(workspace_id + "/") or ".." in path.split("/"):
+                raise HTTPException(503, "Chemin de pièce jointe invalide.")
+            if path not in seen:
+                paths.append(path)
+                seen.add(path)
+        return paths
+
+    def _remove_storage_paths(self, paths: list[str]) -> bool:
+        """Delete objects through Storage API; never write directly to storage.objects."""
+        if not paths:
+            return True
+        try:
+            self.db.storage.from_(BUCKET).remove(paths)
+            return True
+        except Exception:
+            # Database tombstones remain authoritative; the private bucket is never made public.
+            logger.warning("ORIA_COLLAB_STORAGE_CLEANUP_PENDING count=%s", len(paths), exc_info=True)
+            return False
+
+    def _files_for_messages(self, actor: str, space: str, group: str,
+                            message_ids: list[str]) -> list[dict]:
+        # Validate group visibility before using the privileged database client.
+        self.group_read(actor, space, group, None, 1)
+        rows = (self.db.table("oria_collab_chat_files").select("id")
+                .eq("workspace_id", uuid(space))
+                .in_("group_message_id", message_ids)
+                .is_("deleted_at", "null").execute().data or [])
+        return rows
+
+    def _files_for_group(self, actor: str, space: str, group: str) -> list[dict]:
+        # Validate access, then page all group messages so old attachments are not missed.
+        self.group_read(actor, space, group, None, 1)
+        message_ids: list[str] = []
+        offset = 0
+        page_size = 500
+        while True:
+            page = (self.db.table("oria_collab_group_messages").select("id")
+                    .eq("group_id", uuid(group))
+                    .range(offset, offset + page_size - 1).execute().data or [])
+            message_ids.extend(row["id"] for row in page if isinstance(row, dict) and row.get("id"))
+            if len(page) < page_size:
+                break
+            offset += page_size
+
+        files: list[dict] = []
+        for start in range(0, len(message_ids), 100):
+            batch = message_ids[start:start + 100]
+            rows = (self.db.table("oria_collab_chat_files").select("id")
+                    .eq("workspace_id", uuid(space))
+                    .in_("group_message_id", batch)
+                    .is_("deleted_at", "null").execute().data or [])
+            files.extend(rows)
+        return files
+
+    def delete_human_messages(self, actor: str, space: str, group: str,
+                              message_ids: list[str]) -> dict:
+        ids = [uuid(value) for value in message_ids]
+        if not 1 <= len(ids) <= 50 or len(set(ids)) != len(ids):
+            raise HTTPException(422, "Sélection de messages invalide (1 à 50 messages uniques).")
+        # Resolve all matching private Storage paths before the RPC marks files deleted.
+        targets = self._files_for_messages(actor, space, group, ids)
+        paths = self._storage_paths(actor, space, targets) if targets else []
+        result = self._rpc(
+            "oria_collab_chat_group_messages_delete_v1", actor, space,
+            p_group_id=uuid(group), p_message_ids=ids,
+        )
+        if result.get("group_id") != uuid(group) or result.get("workspace_id") != uuid(space):
+            raise HTTPException(503, "Confirmation de suppression incohérente.")
+        cleaned = self._remove_storage_paths(paths)
+        return {
+            **result,
+            "storage_cleanup_pending": not cleaned,
+            "storage_cleanup_pending_count": 0 if cleaned else len(paths),
+        }
+
+    def delete_group(self, actor: str, space: str, group: str) -> dict:
+        workspace_id, group_id = uuid(space), uuid(group)
+        # The default/general room is protected twice: here and in the database migration.
+        try:
+            general_rows = (self.db.table("oria_collab_chat_general")
+                            .select("group_id").eq("workspace_id", workspace_id)
+                            .limit(1).execute().data or [])
+        except Exception as exc:
+            raise HTTPException(503, "Impossible de vérifier le groupe général avant suppression.") from exc
+        if any(isinstance(row, dict) and row.get("group_id") == group_id for row in general_rows):
+            raise HTTPException(409, "Le groupe général de l'espace ne peut pas être supprimé.")
+        listed = self._files_for_group(actor, workspace_id, group)
+        paths = self._storage_paths(actor, workspace_id, listed) if listed else []
+        result = self._rpc(
+            "oria_collab_chat_group_delete_v1", actor, workspace_id,
+            p_group_id=group_id,
+        )
+        if result.get("group_id") != group_id or result.get("workspace_id") != workspace_id:
+            raise HTTPException(503, "Confirmation de suppression du groupe incohérente.")
+        cleaned = self._remove_storage_paths(paths)
+        return {
+            **result,
+            "storage_cleanup_pending": not cleaned,
+            "storage_cleanup_pending_count": 0 if cleaned else len(paths),
+        }
 
     def direct_open(self, actor: str, space: str, other: str) -> dict:
         return self._rpc("oria_collab_chat_direct_open_v1", actor, space, p_other_user_id=uuid(other))
