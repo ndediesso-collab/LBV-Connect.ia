@@ -17,6 +17,7 @@ from app.services.oria_plugins_service import (
     disconnect_provider,
     frontend_plugins_url,
     list_connections,
+    mark_connection_status,
     test_connection,
 )
 
@@ -154,6 +155,12 @@ def test_plugin_connection(
         result = test_connection(user_id=uid, provider=provider)
         return {"success": True, "connection": result}
     except Exception as exc:
+        status = "error"
+        if isinstance(exc, PluginCredentialError):
+            detail = str(exc).lower()
+            if "renouvel" in detail or "révoqu" in detail or "refusé" in detail:
+                status = "reauth_required"
+        mark_connection_status(user_id=uid, provider=provider, status=status)
         _raise_plugin_error(exc)
 
 
