@@ -122,7 +122,7 @@ export default function OriaPluginsSettingsPage() {
         connectFailed: "Impossible de connecter ce fournisseur.",
         disconnectConfirm: "Voulez-vous vraiment déconnecter ce compte ?",
         noPermission:
-          "Les actions qui modifient ou envoient des données demanderont une confirmation explicite.",
+          "Les actions d'envoi, de modification ou de déploiement demanderont toujours une confirmation explicite.",
         noConnections: "Aucune connexion n'est encore configurée.",
       }
     : {
@@ -152,7 +152,7 @@ export default function OriaPluginsSettingsPage() {
         connectFailed: "Unable to connect this provider.",
         disconnectConfirm: "Are you sure you want to disconnect this account?",
         noPermission:
-          "Actions that change or send data will require your explicit confirmation.",
+          "Sending, changing data or deploying services will always require your explicit confirmation.",
         noConnections: "No connection has been configured yet.",
       };
 
