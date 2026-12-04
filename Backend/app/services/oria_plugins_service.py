@@ -139,6 +139,12 @@ def _oauth_state_insert(
     try:
         (
             supabase.table("oria_plugin_oauth_states")
+            .delete()
+            .lt("expires_at", _utcnow().isoformat())
+            .execute()
+        )
+        (
+            supabase.table("oria_plugin_oauth_states")
             .insert(
                 {
                     "state_hash": state_hash,
@@ -619,6 +625,19 @@ def _probe_provider(provider: str, credentials: dict[str, Any]) -> dict[str, Any
         return {"account_label": "Clé API Render", "metadata": {"service_sample_count": count}}
 
     account_id, account_label, scopes, metadata = _provider_identity(provider, token)
+    if provider == "google":
+        gmail_profile = _http_json(
+            "GET",
+            "https://gmail.googleapis.com/gmail/v1/users/me/profile",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        if not isinstance(gmail_profile, dict):
+            raise PluginCredentialError("Impossible de vérifier l'accès Gmail.")
+        metadata = {
+            **metadata,
+            "gmail_messages_total": gmail_profile.get("messagesTotal"),
+            "gmail_threads_total": gmail_profile.get("threadsTotal"),
+        }
     return {
         "provider_account_id": account_id,
         "account_label": account_label,
