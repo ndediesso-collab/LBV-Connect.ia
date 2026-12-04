@@ -248,3 +248,12 @@ def test_plugin_request_detector_requires_a_read_action_and_matches_only_support
     assert plugin_tools_requested("Consulte mes mails Gmail.") is True
     assert plugin_tools_requested("Liste mes services Render.") is True
     assert plugin_tools_requested("Vérifie mes déploiements sur Render.") is False
+
+def test_shared_group_plugin_consent_rejects_negated_and_non_affirmative_phrases():
+    from app.services.oria_plugin_tools import plugin_group_share_confirmed
+
+    assert plugin_group_share_confirmed("Consulte Gmail et partage avec le groupe")
+    assert not plugin_group_share_confirmed("Consulte Gmail mais ne partage pas avec le groupe")
+    assert not plugin_group_share_confirmed("Consulte Gmail, je ne veux pas partager avec le groupe")
+    assert not plugin_group_share_confirmed("Consulte Gmail sans partage avec le groupe")
+    assert not plugin_group_share_confirmed("Consulte Gmail, pas de partage avec le groupe")
