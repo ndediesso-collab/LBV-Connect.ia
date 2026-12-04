@@ -173,12 +173,12 @@ export default function OriaPluginsSettingsPage() {
 
       const headers = new Headers(options.headers);
       headers.set("user-id", session.user.id);
-      headers.set("authorization", \`Bearer \${session.access_token}\`);
+      headers.set("authorization", `Bearer ${session.access_token}`);
       if (options.body && !(options.body instanceof FormData)) {
         headers.set("Content-Type", "application/json");
       }
 
-      const response = await fetch(\`\${API_URL}/plugins\${path}\`, {
+      const response = await fetch(`${API_URL}/plugins${path}`, {
         ...options,
         headers,
       });
@@ -238,7 +238,7 @@ export default function OriaPluginsSettingsPage() {
     setError("");
     try {
       const result = await request<ApiResponse<{ authorization_url: string }>>(
-        \`/\${provider}/oauth/start\`,
+        `/${provider}/oauth/start`,
         { method: "POST" },
       );
       window.location.assign(result.authorization_url);
@@ -277,7 +277,7 @@ export default function OriaPluginsSettingsPage() {
     setSuccess("");
     try {
       await request<ApiResponse<{ connection: Connection }>>(
-        \`/\${provider}/test\`,
+        `/${provider}/test`,
         { method: "POST" },
       );
       setSuccess(t.verified);
@@ -296,7 +296,7 @@ export default function OriaPluginsSettingsPage() {
     setSuccess("");
     try {
       await request<ApiResponse<{ disconnected: Provider }>>(
-        \`/\${provider}\`,
+        `/${provider}`,
         { method: "DELETE" },
       );
       setSuccess(t.disconnected);
@@ -397,7 +397,7 @@ export default function OriaPluginsSettingsPage() {
                         <p className="mt-2 text-xs font-medium text-muted-strong">
                           {connection.account_label}
                           {typeof connection.metadata?.project_count === "number"
-                            ? \` · \${connection.metadata.project_count} projet(s)\`
+                            ? ` · ${connection.metadata.project_count} projet(s)`
                             : ""}
                         </p>
                       ) : null}
