@@ -1,0 +1,62 @@
+name: ORIA Collaboratif Chat Actions
+
+on:
+  push:
+    branches:
+      - chantier/oria-collaboratif-chat-actions-v1
+    paths:
+      - "Backend/app/services/oria_collab_chat_hub_service.py"
+      - "Backend/app/route/collab_chat_hub.py"
+      - "Backend/tests/test_oria_collab_chat_actions.py"
+      - "Frontend/app/collaboratif/espaces/**/chat/page.tsx"
+      - "ORIA_COLLAB_P17_CHAT_DELETE_GALLERY.sql"
+      - ".github/workflows/oria-collaboratif-chat.yml"
+  pull_request:
+    paths:
+      - "Backend/app/services/oria_collab_chat_hub_service.py"
+      - "Backend/app/route/collab_chat_hub.py"
+      - "Backend/tests/test_oria_collab_chat_actions.py"
+      - "Frontend/app/collaboratif/espaces/**/chat/page.tsx"
+      - "ORIA_COLLAB_P17_CHAT_DELETE_GALLERY.sql"
+      - ".github/workflows/oria-collaboratif-chat.yml"
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Backend
+    env:
+      ORIA_COLLABORATIF_ENABLED: "1"
+      ORIA_COLLAB_WORKSPACE_CONTEXT_ENABLED: "1"
+      ORIA_COLLAB_CHAT_UNIFIED_ENABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install fastapi==0.136.0 python-multipart==0.0.20 pytest==9.0.2
+      - name: Compile chat API
+        run: python -m py_compile app/services/oria_collab_chat_hub_service.py app/route/collab_chat_hub.py
+      - name: Test deletion and storage cleanup rules
+        run: python -m pytest -q tests/test_oria_collab_chat_actions.py
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: Frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: TypeScript check
+        run: npx tsc --noEmit
