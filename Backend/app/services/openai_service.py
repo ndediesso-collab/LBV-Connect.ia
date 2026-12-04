@@ -3539,6 +3539,7 @@ class OpenAIService:
         response: Any,
         request: dict[str, Any],
         executor: OriaPluginToolExecutor,
+        allowed_tool_names: set[str],
         web: bool,
     ) -> tuple[Any, dict[str, int], int]:
         """Exécute les function calls autorisés et agrège l'usage de chaque réponse."""
@@ -3574,6 +3575,17 @@ class OpenAIService:
                 raw_arguments = self._value(call, "arguments", "{}")
                 if not call_id or not name:
                     raise RuntimeError("Appel d'outil ORIA Plugins incomplet.")
+                if name not in allowed_tool_names:
+                    tool_result = {
+                        "success": False,
+                        "error": "Cet outil n'est pas autorisé pour les services demandés.",
+                    }
+                    function_outputs.append({
+                        "type": "function_call_output",
+                        "call_id": call_id,
+                        "output": json.dumps(tool_result, ensure_ascii=False),
+                    })
+                    continue
                 if isinstance(raw_arguments, str):
                     if len(raw_arguments) > 12000:
                         raise RuntimeError("Arguments ORIA Plugins trop volumineux.")
@@ -4037,6 +4049,11 @@ class OpenAIService:
                 response=response,
                 request=request,
                 executor=plugin_executor,
+                allowed_tool_names={
+                    str(tool.get("name"))
+                    for tool in plugin_tool_definitions
+                    if tool.get("name")
+                },
                 web=web,
             )
             result = self._build_chat_result(
