@@ -38,9 +38,9 @@ _PROVIDER_INTENTS = {
 
 
 _READ_ACTION_INTENT = re.compile(
-    r"\\b(consult\\w*|recherch\\w*|cherch\\w*|retrouv\\w*|lis\\w*|lire|"
-    r"ouvr\\w*|montre\\w*|affich\\w*|list\\w*|v[eé]rif\\w*|regard\\w*|"
-    r"analys\\w*|check|search|read|open|show|list|review|look\\s+up)\\b",
+    r"\b(consult\w*|recherch\w*|cherch\w*|retrouv\w*|lis\w*|lire|"
+    r"ouvr\w*|montre\w*|affich\w*|list\w*|v[eé]rif\w*|regard\w*|"
+    r"analys\w*|check|search|read|open|show|list|review|look\s+up)\b",
     re.IGNORECASE,
 )
 
