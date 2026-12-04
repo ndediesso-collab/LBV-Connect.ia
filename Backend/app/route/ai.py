@@ -75,7 +75,9 @@ from app.repositories.supabase_artifact_repository import (
 
 
 from app.services.openai_service import OpenAIService
-from app.services.oria_plugin_tools import plugin_tools_requested
+from app.services.oria_plugin_tools import (
+    plugin_tools_requested, MAX_PLUGIN_TOOL_RESULT_RESERVE_TOKENS,
+)
 from app.services.chat_provider_router import (
     ChatProvider, active_chat_provider, select_chat_model,
     ChatProviderConfigurationError, ChatModelNotAvailableError,
@@ -4490,7 +4492,7 @@ def _oria_openrouter_preflight(*, service: OpenRouterChatService,
                 detail="Aucun compte externe connecté ne correspond à cette demande. Connecte le service dans Paramètres → Plugins ORIA.",
             )
         plugin_output_cap = min(provider_cap, 8_000)
-        reserve_input = estimated_input_tokens * 3 + 4_096
+        reserve_input = estimated_input_tokens * 3 + 4_096 + MAX_PLUGIN_TOOL_RESULT_RESERVE_TOKENS
         reserve_output = plugin_output_cap * 3
         if reserve_input > 250_000 or reserve_output > 32_000:
             raise HTTPException(
