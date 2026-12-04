@@ -35,6 +35,7 @@ class GroupAsk(BaseModel):
     prompt: str = Field(min_length=1, max_length=4000)
     reasoning_mode: str = "balanced"
     web: bool = False
+    share_personal_data: bool = False
 
 
 class ArtifactPlan(BaseModel):
@@ -100,7 +101,8 @@ async def group_ask(workspace_id: UUID, group_id: UUID, body: GroupAsk,
         f'group:{workspace_id}:{body.request_id}',
         lambda: ScopedAiWorkspaceService(supabase).group_ask(
             uid, str(workspace_id), str(group_id),
-            str(body.request_id), body.model, body.prompt, body.reasoning_mode, body.web,
+            str(body.request_id), body.model, body.prompt, body.reasoning_mode,
+            body.web, body.share_personal_data,
         ),
     )
 

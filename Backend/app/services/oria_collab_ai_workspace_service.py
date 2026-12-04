@@ -153,7 +153,7 @@ class ScopedAiWorkspaceService:
 
     async def group_ask(self, actor: str, space: str, group: str,
                         request_id: str, model: str, prompt: str, reasoning_mode: str,
-                        web: bool = False) -> dict:
+                        web: bool = False, share_personal_data: bool = False) -> dict:
         self.authorize(actor, space, "group", group)
         # P2: GroupAiService validates intent, feature flag and billing before
         # calling the SAME principal-chat artifact compiler.
@@ -161,7 +161,8 @@ class ScopedAiWorkspaceService:
         answer = await GroupAiService(self.db).ask(
             validated_uuid(actor), group_id=validated_uuid(group),
             request_id=validated_uuid(request_id), model=model,
-            prompt=prompt, reasoning_mode=reasoning_mode, workspace_id=validated_uuid(space),web=web,
+            prompt=prompt, reasoning_mode=reasoning_mode, workspace_id=validated_uuid(space),
+            web=web, share_personal_data=share_personal_data,
         )
         return {**answer, "workspace_id": validated_uuid(space)}
 

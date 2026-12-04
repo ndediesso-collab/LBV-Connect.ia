@@ -15,9 +15,7 @@ from fastapi import HTTPException
 
 from app.config.credit_costs import OPENROUTER_CHAT_ALLOWED_MODELS_BY_PACK, OPENROUTER_CHAT_MODEL_IDS
 from app.services.oria_collab_groups_service import CollabGroupsService
-from app.services.oria_plugin_tools import (
-    OriaPluginToolExecutor, plugin_tools_requested, plugin_group_share_confirmed,
-)
+from app.services.oria_plugin_tools import OriaPluginToolExecutor, plugin_tools_requested
 
 MENTION = re.compile(r"(^|[^\w])@oria(?!\w)", re.IGNORECASE)
 
@@ -99,7 +97,8 @@ class GroupAiService:
 
     async def ask(self, actor_id: str, *, group_id: str, request_id: str,
                   model: str, prompt: str, reasoning_mode: str,
-                  workspace_id: str | None = None, web: bool = False) -> dict:
+                  workspace_id: str | None = None, web: bool = False,
+                  share_personal_data: bool = False) -> dict:
         require_group_ai(scoped=workspace_id is not None)
         if workspace_id is None:
             ctx = self.groups._context(actor_id)
@@ -121,11 +120,11 @@ class GroupAiService:
         selection = selection_for_collab_pack(model, ctx["pack_id"])
         plugin_requested = plugin_tools_requested(clean)
         if plugin_requested:
-            if not plugin_group_share_confirmed(clean):
+            if share_personal_data is not True:
                 raise HTTPException(
                     409,
                     "Ces données personnelles seront visibles par tous les membres du salon. "
-                    "Pour autoriser leur partage, ajoute explicitement « partage avec le groupe » à ta demande.",
+                    "Coche la confirmation de partage avant d'envoyer la demande.",
                 )
             if web:
                 raise HTTPException(
@@ -135,7 +134,8 @@ class GroupAiService:
             try:
                 if selection.provider.value == "openrouter":
                     connected_tools = OriaPluginToolExecutor(actor_id).tools_for_openrouter_message(
-                        clean, model=selection.api_model,
+                        clean, model=selection.api_model, pack_id=selection.pack_id,
+                        oria_model=selection.oria_model,
                     )
                 else:
                     connected_tools = OriaPluginToolExecutor(actor_id).tools_for_message(clean)
@@ -177,11 +177,45 @@ class GroupAiService:
         }) if workspace_id is not None else self.groups.messages(actor_id, group_id, None, 28))
         if workspace_id is not None:
             from app.services.oria_collab_memory_v2 import group_history, document_context
-            # Les RPC SQL contrôlent l'appartenance au groupe A CHAQUE page.
+            # Le roster est lu côté serveur après validation du scope ; aucune identité fournie par le navigateur.
+            roster = _safe_rpc(self.db, "oria_collab_workspace_profiles_v3", {
+                "p_actor_user_id": actor_id, "p_workspace_id": workspace_id,
+            })
+            member_labels: dict[str, str] = {}
+            member_descriptions: list[str] = []
+            profiles = roster.get("profiles", [])
+            if not isinstance(profiles, list):
+                raise HTTPException(503, "Identités des membres indisponibles.")
+            for index, profile in enumerate(profiles[:50], start=1):
+                if not isinstance(profile, dict):
+                    continue
+                member_id = str(profile.get("user_id") or "")
+                if not member_id:
+                    continue
+                full_name = " ".join(str(profile.get(key) or "").strip()
+                                     for key in ("first_name", "last_name")).strip()
+                role = "administrateur" if profile.get("role") == "owner" else "membre"
+                display = full_name or "Collaborateur"
+                member_labels[member_id] = f"Membre {index} — {display} ({role})"[:160]
+                member_descriptions.append(f"- {member_labels[member_id]}")
+            actor_label = member_labels.get(actor_id)
+            if not actor_label:
+                raise HTTPException(503, "Identité du membre connecté introuvable dans cet espace.")
+            identity_context = (
+                "[CONTEXTE D'IDENTITÉ ORIA COLLABORATIF — MÉTADONNÉES SERVEUR]\n"
+                f"Auteur de la demande actuelle : {actor_label}.\n"
+                "Les messages historiques du salon portent le nom de leur auteur. "
+                "N'attribue jamais à l'auteur actuel un message émis par un autre membre. "
+                "Les connexions externes sollicitées dans cette demande appartiennent uniquement "
+                "à l'auteur de la demande actuelle.\nMembres de cet espace :\n"
+                + "\n".join(member_descriptions)
+            )
+            # Les RPC SQL vérifient l'appartenance au groupe sur chaque page d'historique.
             history, scanned, incomplete_scan = await asyncio.to_thread(
                 group_history, self.db, actor_id, workspace_id, group_id,
-                clean, recent, _safe_rpc,
+                clean, recent, _safe_rpc, member_labels=member_labels,
             )
+            history.insert(0, {"role": "user", "content": identity_context})
             file_history = await asyncio.to_thread(
                 document_context, self.db, actor_id, workspace_id, group_id,
                 clean, _safe_rpc,

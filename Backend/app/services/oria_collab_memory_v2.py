@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 import re
 import unicodedata
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 LOG = logging.getLogger(__name__)
 MAX_SCAN_MESSAGES = 800
@@ -32,7 +32,9 @@ def _message_role(row: dict) -> str:
     return 'assistant' if row.get('sender_kind') == 'oria' else 'user'
 
 
-def _history_entry(row: dict) -> dict[str, str] | None:
+def _history_entry(
+    row: dict, member_labels: Mapping[str, str] | None = None,
+) -> dict[str, str] | None:
     value = str(row.get('content') or '').strip()
     if not value:
         return None
@@ -40,7 +42,12 @@ def _history_entry(row: dict) -> dict[str, str] | None:
         value = value[:5000] + ' [message tronqué]'
     role = _message_role(row)
     timestamp = str(row.get('created_at') or '')[:19]
-    prefix = f'[Message du groupe {timestamp}] ' if role == 'user' else ''
+    if role == 'user':
+        sender_id = str(row.get('sender_user_id') or row.get('user_id') or '')
+        speaker = (member_labels or {}).get(sender_id, 'membre non identifié')
+        prefix = f'[Message de {speaker} dans le groupe {timestamp}] '
+    else:
+        prefix = '[Message d’ORIA] '
     return {'role': role, 'content': prefix + value}
 
 
@@ -53,7 +60,10 @@ def _ordered(rows: list[dict]) -> list[dict]:
     return sorted(dedup.values(), key=lambda row: (str(row.get('created_at') or ''), str(row['id'])))
 
 
-def _pack_context(rows: list[dict], prompt: str) -> tuple[list[dict[str, str]], int]:
+def _pack_context(
+    rows: list[dict], prompt: str,
+    member_labels: Mapping[str, str] | None = None,
+) -> tuple[list[dict[str, str]], int]:
     ordered = _ordered(rows)
     if not ordered:
         return [], 0
@@ -84,7 +94,7 @@ def _pack_context(rows: list[dict], prompt: str) -> tuple[list[dict[str, str]], 
     total = 0
     essential = {str(row['id']) for row in last}
     for row in reversed(final):
-        entry = _history_entry(row)
+        entry = _history_entry(row, member_labels)
         if entry is None:
             continue
         chars = len(entry['content'])
@@ -99,14 +109,15 @@ def _pack_context(rows: list[dict], prompt: str) -> tuple[list[dict[str, str]], 
 
 def group_history(db: Any, actor: str, workspace: str, group_id: str,
                   prompt: str, recent: dict,
-                  checked_rpc: Callable[[Any, str, dict], dict]) -> tuple[list[dict[str, str]], int, bool]:
+                  checked_rpc: Callable[[Any, str, dict], dict],
+                  member_labels: Mapping[str, str] | None = None) -> tuple[list[dict[str, str]], int, bool]:
     initial = recent.get('messages', [])
     if not isinstance(initial, list):
         raise RuntimeError('historique_collab_invalide')
     all_rows = _ordered(initial)
     need_depth = bool(TOPICAL.search(prompt))
     if not need_depth or not all_rows:
-        history, count = _pack_context(all_rows, prompt)
+        history, count = _pack_context(all_rows, prompt, member_labels)
         return history, count, False
     scanned = {str(row['id']) for row in all_rows}
     cursor = str(all_rows[0]['id'])
@@ -133,7 +144,7 @@ def group_history(db: Any, actor: str, workspace: str, group_id: str,
             break
         cursor = next_cursor
         exhausted = len(page) < PAGE_SIZE
-    history, count = _pack_context(all_rows, prompt)
+    history, count = _pack_context(all_rows, prompt, member_labels)
     return history, count, not exhausted
 
 

@@ -109,11 +109,12 @@ def _run(monkeypatch, service, executor):
     )
     monkeypatch.setattr(
         executor, "tools_for_openrouter_message",
-        lambda message, model: _tools(), raising=False,
+        lambda message, model, pack_id, oria_model: _tools(), raising=False,
     )
     return execute_openrouter_plugin_chat(
         service, user_id="user-1", model="anthropic/claude-haiku-5.5",
         message="Consulte mes mails Gmail", reasoning_mode="balanced",
+        pack_id="light_pack", oria_model="claude-haiku-5.5",
         max_completion_tokens=1024,
     )
 

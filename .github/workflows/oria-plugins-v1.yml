@@ -4,13 +4,20 @@ on:
   push:
     branches:
       - chantier/oria-plugins-v1
+      - feat/openrouter-plugins-collaboratif-v1
     paths:
       - "Backend/app/services/oria_plugins_service.py"
       - "Backend/app/services/oria_plugin_tools.py"
       - "Backend/app/services/openrouter_chat_service.py"
       - "Backend/app/services/oria_openrouter_plugin_loop.py"
       - "Backend/app/services/oria_collab_provider_adapter.py"
+      - "Backend/app/services/chat_provider_router.py"
       - "Backend/app/services/oria_collab_group_ai_service.py"
+      - "Frontend/app/collaboratif/espaces/**/chat/page.tsx"
+      - "Backend/app/route/collab_group_ai.py"
+      - "Backend/app/route/collab_ai_workspace.py"
+      - "Backend/app/services/oria_collab_ai_workspace_service.py"
+      - "Backend/app/services/oria_collab_memory_v2.py"
       - "Backend/app/services/oria_collab_streaming_v1.py"
       - "Backend/app/services/token_billing_service.py"
       - "Backend/tests/test_oria_openrouter_plugin_loop.py"
@@ -33,6 +40,7 @@ on:
       - "Backend/app/services/openrouter_chat_service.py"
       - "Backend/app/services/oria_openrouter_plugin_loop.py"
       - "Backend/app/services/oria_collab_provider_adapter.py"
+      - "Backend/app/services/chat_provider_router.py"
       - "Backend/app/services/oria_collab_group_ai_service.py"
       - "Backend/app/services/oria_collab_streaming_v1.py"
       - "Backend/app/services/token_billing_service.py"
@@ -72,7 +80,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install fastapi==0.136.0 httpx==0.28.1 cryptography==49.0.0 supabase==2.31.0 python-dotenv==1.2.2 openai==3.27.0 pytest
       - name: Compile plugin backend
-        run: python -m py_compile app/services/oria_plugins_service.py app/services/oria_plugin_tools.py app/services/openai_service.py app/services/openrouter_chat_service.py app/services/oria_openrouter_plugin_loop.py app/services/oria_collab_provider_adapter.py app/services/oria_collab_group_ai_service.py app/services/oria_collab_streaming_v1.py app/services/token_billing_service.py app/route/oria_plugins.py app/route/ai.py app/main.py
+        run: python -m py_compile app/services/oria_plugins_service.py app/services/oria_plugin_tools.py app/services/openai_service.py app/services/openrouter_chat_service.py app/services/oria_openrouter_plugin_loop.py app/services/oria_collab_provider_adapter.py app/services/oria_collab_group_ai_service.py app/services/oria_collab_streaming_v1.py app/services/oria_collab_memory_v2.py app/services/chat_provider_router.py app/services/oria_collab_ai_workspace_service.py app/services/token_billing_service.py app/route/oria_plugins.py app/route/ai.py app/route/collab_ai_workspace.py app/route/collab_group_ai.py app/main.py
       - name: Test encrypted credential and OAuth policies
         run: python -m pytest -q tests/test_oria_plugins_service.py tests/test_oria_plugin_tools.py tests/test_oria_openrouter_plugin_loop.py tests/test_oria_collab_plugin_consent_gate.py
 

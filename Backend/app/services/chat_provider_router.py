@@ -89,6 +89,6 @@ def select_chat_model(
             "Modèle ORIA absent du catalogue du fournisseur actif."
         )
     api_model = api_model.strip()
-    if provider is ChatProvider.OPENROUTER and not api_model.startswith(("openai/", "anthropic/")):
+    if provider is ChatProvider.OPENROUTER and not api_model.startswith(("openai/", "anthropic/", "google/")):
         raise ChatProviderConfigurationError("Slug OpenRouter non autorisé par la configuration Chat.")
     return ChatProviderSelection(provider=provider, oria_model=model, api_model=api_model, pack_id=pack)

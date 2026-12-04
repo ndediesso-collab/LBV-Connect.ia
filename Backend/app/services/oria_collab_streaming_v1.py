@@ -36,6 +36,7 @@ def _consume_stream(
             reasoning_mode=reasoning_mode, web=web_enabled,
             attachments=attachments, generation_id=generation_id,
             max_completion_tokens=max_output_tokens, plugin_user_id=plugin_user_id,
+            plugin_pack_id=selection.pack_id, plugin_oria_model=selection.oria_model,
         )
     else:
         raise RuntimeError('Fournisseur streaming non autorisé.')

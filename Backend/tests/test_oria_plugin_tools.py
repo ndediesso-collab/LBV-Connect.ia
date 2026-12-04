@@ -12,6 +12,7 @@ from app.services.oria_plugin_tools import (
     OriaPluginToolExecutor,
     plugin_tools_requested,
 )
+import pytest
 
 
 def test_plugin_tools_require_explicit_service_intent():
@@ -257,3 +258,74 @@ def test_shared_group_plugin_consent_rejects_negated_and_non_affirmative_phrases
     assert not plugin_group_share_confirmed("Consulte Gmail, je ne veux pas partager avec le groupe")
     assert not plugin_group_share_confirmed("Consulte Gmail sans partage avec le groupe")
     assert not plugin_group_share_confirmed("Consulte Gmail, pas de partage avec le groupe")
+
+
+
+def test_openrouter_plugin_tool_models_must_belong_to_active_pack(monkeypatch):
+    monkeypatch.setattr(
+        plugins, "list_connections",
+        lambda user_id: [{"provider": "google", "status": "connected"}],
+    )
+    executor = OriaPluginToolExecutor("member-a")
+
+    light_tools = executor.tools_for_openrouter_message(
+        "Consulte mes mails Gmail", model="anthropic/claude-haiku-5.5",
+        pack_id="light_pack", oria_model="claude-haiku-5.5",
+    )
+    assert light_tools
+
+    with pytest.raises(ValueError, match="pack ORIA actif"):
+        executor.tools_for_openrouter_message(
+            "Consulte mes mails Gmail", model="anthropic/claude-sonnet-5.5",
+            pack_id="light_pack", oria_model="claude-sonnet-5.5",
+        )
+
+    with pytest.raises(ValueError, match="ne prend pas encore en charge"):
+        executor.tools_for_openrouter_message(
+            "Consulte mes mails Gmail", model="google/gemini-3.8-flash",
+            pack_id="pro_pack", oria_model="gemini-3.8-flash",
+        )
+
+    pro_tools = executor.tools_for_openrouter_message(
+        "Consulte mes mails Gmail", model="anthropic/claude-sonnet-5.5",
+        pack_id="pro_pack", oria_model="claude-sonnet-5.5",
+    )
+    assert pro_tools
+
+
+def test_openrouter_plugin_rejects_mismatched_oria_and_provider_model():
+    executor = OriaPluginToolExecutor("member-a")
+    with pytest.raises(ValueError, match="Correspondance"):
+        executor.tools_for_openrouter_message(
+            "Consulte mes mails Gmail", model="anthropic/claude-haiku-5.5",
+            pack_id="light_pack", oria_model="claude-sonnet-5.5",
+        )
+
+
+def test_openrouter_google_slug_is_selectable_only_when_in_the_active_pack():
+    from app.config.credit_costs import (
+        OPENROUTER_CHAT_ALLOWED_MODELS_BY_PACK,
+        OPENROUTER_CHAT_MODEL_IDS,
+    )
+    from app.services.chat_provider_router import select_chat_model
+
+    selected = select_chat_model(
+        oria_model="gemini-3.5-flash-lite",
+        pack_id="intermediate_pack",
+        allowed_models_by_pack=OPENROUTER_CHAT_ALLOWED_MODELS_BY_PACK,
+        openai_model_ids={},
+        openrouter_model_ids=OPENROUTER_CHAT_MODEL_IDS,
+        environ={"ORIA_OPENAI_ENABLED": "0", "ORIA_OPENROUTER_ENABLED": "1"},
+    )
+    assert selected.api_model == "google/gemini-3.5-flash-lite"
+    assert selected.pack_id == "intermediate_pack"
+
+    with pytest.raises(Exception, match="indisponible pour ce pack"):
+        select_chat_model(
+            oria_model="claude-sonnet-5.5",
+            pack_id="intermediate_pack",
+            allowed_models_by_pack=OPENROUTER_CHAT_ALLOWED_MODELS_BY_PACK,
+            openai_model_ids={},
+            openrouter_model_ids=OPENROUTER_CHAT_MODEL_IDS,
+            environ={"ORIA_OPENAI_ENABLED": "0", "ORIA_OPENROUTER_ENABLED": "1"},
+        )

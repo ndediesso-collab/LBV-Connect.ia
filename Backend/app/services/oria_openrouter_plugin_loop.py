@@ -25,6 +25,7 @@ MAX_FINAL_CHARS = 3_800
 
 def execute_openrouter_plugin_chat(
     service: Any, *, user_id: str, model: str, message: str,
+    pack_id: str, oria_model: str,
     history: Sequence[Mapping[str, Any]] | None = None,
     reasoning_mode: str = "balanced", max_completion_tokens: int = 2_048,
 ) -> dict[str, Any] | None:
@@ -35,7 +36,9 @@ def execute_openrouter_plugin_chat(
     )
 
     executor = OriaPluginToolExecutor(user_id)
-    tools = executor.tools_for_openrouter_message(message, model=model)
+    tools = executor.tools_for_openrouter_message(
+        message, model=model, pack_id=pack_id, oria_model=oria_model,
+    )
     if not tools:
         return None
 

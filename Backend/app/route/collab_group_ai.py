@@ -17,6 +17,7 @@ class GroupAIAsk(BaseModel):
     model: str = Field(min_length=1, max_length=80)
     prompt: str = Field(min_length=1, max_length=4000)
     reasoning_mode: str = "balanced"
+    share_personal_data: bool = False
 
 
 class GroupAIPolicy(BaseModel):
@@ -50,4 +51,5 @@ async def ask(group_id: UUID, body: GroupAIAsk,
     return await GroupAiService(supabase).ask(
         require_user(user_id, authorization), group_id=str(group_id),
         request_id=str(body.request_id), model=body.model,
-        prompt=body.prompt, reasoning_mode=body.reasoning_mode)
+        prompt=body.prompt, reasoning_mode=body.reasoning_mode,
+        share_personal_data=body.share_personal_data)

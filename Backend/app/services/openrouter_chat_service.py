@@ -489,6 +489,8 @@ class OpenRouterChatService:
         max_completion_tokens: int = 32_000,
         free_web_limits: bool = False,
         plugin_user_id: str | None = None,
+        plugin_pack_id: str | None = None,
+        plugin_oria_model: str | None = None,
     ) -> dict[str, Any]:
         if plugin_user_id:
             from app.services.oria_plugin_tools import plugin_tools_requested
@@ -498,6 +500,7 @@ class OpenRouterChatService:
                     self, user_id=plugin_user_id, model=model, message=message,
                     history=history, reasoning_mode=reasoning_mode,
                     max_completion_tokens=max_completion_tokens,
+                    pack_id=plugin_pack_id or "", oria_model=plugin_oria_model or "",
                 )
                 if plugin_result is not None:
                     return plugin_result
@@ -566,6 +569,8 @@ class OpenRouterChatService:
         generation_id: str | None = None,
         max_completion_tokens: int = 32_000,
         plugin_user_id: str | None = None,
+        plugin_pack_id: str | None = None,
+        plugin_oria_model: str | None = None,
     ) -> Iterator[dict[str, Any]]:
         """Traduit SSE OpenRouter en événements proches du flux ORIA existant,
 
@@ -581,6 +586,7 @@ class OpenRouterChatService:
                     visual_mode=visual_mode, artifact_types=artifact_types,
                     max_completion_tokens=max_completion_tokens,
                     plugin_user_id=plugin_user_id,
+                    plugin_pack_id=plugin_pack_id, plugin_oria_model=plugin_oria_model,
                 )
                 yield {
                     "type": "response_meta", "transport": "http",

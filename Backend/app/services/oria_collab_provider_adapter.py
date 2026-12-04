@@ -109,7 +109,8 @@ def quote_collab_text(
             raise ValueError('Les plugins externes doivent être utilisés dans une demande texte simple, sans Web ni pièce jointe.')
         if selection.provider is ChatProvider.OPENROUTER:
             plugin_tools = OriaPluginToolExecutor(plugin_user_id).tools_for_openrouter_message(
-                message, model=selection.api_model,
+                message, model=selection.api_model, pack_id=selection.pack_id,
+                oria_model=selection.oria_model,
             )
         else:
             plugin_tools = OriaPluginToolExecutor(plugin_user_id).tools_for_message(message)
@@ -192,6 +193,7 @@ async def execute_collab_text(
             web=web_enabled, artifact_types=artifact_types,
             max_completion_tokens=max_output_tokens, attachments=attachments,
             plugin_user_id=plugin_user_id,
+            plugin_pack_id=selection.pack_id, plugin_oria_model=selection.oria_model,
         )
         bill = OpenRouterTokenBillingService.calculate(response)
         if len(bill.request_ids) != 1:

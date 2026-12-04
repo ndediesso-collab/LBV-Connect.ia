@@ -8,6 +8,7 @@ import uuid
 from typing import Any
 
 from app.core.supabase import supabase
+from app.config.credit_costs import OPENROUTER_CHAT_ALLOWED_MODELS_BY_PACK, OPENROUTER_CHAT_MODEL_IDS
 from app.services import oria_plugins_service as plugins
 
 logger = logging.getLogger(__name__)
@@ -220,13 +221,17 @@ class OriaPluginToolExecutor:
         ]
 
     def tools_for_openrouter_message(
-        self, message: str, *, model: str
+        self, message: str, *, model: str, pack_id: str, oria_model: str
     ) -> list[dict[str, Any]]:
-        """Convert ORIA's Responses tools to OpenRouter Chat Completions format."""
+        """Build tools only for a model in the active ORIA pack and verified for tool calling."""
+        allowed = OPENROUTER_CHAT_ALLOWED_MODELS_BY_PACK.get(str(pack_id))
+        if allowed is None or oria_model not in allowed:
+            raise ValueError("Ce modèle n'appartient pas au pack ORIA actif.")
+        if OPENROUTER_CHAT_MODEL_IDS.get(oria_model) != model:
+            raise ValueError("Correspondance entre le modèle ORIA et OpenRouter invalide.")
         if model not in OPENROUTER_PLUGIN_TOOL_MODELS:
             raise ValueError(
-                "Les plugins OpenRouter sont activés uniquement sur Claude Haiku 5.5, "
-                "Claude Sonnet 5.5 et Gemini 3.5 Flash Lite pour le moment."
+                "Ce modèle du pack ORIA ne prend pas encore en charge les plugins externes."
             )
         definitions = self.tools_for_message(message)
         tools: list[dict[str, Any]] = []

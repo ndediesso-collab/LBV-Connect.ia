@@ -29,7 +29,6 @@ def test_collaborative_plugin_request_without_share_consent_stops_before_reserva
 
     monkeypatch.setattr(group_ai, "require_group_ai", lambda **_kwargs: None)
     monkeypatch.setattr(group_ai, "plugin_tools_requested", lambda _message: True)
-    monkeypatch.setattr(group_ai, "plugin_group_share_confirmed", lambda _message: False)
     monkeypatch.setattr(provider_adapter, "selection_for_collab_pack", lambda *_args: object())
 
     calls = {"reservation": 0}
@@ -47,8 +46,30 @@ def test_collaborative_plugin_request_without_share_consent_stops_before_reserva
             model="claude-haiku-5.5",
             prompt="@ORIA consulte mes mails Gmail",
             reasoning_mode="balanced",
+            share_personal_data=False,
         ))
 
     assert caught.value.status_code == 409
     assert "visibles par tous les membres" in str(caught.value.detail)
+    assert "Coche la confirmation" in str(caught.value.detail)
     assert calls["reservation"] == 0
+
+
+def test_group_history_marks_each_message_with_verified_sender_label():
+    from app.services.oria_collab_memory_v2 import _history_entry
+
+    entry = _history_entry(
+        {"sender_kind": "member", "sender_user_id": "member-b",
+         "created_at": "2026-12-04T12:00:00Z", "content": "Bonjour"},
+        {"member-b": "Nadia N. (membre)"},
+    )
+    assert entry is not None
+    assert entry["role"] == "user"
+    assert "[Message de Nadia N. (membre)" in entry["content"]
+
+    unknown = _history_entry(
+        {"sender_kind": "member", "sender_user_id": "unknown", "content": "Bonjour"},
+        {"member-b": "Nadia N. (membre)"},
+    )
+    assert unknown is not None
+    assert "membre non identifié" in unknown["content"]

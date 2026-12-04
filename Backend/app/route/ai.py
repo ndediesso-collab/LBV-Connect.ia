@@ -4482,7 +4482,8 @@ def _oria_openrouter_preflight(*, service: OpenRouterChatService,
         from app.services.oria_plugin_tools import OriaPluginToolExecutor
         try:
             plugin_tools = OriaPluginToolExecutor(plugin_user_id).tools_for_openrouter_message(
-                message, model=selection.api_model,
+                message, model=selection.api_model, pack_id=selection.pack_id,
+                oria_model=selection.oria_model,
             )
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -4612,6 +4613,7 @@ async def _oria_openrouter_execute_classic(*, service, selection, repository,
             artifact_types=document_types,
             max_completion_tokens=quote.max_output_tokens,
             plugin_user_id=plugin_user_id,
+            plugin_pack_id=selection.pack_id, plugin_oria_model=selection.oria_model,
         )
     except Exception as exc:
         raise _oria_openrouter_reconcile_error(
@@ -4757,6 +4759,7 @@ async def _oria_openrouter_stream_route(*, selection, repository, wallet, uid: s
                     artifact_types=document_types, generation_id=attempt_id,
                     max_completion_tokens=current_quote.max_output_tokens,
                     plugin_user_id=plugin_user_id,
+                    plugin_pack_id=selection.pack_id, plugin_oria_model=selection.oria_model,
                 )
                 while True:
                     if state.stop_requested:

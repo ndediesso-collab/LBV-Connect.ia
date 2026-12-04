@@ -43,6 +43,12 @@ const input = "w-full rounded-xl border border-border bg-background px-3 py-2.5 
 const smallButton = "rounded-xl border border-border bg-surface px-3 py-2 text-sm transition hover:bg-surface-secondary disabled:opacity-40";
 const darkButton = "rounded-xl bg-foreground px-4 py-2 text-sm font-semibold text-background disabled:opacity-40";
 const mentionOria = /(^|[^\w])@oria(?!\w)/i;
+const pluginReadIntent = /\b(consult\w*|recherch\w*|cherch\w*|retrouv\w*|lis\w*|lire|ouvr\w*|montre\w*|affich\w*|list\w*|v[eé]rif\w*|regard\w*|analys\w*|check|search|read|open|show|review|look\s+up)\b/i;
+const pluginProviderIntent = /\b(gmail|google\s*mail|bo[iî]te\s*mail|mails?|courriels?|emails?|e-mails?|inbox|messages?\s+re[cç]us|github|d[eé]p[oô]ts?|repos?(?:itory)?s?|pull\s*requests?|commits?|branches?|supabase|projets?\s+supabase|render|services?\s+render|instances?\s+render|serveurs?\s+render)\b/i;
+function requestsPersonalPluginRead(value:string):boolean {
+  return !/\b(d[eé]ploiements?|deployments?)\b/i.test(value) &&
+    pluginReadIntent.test(value) && pluginProviderIntent.test(value);
+}
 const generationSteps = ["Envoi", "Préparation", "Génération", "Livraison"] as const;
 function generationStep(phase:string,text:string):number {
   if(phase==="starting")return 0;
@@ -108,6 +114,7 @@ export default function OriaCollaboratifChat() {
   const [privateAiEnabled, setPrivateAiEnabled] = useState(false);
   const [mode, setMode] = useState("balanced");
   const [webEnabled,setWebEnabled] = useState(false);
+  const [sharePersonalDataPrompt,setSharePersonalDataPrompt] = useState("");
   const [mentionOpen, setMentionOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -630,6 +637,12 @@ export default function OriaCollaboratifChat() {
     if(!current||busy||!canWrite||!draft.trim())return;
     const content=draft.trim();
     const ai = current.kind==="private" || (current.kind==="group" && mentionOria.test(content));
+    const pluginRequested = current.kind==="group" && ai && requestsPersonalPluginRead(content);
+    const personalDataShareConfirmed = pluginRequested && sharePersonalDataPrompt === content;
+    if(pluginRequested && !personalDataShareConfirmed){
+      setError("Cette demande consultera vos comptes personnels et son résultat sera visible par tous les membres du salon. Confirmez le partage avant l'envoi.");
+      return;
+    }
     // Seules les nouvelles demandes IA attendent la précédente. Les messages
     // humains ne doivent jamais attendre le fournisseur IA.
     if(ai && (pendingAi || aiSending)) {
@@ -647,6 +660,7 @@ export default function OriaCollaboratifChat() {
       content,createdAt:Date.now(),ai});
     followBottomRef.current=true;setShowJumpToBottom(false);
     setDraft("");
+    setSharePersonalDataPrompt("");
     // Ne pas utiliser busy pour l'appel IA long : busy est réservé aux
     // envois humains et aux actions de courte durée dans le groupe.
     if(ai){setAiSending(true);setPendingAi(true);}else{setBusy(true);}
@@ -657,7 +671,8 @@ export default function OriaCollaboratifChat() {
         const endpoint=current.kind==="group"?`${root}/ai/groups/${current.id}/ask`:`${root}/ai/private/${current.id}/ask`;
         try{localStorage.setItem(pendingKey(current),requestId);}catch{}
         if(current.kind==='group')void watchDeliveryStream(current,requestId);
-        const body=current.kind==="group"?{request_id:requestId,model,reasoning_mode:mode,web:webEnabled,prompt:content}
+        const body=current.kind==="group"?{request_id:requestId,model,reasoning_mode:mode,web:webEnabled,
+          prompt:content,share_personal_data:personalDataShareConfirmed}
           :{request_id:requestId,model,reasoning_mode:mode,web:webEnabled,message:content};
         const result=await collabRequest<{workspace_id:string;success:boolean}>(endpoint,"POST",body);
         if(!result.success||result.workspace_id!==space)throw new Error("Réponse IA d'un autre espace.");
@@ -1159,6 +1174,10 @@ export default function OriaCollaboratifChat() {
         {(selection.kind==="group"||selection.kind==="private")&&!keyboardVisible&&<div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted"><span>{selection.kind==="group"?"Écrivez @ORIA pour demander une réponse IA":"Conversation avec ORIA"}</span><div className="flex flex-wrap items-center gap-2"><span className="hidden rounded-full border border-border px-2 py-1 text-[11px] sm:inline">{provider==="openai"?"OpenAI actif":provider==="openrouter"?"OpenRouter actif":"Fournisseur non vérifié"}</span><select aria-label="Modèle IA" className="max-w-[185px] rounded-xl border border-border bg-background px-3 py-2 text-base font-medium text-foreground sm:text-sm" value={model} onChange={e=>{const m=e.target.value;const allowed=modelCatalog.find(x=>x.id===m)?.reasoning_modes??[];const next=allowed.includes(mode)?mode:(allowed.includes('balanced')?'balanced':(allowed[0]??'balanced'));setModel(m);setMode(next);persistSelection(m,next);}} disabled={!provider||busy}><option value="">Modèle indisponible</option>{modelCatalog.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</select><select aria-label="Raisonnement" className="rounded-xl border border-border bg-background px-3 py-2 text-base text-foreground sm:text-sm" value={mode} onChange={e=>{setMode(e.target.value);persistSelection(model,e.target.value);}} disabled={!provider||busy}>{(modelCatalog.find(item=>item.id===model)?.reasoning_modes??[]).filter(m=>m in reasoningLabels).map(m=><option key={m} value={m}>{reasoningLabels[m]}</option>)}</select></div></div>}
         {selection.kind==="group"&&mentionOpen&&<div className="mb-2 flex justify-start"><button type="button" role="option" aria-label="Compléter avec @ORIA" className="rounded-xl border border-border bg-background px-4 py-2 text-sm shadow-sm hover:bg-surface-secondary" onMouseDown={e=>e.preventDefault()} onClick={completeOriaMention}><Sparkles size={15} className="mr-2 inline"/>@ORIA <span className="ml-2 text-xs text-muted">Tab ou Entrée</span></button></div>}
         {(selection.kind==="group"||selection.kind==="private")&&!keyboardVisible&&<label className="mb-2 flex items-center gap-2 text-xs text-muted"><input type="checkbox" checked={webEnabled} onChange={e=>setWebEnabled(e.target.checked)} disabled={busy||pendingAi} aria-label="Recherche Web avec facturation des outils"/>Recherche Web (coût des outils inclus dans le devis)</label>}
+        {selection.kind==="group" && mentionOria.test(draft) && requestsPersonalPluginRead(draft) && <label className="mb-2 flex items-start gap-2 rounded-xl border border-border px-3 py-2 text-xs text-muted">
+          <input type="checkbox" className="mt-0.5" checked={sharePersonalDataPrompt===draft.trim()} onChange={e=>setSharePersonalDataPrompt(e.target.checked?draft.trim():"")} disabled={busy||pendingAi||aiSending}/>
+          <span>Je confirme que les données de mes comptes connectés peuvent être consultées et que le résultat sera visible par tous les membres de ce salon. Chaque membre connecte ses propres comptes dans <Link className="underline underline-offset-2" href="/settings/plugins">Paramètres → Plugins ORIA</Link>.</span>
+        </label>}
         <form onSubmit={e=>void submit(e)} className="flex items-end gap-2">
           <input ref={fileRef} className="hidden" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.docx,.xlsx,.pptx,.webm,.ogg,.m4a,.mp3,.wav" onChange={e=>void uploadFile(e)}/>
           {selection.kind==="group"&&<button type="button" className="rounded-xl p-3 hover:bg-surface-secondary disabled:opacity-40" title="Joindre un fichier (8 Mo max)" aria-label="Joindre un fichier" disabled={busy||!canWrite} onClick={()=>fileRef.current?.click()}><Paperclip size={20}/></button>}
