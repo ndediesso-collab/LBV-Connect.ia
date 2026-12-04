@@ -31,6 +31,10 @@ class PluginCredentialError(RuntimeError):
     pass
 
 
+class PluginReauthenticationRequired(PluginCredentialError):
+    pass
+
+
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -274,9 +278,13 @@ def _http_json(
     except httpx.HTTPStatusError as exc:
         # Do not forward provider response bodies: they can contain sensitive values.
         status = exc.response.status_code
-        if status in {401, 403}:
+        if status == 401:
+            raise PluginReauthenticationRequired(
+                "La connexion doit être renouvelée auprès du fournisseur."
+            ) from exc
+        if status == 403:
             raise PluginCredentialError(
-                "Le fournisseur a refusé les identifiants ou l'autorisation a été révoquée."
+                "Le compte connecté ne dispose pas des autorisations nécessaires."
             ) from exc
         raise PluginCredentialError(
             "Le fournisseur n'a pas pu traiter la demande."
@@ -544,9 +552,9 @@ def _refresh_if_needed(
 
     refresh_token = credentials.get("refresh_token")
     if not refresh_token:
-        raise PluginCredentialError("La connexion doit être renouvelée.")
+        raise PluginReauthenticationRequired("La connexion doit être renouvelée.")
     if provider not in {"google", "supabase"}:
-        raise PluginCredentialError("La connexion doit être renouvelée.")
+        raise PluginReauthenticationRequired("La connexion doit être renouvelée.")
 
     token = _post_oauth_token(
         provider,
