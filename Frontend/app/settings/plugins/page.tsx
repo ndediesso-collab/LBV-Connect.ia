@@ -1,0 +1,505 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  ArrowLeft,
+  Check,
+  ChevronRight,
+  CircleAlert,
+  ExternalLink,
+  Github,
+  Loader2,
+  Mail,
+  PlugZap,
+  RefreshCw,
+  ShieldCheck,
+  Unplug,
+  X,
+} from "lucide-react";
+
+import { createClient } from "@/lib/supabase/client";
+
+type Provider = "google" | "github" | "supabase" | "render";
+type Connection = {
+  provider: Provider;
+  account_label: string;
+  status: "connected" | "error" | "reauth_required";
+  scopes: string[];
+  last_checked_at: string | null;
+  created_at: string | null;
+  metadata?: Record<string, unknown>;
+};
+
+type ApiResponse<T> = T & { success: boolean };
+
+const API_URL =
+  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ||
+  "https://lbv-connect-api.onrender.com";
+
+const PROVIDERS: Array<{
+  id: Provider;
+  title: string;
+  subtitle: string;
+  description: string;
+  icon: typeof Mail;
+}> = [
+  {
+    id: "google",
+    title: "Gmail",
+    subtitle: "Google",
+    description:
+      "Connectez votre boîte Gmail pour permettre à ORIA de consulter les messages autorisés. La lecture seule est activée dans cette première version.",
+    icon: Mail,
+  },
+  {
+    id: "github",
+    title: "GitHub",
+    subtitle: "Développement",
+    description:
+      "Connectez votre compte GitHub. L'accès aux dépôts privés sera accordé séparément, dépôt par dépôt, avec une GitHub App.",
+    icon: Github,
+  },
+  {
+    id: "supabase",
+    title: "Supabase",
+    subtitle: "Base de données",
+    description:
+      "Autorisez ORIA à consulter les projets Supabase inclus dans les permissions de votre application OAuth.",
+    icon: ShieldCheck,
+  },
+  {
+    id: "render",
+    title: "Render",
+    subtitle: "Hébergement",
+    description:
+      "Ajoutez une clé API Render limitée à votre espace de travail. La première version utilise uniquement les accès de consultation.",
+    icon: PlugZap,
+  },
+];
+
+function getLanguage(): "fr" | "en" {
+  if (typeof window === "undefined") return "fr";
+  return window.localStorage.getItem("oria_language") === "en" ? "en" : "fr";
+}
+
+export default function OriaPluginsSettingsPage() {
+  const supabase = useMemo(() => createClient(), []);
+  const [language, setLanguage] = useState<"fr" | "en">("fr");
+  const [connections, setConnections] = useState<Connection[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busyProvider, setBusyProvider] = useState<Provider | null>(null);
+  const [renderKey, setRenderKey] = useState("");
+  const [showRenderForm, setShowRenderForm] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+
+  const t = language === "fr"
+    ? {
+        back: "Paramètres",
+        eyebrow: "CONNEXIONS EXTERNES",
+        title: "Plugins ORIA",
+        intro: "Reliez vos outils à ORIA et contrôlez les autorisations accordées.",
+        security: "Vos identifiants restent chiffrés sur nos serveurs. Ils ne sont jamais transmis au navigateur ni à l'IA.",
+        connected: "Connecté",
+        reconnect: "Reconnecter",
+        connect: "Connecter",
+        test: "Tester la connexion",
+        testing: "Vérification…",
+        disconnect: "Déconnecter",
+        connecting: "Connexion…",
+        saveKey: "Enregistrer la clé",
+        keyLabel: "Clé API Render",
+        keyPlaceholder: "Collez votre clé API Render",
+        cancel: "Annuler",
+        loading: "Chargement des connexions…",
+        empty: "Aucun compte connecté",
+        noKey: "Clé non enregistrée",
+        verified: "Connexion vérifiée",
+        disconnected: "Connexion supprimée.",
+        connectedMessage: "Connexion établie.",
+        testFailed: "Le test de connexion a échoué.",
+        connectFailed: "Impossible de connecter ce fournisseur.",
+        disconnectConfirm: "Voulez-vous vraiment déconnecter ce compte ?",
+        noPermission:
+          "Les actions qui modifient ou envoient des données demanderont une confirmation explicite.",
+        noConnections: "Aucune connexion n'est encore configurée.",
+      }
+    : {
+        back: "Settings",
+        eyebrow: "EXTERNAL CONNECTIONS",
+        title: "ORIA Plugins",
+        intro: "Connect your tools to ORIA and manage the permissions you grant.",
+        security: "Your credentials stay encrypted on our servers. They are never sent to the browser or to the AI model.",
+        connected: "Connected",
+        reconnect: "Reconnect",
+        connect: "Connect",
+        test: "Test connection",
+        testing: "Checking…",
+        disconnect: "Disconnect",
+        connecting: "Connecting…",
+        saveKey: "Save key",
+        keyLabel: "Render API key",
+        keyPlaceholder: "Paste your Render API key",
+        cancel: "Cancel",
+        loading: "Loading connections…",
+        empty: "No account connected",
+        noKey: "Key not saved",
+        verified: "Connection verified",
+        disconnected: "Connection removed.",
+        connectedMessage: "Connection established.",
+        testFailed: "Connection test failed.",
+        connectFailed: "Unable to connect this provider.",
+        disconnectConfirm: "Are you sure you want to disconnect this account?",
+        noPermission:
+          "Actions that change or send data will require your explicit confirmation.",
+        noConnections: "No connection has been configured yet.",
+      };
+
+  const request = useCallback(
+    async <T,>(path: string, options: RequestInit = {}): Promise<T> => {
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError || !session?.user || !session.access_token) {
+        throw new Error(
+          language === "fr"
+            ? "Votre session ORIA a expiré. Reconnectez-vous."
+            : "Your ORIA session has expired. Please sign in again.",
+        );
+      }
+
+      const headers = new Headers(options.headers);
+      headers.set("user-id", session.user.id);
+      headers.set("authorization", \`Bearer \${session.access_token}\`);
+      if (options.body && !(options.body instanceof FormData)) {
+        headers.set("Content-Type", "application/json");
+      }
+
+      const response = await fetch(\`\${API_URL}/plugins\${path}\`, {
+        ...options,
+        headers,
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) {
+        const message =
+          payload && typeof payload.detail === "string"
+            ? payload.detail
+            : language === "fr"
+              ? "La demande n'a pas pu aboutir."
+              : "The request could not be completed.";
+        throw new Error(message);
+      }
+      return payload as T;
+    },
+    [language, supabase],
+  );
+
+  const loadConnections = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const result = await request<ApiResponse<{ connections: Connection[] }>>(
+        "/connections",
+      );
+      setConnections(result.connections || []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.connectFailed);
+    } finally {
+      setLoading(false);
+    }
+  }, [request, t.connectFailed]);
+
+  useEffect(() => {
+    setLanguage(getLanguage());
+    const params = new URLSearchParams(window.location.search);
+    const status = params.get("status");
+    if (status === "connected") setSuccess(t.connectedMessage);
+    if (status === "error") {
+      setError(
+        language === "fr"
+          ? "L'autorisation n'a pas abouti. Vérifiez votre compte et réessayez."
+          : "Authorization failed. Check your account and try again.",
+      );
+    }
+    if (status) {
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+  }, [language, t.connectedMessage]);
+
+  useEffect(() => {
+    void loadConnections();
+  }, [loadConnections]);
+
+  async function startOAuth(provider: Exclude<Provider, "render">) {
+    setBusyProvider(provider);
+    setError("");
+    try {
+      const result = await request<ApiResponse<{ authorization_url: string }>>(
+        \`/\${provider}/oauth/start\`,
+        { method: "POST" },
+      );
+      window.location.assign(result.authorization_url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.connectFailed);
+      setBusyProvider(null);
+    }
+  }
+
+  async function saveRenderKey() {
+    if (!renderKey.trim()) return;
+    setBusyProvider("render");
+    setError("");
+    try {
+      await request<ApiResponse<{ connection: Connection }>>(
+        "/render/connect",
+        {
+          method: "POST",
+          body: JSON.stringify({ api_key: renderKey.trim() }),
+        },
+      );
+      setRenderKey("");
+      setShowRenderForm(false);
+      setSuccess(t.connectedMessage);
+      await loadConnections();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.connectFailed);
+    } finally {
+      setBusyProvider(null);
+    }
+  }
+
+  async function verify(provider: Provider) {
+    setBusyProvider(provider);
+    setError("");
+    setSuccess("");
+    try {
+      await request<ApiResponse<{ connection: Connection }>>(
+        \`/\${provider}/test\`,
+        { method: "POST" },
+      );
+      setSuccess(t.verified);
+      await loadConnections();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.testFailed);
+    } finally {
+      setBusyProvider(null);
+    }
+  }
+
+  async function disconnect(provider: Provider) {
+    if (!window.confirm(t.disconnectConfirm)) return;
+    setBusyProvider(provider);
+    setError("");
+    setSuccess("");
+    try {
+      await request<ApiResponse<{ disconnected: Provider }>>(
+        \`/\${provider}\`,
+        { method: "DELETE" },
+      );
+      setSuccess(t.disconnected);
+      await loadConnections();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.connectFailed);
+    } finally {
+      setBusyProvider(null);
+    }
+  }
+
+  const connectionByProvider = new Map(
+    connections.map((connection) => [connection.provider, connection]),
+  );
+
+  return (
+    <main className="min-h-dvh bg-background text-foreground oria-page-enter">
+      <header className="border-b border-border/65 bg-background/95 backdrop-blur-md">
+        <div className="mx-auto flex h-16 w-full max-w-5xl items-center justify-between px-5 sm:px-8">
+          <Link
+            href="/settings"
+            className="inline-flex items-center gap-2 rounded-xl px-2.5 py-2 text-sm text-muted-strong transition hover:bg-surface-secondary"
+          >
+            <ArrowLeft size={17} />
+            {t.back}
+          </Link>
+          <span className="text-sm font-semibold tracking-tight">Oria</span>
+        </div>
+      </header>
+
+      <section className="mx-auto w-full max-w-3xl px-5 py-8 sm:px-8 sm:py-12">
+        <p className="text-[11px] font-semibold tracking-[0.16em] text-muted">
+          {t.eyebrow}
+        </p>
+        <h1 className="mt-2 text-3xl font-semibold tracking-[-0.035em] sm:text-4xl">
+          {t.title}
+        </h1>
+        <p className="mt-2 max-w-2xl text-sm leading-7 text-muted">{t.intro}</p>
+
+        <div className="mt-6 flex items-start gap-3 rounded-2xl border border-border/75 bg-surface-secondary/50 p-4">
+          <ShieldCheck size={19} className="mt-0.5 shrink-0 text-muted-strong" />
+          <p className="text-xs leading-6 text-muted-strong">{t.security}</p>
+        </div>
+
+        {error ? (
+          <div role="alert" className="mt-5 flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/5 p-3 text-sm text-red-600 dark:text-red-300">
+            <CircleAlert size={17} className="mt-0.5 shrink-0" />
+            <span>{error}</span>
+            <button type="button" aria-label="Close" onClick={() => setError("")} className="ml-auto rounded-lg p-0.5">
+              <X size={15} />
+            </button>
+          </div>
+        ) : null}
+        {success ? (
+          <div role="status" className="mt-5 flex items-center gap-2 rounded-xl border border-border bg-surface-secondary p-3 text-sm">
+            <Check size={17} />
+            <span>{success}</span>
+          </div>
+        ) : null}
+
+        {loading ? (
+          <div className="mt-8 flex items-center gap-2 py-8 text-sm text-muted">
+            <Loader2 size={17} className="animate-spin" />
+            {t.loading}
+          </div>
+        ) : (
+          <div className="mt-8 space-y-4">
+            {PROVIDERS.map((provider) => {
+              const connection = connectionByProvider.get(provider.id);
+              const connected = connection?.status === "connected";
+              const busy = busyProvider === provider.id;
+              const Icon = provider.icon;
+
+              return (
+                <article key={provider.id} className="rounded-3xl border border-border/80 bg-surface/70 p-5 shadow-sm sm:p-6">
+                  <div className="flex items-start gap-4">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-border/70 bg-surface-secondary">
+                      <Icon size={20} />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-base font-semibold">{provider.title}</h2>
+                        <span className="text-xs text-muted">· {provider.subtitle}</span>
+                        {connected ? (
+                          <span className="ml-auto inline-flex items-center gap-1 rounded-full bg-surface-secondary px-2.5 py-1 text-[10px] font-semibold">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                            {t.connected}
+                          </span>
+                        ) : null}
+                        {connection?.status === "reauth_required" ? (
+                          <span className="ml-auto rounded-full bg-amber-500/10 px-2.5 py-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                            {language === "fr" ? "Autorisation requise" : "Reauthorization required"}
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="mt-1 text-xs leading-6 text-muted">{provider.description}</p>
+                      {connection ? (
+                        <p className="mt-2 text-xs font-medium text-muted-strong">
+                          {connection.account_label}
+                          {typeof connection.metadata?.project_count === "number"
+                            ? \` · \${connection.metadata.project_count} projet(s)\`
+                            : ""}
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {provider.id === "render" && (!connected || showRenderForm) ? (
+                    <div className="mt-5 rounded-2xl border border-border/75 bg-background/60 p-4">
+                      <label htmlFor="render-api-key" className="mb-2 block text-xs font-medium text-muted-strong">
+                        {t.keyLabel}
+                      </label>
+                      <input
+                        id="render-api-key"
+                        type="password"
+                        autoComplete="off"
+                        value={renderKey}
+                        onChange={(event) => setRenderKey(event.target.value)}
+                        placeholder={t.keyPlaceholder}
+                        className="h-11 w-full rounded-xl border border-border bg-background px-3.5 text-sm outline-none focus:border-border-strong"
+                      />
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={!renderKey.trim() || busy}
+                          onClick={() => void saveRenderKey()}
+                          className="rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-40"
+                        >
+                          {busy ? <Loader2 size={14} className="inline animate-spin" /> : null}
+                          {" "}{t.saveKey}
+                        </button>
+                        {connected ? (
+                          <button type="button" onClick={() => setShowRenderForm(false)} className="rounded-xl border border-border px-4 py-2.5 text-xs">
+                            {t.cancel}
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-border/70 pt-4">
+                    {!connected || connection?.status === "reauth_required" ? (
+                      provider.id === "render" ? (
+                        !showRenderForm ? (
+                          <button type="button" onClick={() => setShowRenderForm(true)} className="rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background">
+                            {t.connect}
+                          </button>
+                        ) : null
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void startOAuth(provider.id)}
+                          className="inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-40"
+                        >
+                          {busy ? <Loader2 size={14} className="animate-spin" /> : <ExternalLink size={14} />}
+                          {busy ? t.connecting : t.connect}
+                        </button>
+                      )
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void verify(provider.id)}
+                          className="inline-flex items-center gap-2 rounded-xl border border-border px-4 py-2.5 text-xs font-medium transition hover:bg-surface-secondary disabled:opacity-40"
+                        >
+                          {busy ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+                          {busy ? t.testing : t.test}
+                        </button>
+                        {provider.id === "render" ? (
+                          <button type="button" onClick={() => setShowRenderForm(true)} className="rounded-xl border border-border px-4 py-2.5 text-xs">
+                            {t.reconnect}
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void disconnect(provider.id)}
+                          className="inline-flex items-center gap-2 rounded-xl px-3 py-2.5 text-xs text-muted transition hover:bg-surface-secondary hover:text-foreground disabled:opacity-40"
+                        >
+                          <Unplug size={14} />
+                          {t.disconnect}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="mt-8 rounded-2xl border border-border/70 p-4">
+          <p className="text-xs leading-6 text-muted">{t.noPermission}</p>
+        </div>
+        <div className="mt-6">
+          <Link href="/chat" className="inline-flex items-center gap-1.5 text-xs font-medium text-muted transition hover:text-foreground">
+            {language === "fr" ? "Retour au chat principal" : "Back to main chat"}
+            <ChevronRight size={14} />
+          </Link>
+        </div>
+      </section>
+    </main>
+  );
+}
