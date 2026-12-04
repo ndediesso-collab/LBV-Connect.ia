@@ -1,0 +1,72 @@
+# ORIA Plugins V1 — installation and rollout
+
+## Scope of V1
+
+The first delivery establishes per-user external connections for Gmail, GitHub, Supabase and Render:
+- Google/Gmail: server-side OAuth 2.0; initial permission is read-only Gmail access.
+- GitHub: OAuth connection for the user's GitHub identity and public resources. Private repository access must be enabled later through a GitHub App installation with explicit repository permissions; do not request the broad `repo` OAuth scope by default.
+- Supabase: Supabase Platform OAuth 2.0 integration, using the registered OAuth application's permissions.
+- Render: user-provided workspace API key, validated server-side and encrypted immediately.
+
+External credentials are encrypted before being persisted. The browser receives connection metadata only. The database migration gives no table access to anon/authenticated; only the FastAPI service role accesses the connection vault.
+
+## Required environment variables
+
+Set these on the FastAPI/Render backend only (never use a `NEXT_PUBLIC_` prefix):
+
+- `ORIA_PLUGINS_ENCRYPTION_KEY`: URL-safe Base64 encoding of exactly 32 random bytes.
+- `ORIA_PLUGINS_FRONTEND_URL`: public ORIA frontend origin, e.g. `https://myoriaai.com`.
+- `ORIA_PLUGIN_GOOGLE_CLIENT_ID`, `ORIA_PLUGIN_GOOGLE_CLIENT_SECRET`, `ORIA_PLUGIN_GOOGLE_REDIRECT_URI`.
+- `ORIA_PLUGIN_GITHUB_CLIENT_ID`, `ORIA_PLUGIN_GITHUB_CLIENT_SECRET`, `ORIA_PLUGIN_GITHUB_REDIRECT_URI`.
+- `ORIA_PLUGIN_SUPABASE_CLIENT_ID`, `ORIA_PLUGIN_SUPABASE_CLIENT_SECRET`, `ORIA_PLUGIN_SUPABASE_REDIRECT_URI`.
+
+Each redirect URI must be registered exactly as configured with the corresponding provider. Suggested callback paths:
+- `https://lbv-connect-api.onrender.com/plugins/oauth/google/callback`
+- `https://lbv-connect-api.onrender.com/plugins/oauth/github/callback`
+- `https://lbv-connect-api.onrender.com/plugins/oauth/supabase/callback`
+
+Generate the encryption key with:
+```bash
+python -c "import secrets,base64; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"
+```
+Store the key in the backend secret manager. Back it up securely: losing it makes saved external credentials unreadable. Rotation must re-encrypt all stored credentials before replacing the key.
+
+The existing `NEXT_PUBLIC_SUPABASE_URL` and backend-only `SUPABASE_SERVICE_ROLE_KEY` are already used by the application and are not duplicated here.
+
+## Provider console setup
+
+### Google
+1. Enable the Gmail API in the Google Cloud project.
+2. Create a Web OAuth client.
+3. Register the exact Google callback URI above.
+4. Configure the consent screen and the Gmail read-only scope `https://www.googleapis.com/auth/gmail.readonly`.
+5. Gmail message sending is intentionally not requested in V1. It must use a separate, incremental permission grant and a user confirmation step.
+
+### GitHub
+1. Create an OAuth application for V1 identity/public-resource access.
+2. Register the exact GitHub callback URI above.
+3. Do not enable the broad `repo` scope by default. Private repositories require a GitHub App and a user-selected installation/repository grant; this is a separate permission step.
+
+### Supabase
+1. Create a Supabase Platform OAuth application.
+2. Register the exact Supabase callback URI above.
+3. Configure only the Management API permissions required for the intended read operations.
+4. Supabase's OAuth app scopes are configured in the provider dashboard; the authorization request does not need a broad scope parameter.
+
+### Render
+No app-level OAuth credentials are needed. The user creates a restricted API key in Render Account Settings, selecting only the required workspace and starting with read-only permissions. The key is entered in ORIA Settings and never returned after saving.
+
+## Database migration
+
+Apply `Backend/oria_plugins_v1.sql` to the Supabase project before deploying the backend. It creates the encrypted-credential vault and one-time OAuth state storage. It intentionally does not grant direct browser access.
+
+## Rollout order
+
+1. Apply migration and configure encryption/provider secrets.
+2. Deploy backend connection routes.
+3. Deploy the Settings > Plugins interface.
+4. Connect and test each provider with a dedicated account.
+5. Add read-only tool actions to the main chat with explicit provider/action allowlists.
+6. Add write actions only with a confirmation gate, audit record, least-privilege permission and a clear preview of the proposed change.
+
+No provider credentials, live connections, deployment, or production migration are included in the source-code branch itself.
