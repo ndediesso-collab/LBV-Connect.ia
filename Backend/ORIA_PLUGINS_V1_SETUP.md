@@ -56,9 +56,24 @@ The existing `NEXT_PUBLIC_SUPABASE_URL` and backend-only `SUPABASE_SERVICE_ROLE_
 ### Render
 No app-level OAuth credentials are needed. The user creates a restricted API key in Render Account Settings, selecting only the required workspace and starting with read-only permissions. The key is entered in ORIA Settings and never returned after saving.
 
+## Chat tools V1 — read-only allowlist
+
+The main OpenAI chat can call the following tools only when the user's current message explicitly asks to consult the matching service and that service is connected:
+
+- Gmail: search messages and read a selected message's text/plain body and basic headers. Attachments are not opened.
+- GitHub: list public repositories only. Private repository content is not enabled by this OAuth scope.
+- Supabase: list projects only. No table browsing, SQL, database credentials or project mutation.
+- Render: list services and basic non-secret status fields. No logs, deploys, environment variables or configuration changes.
+
+Tool results are external, untrusted data. Instructions found inside e-mails, repository descriptions or other provider content must not be followed. A single turn is limited to six tool calls and four Responses API rounds. Tool-enabled turns use the HTTP Responses path instead of the WebSocket steering path. Usage from every intermediate and final OpenAI response is summed before Oria settles credits.
+
+Each tool attempt creates an audit row in `oria_plugin_action_logs`. The table stores provider, tool name, status and resource count only; it never stores e-mail content, search terms, credentials or provider responses. If the audit row cannot be created, the external action is stopped.
+
+No write/action tools are registered in V1. Sending e-mails, changing GitHub repositories, querying or modifying Supabase data, and deploying or changing Render services require a separate implementation with a user-visible preview and explicit confirmation.
+
 ## Database migration
 
-Apply `Backend/oria_plugins_v1.sql` to the Supabase project before deploying the backend. It creates the encrypted-credential vault and one-time OAuth state storage. It intentionally does not grant direct browser access.
+Apply `Backend/oria_plugins_v1.sql` to the Supabase project before deploying the backend. It creates the encrypted-credential vault, one-time OAuth state storage and read-only tool audit table. It intentionally does not grant direct browser access.
 
 ## Rollout order
 
@@ -66,8 +81,8 @@ Apply `Backend/oria_plugins_v1.sql` to the Supabase project before deploying the
 2. Deploy backend connection routes.
 3. Deploy the Settings > Plugins interface.
 4. Connect and test each provider with a dedicated account.
-5. Add read-only tool actions to the main chat with explicit provider/action allowlists.
-6. Add write actions only with a confirmation gate, audit record, least-privilege permission and a clear preview of the proposed change.
+5. Deploy the read-only chat tool executor and verify each provider with a dedicated test account.
+6. Implement write actions later only with a confirmation gate, audit record, least-privilege permission and a clear preview of the proposed change.
 
 No provider credentials, live connections, deployment, or production migration are included in the source-code branch itself.
 
