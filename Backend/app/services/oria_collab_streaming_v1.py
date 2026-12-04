@@ -19,7 +19,7 @@ def _consume_stream(
     selection: ChatProviderSelection, message: str, history: list[dict],
     reasoning_mode: str, max_output_tokens: int, web_enabled: bool,
     attachments: list[dict] | None, generation_id: str,
-    on_delta: Callable[[str], None],
+    on_delta: Callable[[str], None], plugin_user_id: str | None = None,
 ) -> CollabChatResult:
     if selection.provider is ChatProvider.OPENAI:
         from app.services.openai_service import OpenAIService
@@ -27,7 +27,7 @@ def _consume_stream(
             model=selection.api_model, message=message, history=history,
             reasoning_mode=reasoning_mode, web=web_enabled,
             attachments=attachments, generation_id=generation_id,
-            max_output_tokens=max_output_tokens,
+            max_output_tokens=max_output_tokens, plugin_user_id=plugin_user_id,
         )
     elif selection.provider is ChatProvider.OPENROUTER:
         from app.route.ai import _oria_openrouter_service
@@ -35,7 +35,7 @@ def _consume_stream(
             model=selection.api_model, message=message, history=history,
             reasoning_mode=reasoning_mode, web=web_enabled,
             attachments=attachments, generation_id=generation_id,
-            max_completion_tokens=max_output_tokens,
+            max_completion_tokens=max_output_tokens, plugin_user_id=plugin_user_id,
         )
     else:
         raise RuntimeError('Fournisseur streaming non autorisé.')
@@ -105,8 +105,10 @@ async def execute_collab_text_streamed(
     history: list[dict], reasoning_mode: str, max_output_tokens: int,
     web_enabled: bool, attachments: list[dict] | None,
     generation_id: str, on_delta: Callable[[str], None],
+    plugin_user_id: str | None = None,
 ) -> CollabChatResult:
     return await asyncio.to_thread(
         _consume_stream, selection, message, history, reasoning_mode,
         max_output_tokens, web_enabled, attachments, generation_id, on_delta,
+        plugin_user_id,
     )

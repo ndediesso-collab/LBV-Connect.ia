@@ -7,7 +7,7 @@ réservations restent ceux du Collaboratif. Aucun fallback de fournisseur.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 
 from fastapi import HTTPException
@@ -20,6 +20,7 @@ from app.services.oria_collab_rich_meta_v1 import safe_images, safe_sources
 from app.services.token_billing_service import (
     TokenBillingService, OpenRouterTokenBillingService,
 )
+from app.services.oria_plugin_tools import OriaPluginToolExecutor, plugin_tools_requested
 
 
 @dataclass(frozen=True)
@@ -94,30 +95,57 @@ def quote_collab_text(
     artifact_types: tuple[str, ...] = (),
     web_enabled: bool = False,
     attachments: list[dict] | None = None,
+    plugin_user_id: str | None = None,
 ) -> CollabChatQuote:
     """Tarification du fournisseur réellement appelé, sans devis OpenRouter fictif."""
     if reasoning_mode not in ('fast', 'balanced', 'deep'):
         raise ValueError('Mode de raisonnement non autorisé.')
+    plugin_requested = bool(plugin_user_id and plugin_tools_requested(message))
+    plugin_tools: list[dict] = []
+    if plugin_requested:
+        if web_enabled or artifact_types or attachments:
+            raise ValueError('Les plugins externes doivent être utilisés dans une demande texte simple, sans Web ni pièce jointe.')
+        if selection.provider is ChatProvider.OPENROUTER:
+            plugin_tools = OriaPluginToolExecutor(plugin_user_id).tools_for_openrouter_message(
+                message, model=selection.api_model,
+            )
+        else:
+            plugin_tools = OriaPluginToolExecutor(plugin_user_id).tools_for_message(message)
+        if not plugin_tools:
+            raise ValueError('Aucun compte externe connecté ne correspond à cette demande.')
     if selection.provider is ChatProvider.OPENAI:
+        reserve_input = estimated_input_tokens * 3 + 4096 if plugin_tools else estimated_input_tokens
+        reserve_output = max_output_tokens * 3 if plugin_tools else max_output_tokens
         credits, xaf = TokenBillingService.estimate_reservation(
-            model=selection.oria_model, estimated_input_tokens=estimated_input_tokens,
-            max_output_tokens=max_output_tokens, web_enabled=web_enabled,
+            model=selection.oria_model, estimated_input_tokens=reserve_input,
+            max_output_tokens=reserve_output, web_enabled=web_enabled,
             include_api_cost=True,
         )
     elif selection.provider is ChatProvider.OPENROUTER:
         from app.route.ai import _oria_openrouter_service
         service = _oria_openrouter_service()
-        service.build_request(
+        payload = service.build_request(
             model=selection.api_model, message=message, history=history,
             reasoning_mode=reasoning_mode, web=web_enabled,
             artifact_types=artifact_types, max_completion_tokens=max_output_tokens,
             attachments=attachments,
         )
+        if plugin_tools:
+            payload['tools'] = plugin_tools
+            payload['tool_choice'] = 'required'
+            payload['parallel_tool_calls'] = True
+        reserve_input = estimated_input_tokens * 3 + 4096 if plugin_tools else estimated_input_tokens
+        reserve_output = max_output_tokens * 3 if plugin_tools else max_output_tokens
+        if reserve_input > 250_000 or reserve_output > 32_000:
+            raise ValueError('Contexte trop volumineux pour une demande avec plugins externes.')
         quote = OpenRouterTokenBillingService.estimate_reservation(
             provider_model=selection.api_model,
-            estimated_input_tokens=estimated_input_tokens,
-            max_output_tokens=max_output_tokens, web_enabled=web_enabled,
+            estimated_input_tokens=reserve_input,
+            max_output_tokens=reserve_output, web_enabled=web_enabled,
         )
+        if plugin_tools:
+            quote = replace(quote, estimated_input_tokens=estimated_input_tokens,
+                            max_output_tokens=max_output_tokens)
         credits, xaf = quote.reserved_credits, quote.reserved_api_cost_xaf
     else:
         raise ValueError('Fournisseur Chat non configuré.')
@@ -132,6 +160,7 @@ async def execute_collab_text(
     artifact_types: tuple[str, ...] = (),
     web_enabled: bool = False,
     attachments: list[dict] | None = None,
+    plugin_user_id: str | None = None,
 ) -> CollabChatResult:
     """Un seul appel fournisseur, aucun retry automatique après la réservation."""
     if selection.provider is ChatProvider.OPENAI:
@@ -140,7 +169,7 @@ async def execute_collab_text(
             OpenAIService().chat, model=selection.api_model, message=message,
             history=history, reasoning_mode=reasoning_mode, web=web_enabled,
             artifact_types=artifact_types, max_output_tokens=max_output_tokens,
-            attachments=attachments,
+            attachments=attachments, plugin_user_id=plugin_user_id,
         )
         usage = response.get('usage')
         if not isinstance(usage, dict):
@@ -160,6 +189,7 @@ async def execute_collab_text(
             message=message, history=history, reasoning_mode=reasoning_mode,
             web=web_enabled, artifact_types=artifact_types,
             max_completion_tokens=max_output_tokens, attachments=attachments,
+            plugin_user_id=plugin_user_id,
         )
         bill = OpenRouterTokenBillingService.calculate(response)
         if len(bill.request_ids) != 1:

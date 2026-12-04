@@ -375,7 +375,7 @@ class OpenRouterChatService:
         cap = self._capabilities.get(model)
         if not isinstance(cap, Mapping):
             raise OpenRouterUnsupportedFeatureError("Modèle absent des capacités Chat OpenRouter validées.")
-        if not isinstance(model, str) or not model.startswith(("openai/", "anthropic/")):
+        if not isinstance(model, str) or not model.startswith(("openai/", "anthropic/", "google/")):
             raise OpenRouterUnsupportedFeatureError("Identifiant API OpenRouter non autorisé.")
         if reasoning_mode not in {"fast", "balanced", "deep"}:
             raise ValueError("Mode de réflexion ORIA inconnu.")
@@ -488,7 +488,19 @@ class OpenRouterChatService:
         artifact_types: Sequence[str] | str | None = None,
         max_completion_tokens: int = 32_000,
         free_web_limits: bool = False,
+        plugin_user_id: str | None = None,
     ) -> dict[str, Any]:
+        if plugin_user_id:
+            from app.services.oria_plugin_tools import plugin_tools_requested
+            if plugin_tools_requested(message):
+                from app.services.oria_openrouter_plugin_loop import execute_openrouter_plugin_chat
+                plugin_result = execute_openrouter_plugin_chat(
+                    self, user_id=plugin_user_id, model=model, message=message,
+                    history=history, reasoning_mode=reasoning_mode,
+                    max_completion_tokens=max_completion_tokens,
+                )
+                if plugin_result is not None:
+                    return plugin_result
         payload = self.build_request(
             model=model, message=message, web=web, attachments=attachments,
             history=history, reasoning_mode=reasoning_mode,
@@ -553,12 +565,55 @@ class OpenRouterChatService:
         artifact_types: Sequence[str] | str | None = None,
         generation_id: str | None = None,
         max_completion_tokens: int = 32_000,
+        plugin_user_id: str | None = None,
     ) -> Iterator[dict[str, Any]]:
-        """Traduit SSE OpenRouter en événements proches du flux ORIA existant.
+        """Traduit SSE OpenRouter en événements proches du flux ORIA existant,
 
         Au terme, `type='usage'` inclut coût ET tokens. Sans usage final,
         lève BillingUncertain : le caller ne doit pas libérer le hold à l'aveugle.
         """
+        if plugin_user_id:
+            from app.services.oria_plugin_tools import plugin_tools_requested
+            if plugin_tools_requested(message):
+                result = self.chat(
+                    model=model, message=message, web=web, attachments=attachments,
+                    history=history, reasoning_mode=reasoning_mode,
+                    visual_mode=visual_mode, artifact_types=artifact_types,
+                    max_completion_tokens=max_completion_tokens,
+                    plugin_user_id=plugin_user_id,
+                )
+                yield {
+                    "type": "response_meta", "transport": "http",
+                    "response_id": result.get("response_id"),
+                    "generation_id": generation_id, "reasoning_mode": reasoning_mode,
+                    "provider": "openrouter",
+                    "plugin_tool_flow": bool(result.get("plugin_tool_flow")),
+                }
+                if result.get("message"):
+                    yield {
+                        "type": "delta", "content": result["message"],
+                        "response_id": result.get("response_id"),
+                        "generation_id": generation_id,
+                    }
+                if result.get("citations"):
+                    yield {
+                        "type": "citations", "citations": result["citations"],
+                        "generation_id": generation_id, "response_id": result.get("response_id"),
+                    }
+                yield {
+                    "type": "usage", "usage": result.get("usage"),
+                    "provider_usage": result.get("provider_usage"),
+                    "provider_cost_usd": result.get("provider_cost_usd"),
+                    "web_search_calls": result.get("web_search_calls", 0),
+                    "model": result.get("model", model),
+                    "response_id": result.get("response_id"),
+                    "generation_id": generation_id, "transport": "http",
+                    "reasoning_mode": reasoning_mode,
+                    "finish_reason": result.get("finish_reason"),
+                    "provider": "openrouter",
+                    "plugin_tool_flow": bool(result.get("plugin_tool_flow")),
+                }
+                return
         payload = self.build_request(
             model=model, message=message, web=web, attachments=attachments,
             history=history, reasoning_mode=reasoning_mode,

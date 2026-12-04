@@ -1236,7 +1236,7 @@ class OpenRouterTokenBillingService:
         if cached + writes > inp or reasoning > out or total != inp + out:
             raise InvalidUsageError("Total ou détail de tokens incohérent.")
         model = str(result.get("model") or "").strip()
-        if not model or not model.startswith(("openai/", "anthropic/")):
+        if not model or not model.startswith(("openai/", "anthropic/", "google/")):
             raise TokenBillingError("Slug OpenRouter non valide ou non autorisé.")
         if usage.get("model") and str(usage["model"]) != model:
             raise InvalidUsageError("Modèle d'exécution et usage contradictoires.")
@@ -1310,7 +1310,7 @@ class OpenRouterTokenBillingService:
         Le caller doit conserver deux réserves: `reserved_credits` et
         `reserved_api_cost_xaf` (si le mode budget fournisseur est actif).
         """
-        if not isinstance(provider_model, str) or not provider_model.startswith(("openai/", "anthropic/")):
+        if not isinstance(provider_model, str) or not provider_model.startswith(("openai/", "anthropic/", "google/")):
             raise TokenBillingError("Slug OpenRouter inconnu.")
         configured = OPENROUTER_CHAT_RESERVATION_RATES_USD_PER_MILLION if rates is None else rates
         rate = configured.get(provider_model) if isinstance(configured, Mapping) else None

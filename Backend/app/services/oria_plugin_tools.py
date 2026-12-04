@@ -134,6 +134,25 @@ _TOOL_PROVIDER = {
     "render_list_services": "render",
 }
 
+# Tool calling is enabled only for OpenRouter models whose public model pages
+# confirm support for the Chat Completions tools/tool_choice parameters.
+# Revalidate this list when the ORIA model catalogue changes.
+OPENROUTER_PLUGIN_TOOL_MODELS = frozenset({
+    "anthropic/claude-haiku-5.5",
+    "anthropic/claude-sonnet-5.5",
+    "google/gemini-3.5-flash-lite",
+})
+
+_SHARED_GROUP_PLUGIN_CONSENT = re.compile(
+    r"\bpartage\s+avec\s+le\s+groupe\b",
+    re.IGNORECASE,
+)
+
+
+def plugin_group_share_confirmed(message: str) -> bool:
+    """True only when the member explicitly authorizes sharing plugin results."""
+    return bool(_SHARED_GROUP_PLUGIN_CONSENT.search(str(message or "")))
+
 
 class OriaPluginToolExecutor:
     """Exécuteur serveur des outils externes V1, limités à la lecture."""
@@ -168,6 +187,30 @@ class OriaPluginToolExecutor:
             for name, definition in _TOOL_DEFINITIONS.items()
             if _TOOL_PROVIDER[name] in enabled
         ]
+
+    def tools_for_openrouter_message(
+        self, message: str, *, model: str
+    ) -> list[dict[str, Any]]:
+        """Convert ORIA's Responses tools to OpenRouter Chat Completions format."""
+        if model not in OPENROUTER_PLUGIN_TOOL_MODELS:
+            raise ValueError(
+                "Les plugins OpenRouter sont activés uniquement sur Claude Haiku 5.5, "
+                "Claude Sonnet 5.5 et Gemini 3.5 Flash Lite pour le moment."
+            )
+        definitions = self.tools_for_message(message)
+        tools: list[dict[str, Any]] = []
+        for definition in definitions:
+            if definition.get("type") != "function":
+                continue
+            function = {
+                key: definition[key]
+                for key in ("name", "description", "parameters", "strict")
+                if key in definition
+            }
+            if not function.get("name") or not isinstance(function.get("parameters"), dict):
+                raise ValueError("Définition d'outil ORIA invalide.")
+            tools.append({"type": "function", "function": function})
+        return tools
 
     def _connection_credentials(self, provider: str) -> dict[str, Any]:
         row = plugins._connection_row(self.user_id, provider)

@@ -4456,7 +4456,8 @@ def _oria_openrouter_preflight(*, service: OpenRouterChatService,
                                selection, message: str, history,
                                attachments: list[ChatAttachment], web: bool,
                                reasoning_mode: str, visual_mode: bool,
-                               document_types: tuple[str, ...], stream: bool):
+                               document_types: tuple[str, ...], stream: bool,
+                               plugin_user_id: str | None = None):
     """Bloque les fonctions non validées AVANT toute réservation payante."""
     payload_attachments = _attachments_for_openai(attachments)
     from app.services.oria_paid_chat_quote import paid_output_tokens
@@ -4468,20 +4469,61 @@ def _oria_openrouter_preflight(*, service: OpenRouterChatService,
         reasoning_mode=reasoning_mode, web=web, attachment_count=len(attachments),
         document_types=tuple(document_types),
     )
+    plugin_tools = []
+    plugin_output_cap = provider_cap
+    if plugin_user_id and plugin_tools_requested(message):
+        if web or attachments or document_types:
+            raise HTTPException(
+                status_code=409,
+                detail="Les plugins externes V1 nécessitent une demande texte simple, sans pièce jointe ni recherche Web.",
+            )
+        from app.services.oria_plugin_tools import OriaPluginToolExecutor
+        try:
+            plugin_tools = OriaPluginToolExecutor(plugin_user_id).tools_for_openrouter_message(
+                message, model=selection.api_model,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if not plugin_tools:
+            raise HTTPException(
+                status_code=409,
+                detail="Aucun compte externe connecté ne correspond à cette demande. Connecte le service dans Paramètres → Plugins ORIA.",
+            )
+        plugin_output_cap = min(provider_cap, 8_000)
+        reserve_input = estimated_input_tokens * 3 + 4_096
+        reserve_output = plugin_output_cap * 3
+        if reserve_input > 250_000 or reserve_output > 32_000:
+            raise HTTPException(
+                status_code=413,
+                detail="Contexte trop volumineux pour une demande avec plugins externes.",
+            )
+    else:
+        reserve_input, reserve_output = estimated_input_tokens, provider_cap
     try:
-        service.build_request(
+        payload = service.build_request(
             model=selection.api_model,
             message=message, history=history, attachments=payload_attachments,
             web=web, reasoning_mode=reasoning_mode, visual_mode=visual_mode,
             artifact_types=document_types, stream=stream,
-            max_completion_tokens=provider_cap,
+            max_completion_tokens=plugin_output_cap,
         )
+        if plugin_tools:
+            payload["tools"] = plugin_tools
+            payload["tool_choice"] = "required"
+            payload["parallel_tool_calls"] = True
         quote = OpenRouterTokenBillingService.estimate_reservation(
             provider_model=selection.api_model,
-            estimated_input_tokens=estimated_input_tokens,
-            max_output_tokens=provider_cap,
+            estimated_input_tokens=reserve_input,
+            max_output_tokens=reserve_output,
             web_enabled=web,
         )
+        if plugin_tools:
+            from dataclasses import replace
+            quote = replace(
+                quote,
+                estimated_input_tokens=estimated_input_tokens,
+                max_output_tokens=plugin_output_cap,
+            )
     except (OpenRouterUnsupportedFeatureError, ValueError, TokenBillingError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return quote, payload_attachments
@@ -4554,7 +4596,8 @@ async def _oria_openrouter_execute_classic(*, service, selection, repository,
                                             history, web: bool, reasoning_mode: str,
                                             visual_mode: bool, is_trial_model: bool,
                                             reservation_id: str | None = None,
-                                            document_types: tuple[str, ...] = ()):
+                                            document_types: tuple[str, ...] = (),
+                                            plugin_user_id: str | None = None):
     """Une seule tentative, une seule réservation ; aucun retry payant caché."""
     reservation_id = reservation_id or _oria_openrouter_reserve(
         repository=repository, uid=uid, action=action, quote=quote,
@@ -4566,6 +4609,7 @@ async def _oria_openrouter_execute_classic(*, service, selection, repository,
             reasoning_mode=reasoning_mode, visual_mode=visual_mode,
             artifact_types=document_types,
             max_completion_tokens=quote.max_output_tokens,
+            plugin_user_id=plugin_user_id,
         )
     except Exception as exc:
         raise _oria_openrouter_reconcile_error(
@@ -4613,7 +4657,8 @@ async def _oria_openrouter_stream_route(*, selection, repository, wallet, uid: s
                                         artifact_requests, document_types,
                                         source_message_id, conversation_id,
                                         route_started_at: float,
-                                        is_trial_model: bool):
+                                        is_trial_model: bool,
+                                        plugin_user_id: str | None = None):
     """SSE OpenRouter : smart restart différé, sans dette fournisseur masquée.
 
     À la différence de response.steer chez OpenAI, OpenRouter ne modifie pas
@@ -4634,6 +4679,7 @@ async def _oria_openrouter_stream_route(*, selection, repository, wallet, uid: s
             history=history, attachments=attachments, web=web,
             reasoning_mode=reasoning_mode, visual_mode=visual_mode,
             document_types=document_types, stream=True,
+            plugin_user_id=plugin_user_id,
         )
     except OpenRouterChatError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -4708,6 +4754,7 @@ async def _oria_openrouter_stream_route(*, selection, repository, wallet, uid: s
                     reasoning_mode=current_mode, visual_mode=visual_mode,
                     artifact_types=document_types, generation_id=attempt_id,
                     max_completion_tokens=current_quote.max_output_tokens,
+                    plugin_user_id=plugin_user_id,
                 )
                 while True:
                     if state.stop_requested:
@@ -5131,11 +5178,6 @@ async def chat(
     )
 
     selection = _oria_chat_selection(model, wallet, is_trial_model)
-    if selection.provider is ChatProvider.OPENROUTER and plugin_tools_requested(message):
-        raise HTTPException(
-            status_code=409,
-            detail="Les connexions externes ORIA Plugins nécessitent le fournisseur OpenAI actif.",
-        )
     provider_api_model = selection.api_model
     if selection.provider is ChatProvider.OPENROUTER:
         generation_message = (message if document_types else
@@ -5148,6 +5190,7 @@ async def chat(
                 attachments=attachments, web=web,
                 reasoning_mode=reasoning_mode, visual_mode=visual_mode,
                 document_types=document_types, stream=False,
+                plugin_user_id=authenticated_user_id,
             )
         except OpenRouterChatError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -5158,6 +5201,7 @@ async def chat(
             history=history, web=web, reasoning_mode=reasoning_mode,
             visual_mode=visual_mode, is_trial_model=is_trial_model,
             document_types=document_types,
+            plugin_user_id=authenticated_user_id,
         )
         if openai_response.get("finish_reason") not in {"stop", "end_turn", None}:
             openai_response["status"] = "incomplete"
@@ -5498,6 +5542,7 @@ async def generate_chat_revision(
                 attachments=attachments, web=web,
                 reasoning_mode=reasoning_mode, visual_mode=visual_mode,
                 document_types=document_types, stream=False,
+                plugin_user_id=owner,
             )
         except OpenRouterChatError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -5548,6 +5593,7 @@ async def generate_chat_revision(
                 history=history, web=web, reasoning_mode=reasoning_mode,
                 visual_mode=visual_mode, is_trial_model=is_trial_model,
                 reservation_id=reservation_id, document_types=document_types,
+                plugin_user_id=owner,
             )
         except Exception:
             # En cas de fournisseur incertain, ne pas relancer cette révision.
@@ -7646,11 +7692,6 @@ async def chat_stream(
     prepare_ms = (perf_counter() - prepare_started_at) * 1000
 
     selection = _oria_chat_selection(model, wallet, is_trial_model)
-    if selection.provider is ChatProvider.OPENROUTER and plugin_tools_requested(message):
-        raise HTTPException(
-            status_code=409,
-            detail="Les connexions externes ORIA Plugins nécessitent le fournisseur OpenAI actif.",
-        )
     if selection.provider is ChatProvider.OPENROUTER:
         return await _oria_openrouter_stream_route(
             selection=selection, repository=repository, wallet=wallet,
@@ -7661,6 +7702,7 @@ async def chat_stream(
             document_types=document_types, source_message_id=source_message_id,
             conversation_id=conversation_id, route_started_at=route_started_at,
             is_trial_model=is_trial_model,
+            plugin_user_id=authenticated_user_id,
         )
 
     reserve_started_at = perf_counter()

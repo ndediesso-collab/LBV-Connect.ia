@@ -15,6 +15,9 @@ from fastapi import HTTPException
 
 from app.config.credit_costs import OPENROUTER_CHAT_ALLOWED_MODELS_BY_PACK, OPENROUTER_CHAT_MODEL_IDS
 from app.services.oria_collab_groups_service import CollabGroupsService
+from app.services.oria_plugin_tools import (
+    OriaPluginToolExecutor, plugin_tools_requested, plugin_group_share_confirmed,
+)
 
 MENTION = re.compile(r"(^|[^\w])@oria(?!\w)", re.IGNORECASE)
 
@@ -116,6 +119,34 @@ class GroupAiService:
             selection_for_collab_pack, quote_collab_text, execute_collab_text,
         )
         selection = selection_for_collab_pack(model, ctx["pack_id"])
+        plugin_requested = plugin_tools_requested(clean)
+        if plugin_requested:
+            if not plugin_group_share_confirmed(clean):
+                raise HTTPException(
+                    409,
+                    "Ces données personnelles seront visibles par tous les membres du salon. "
+                    "Pour autoriser leur partage, ajoute explicitement « partage avec le groupe » à ta demande.",
+                )
+            if web:
+                raise HTTPException(
+                    409,
+                    "La recherche Web et les plugins personnels doivent être exécutés dans deux demandes séparées.",
+                )
+            try:
+                if selection.provider.value == "openrouter":
+                    connected_tools = OriaPluginToolExecutor(actor_id).tools_for_openrouter_message(
+                        clean, model=selection.api_model,
+                    )
+                else:
+                    connected_tools = OriaPluginToolExecutor(actor_id).tools_for_message(clean)
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from exc
+            if not connected_tools:
+                raise HTTPException(
+                    409,
+                    "Aucun compte connecté ne correspond à cette demande. "
+                    "Connecte d'abord le service dans Paramètres → Plugins ORIA.",
+                )
         from app.services.oria_collab_shared_artifacts import (
             plan_shared_artifacts, supported_shared_legacy_requests,
         )
@@ -190,6 +221,7 @@ class GroupAiService:
                 reasoning_mode=reasoning_mode, message=provider_prompt, history=history,
                 artifact_types=document_types, web_enabled=web,
                 attachments=visual_attachments,
+                plugin_user_id=actor_id if plugin_requested else None,
             )
             limit_xaf = SupabaseCreditRepository._pack_budget_limit(ctx["pack_id"])
             budget_on = SupabaseCreditRepository._api_budget_enabled()
@@ -236,6 +268,7 @@ class GroupAiService:
                     reasoning_mode=reasoning_mode, max_output_tokens=max_output,
                     web_enabled=web, attachments=visual_attachments,
                     generation_id=request_id, on_delta=progress_writer.delta,
+                    plugin_user_id=actor_id if plugin_requested else None,
                 )
                 try:
                     await asyncio.to_thread(progress_writer.flush)
@@ -249,6 +282,7 @@ class GroupAiService:
                     reasoning_mode=reasoning_mode, max_output_tokens=max_output,
                     artifact_types=document_types, web_enabled=web,
                     attachments=visual_attachments,
+                    plugin_user_id=actor_id if plugin_requested else None,
                 )
             answer = metered.message
             staged_files = []
