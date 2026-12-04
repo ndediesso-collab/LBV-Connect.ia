@@ -46,6 +46,10 @@ _READ_ACTION_INTENT = re.compile(
 
 def plugin_tools_requested(message: str) -> bool:
     text = str(message or "")
+    # Le connecteur Render V1 ne lit pas les événements de déploiement.
+    # Ne pas déclencher la liste des services pour une demande différente.
+    if re.search(r"\b(d[eé]ploiements?|deployments?)\b", text, re.IGNORECASE):
+        return False
     return bool(_READ_ACTION_INTENT.search(text)) and any(
         pattern.search(text) for pattern in _PROVIDER_INTENTS.values()
     )
