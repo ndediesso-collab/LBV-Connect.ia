@@ -1109,6 +1109,46 @@ export default function OriaCollaboratifChat() {
             </article>
           </div>}
       </div>
+      {showGallery&&selection?.kind==="group"&&<div role="dialog" aria-modal="true" aria-label="Galerie du groupe" className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 sm:p-6">
+        <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-border bg-background text-foreground shadow-2xl">
+          <div className="flex items-center justify-between gap-3 border-b border-border p-4 sm:p-5">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-surface"><Images size={20}/></span>
+              <div className="min-w-0"><h2 className="truncate font-semibold">Galerie du groupe</h2><p className="text-xs text-muted">{files.length} fichier(s) partagé(s)</p></div>
+            </div>
+            <button type="button" className="rounded-lg p-2 hover:bg-surface-secondary" aria-label="Fermer la galerie" onClick={()=>setShowGallery(false)}><X size={20}/></button>
+          </div>
+          <div className="flex flex-wrap gap-2 border-b border-border px-4 py-3">
+            <button type="button" onClick={()=>setGalleryFilter("all")} className={galleryFilter==="all"?"rounded-full border border-foreground bg-foreground px-3 py-1.5 text-xs text-background":"rounded-full border border-border px-3 py-1.5 text-xs text-muted"}>Tout · {files.length}</button>
+            <button type="button" onClick={()=>setGalleryFilter("images")} className={galleryFilter==="images"?"rounded-full border border-foreground bg-foreground px-3 py-1.5 text-xs text-background":"rounded-full border border-border px-3 py-1.5 text-xs text-muted"}>Photos · {files.filter(file=>file.mime_type.startsWith("image/")).length}</button>
+            <button type="button" onClick={()=>setGalleryFilter("documents")} className={galleryFilter==="documents"?"rounded-full border border-foreground bg-foreground px-3 py-1.5 text-xs text-background":"rounded-full border border-border px-3 py-1.5 text-xs text-muted"}>Documents · {files.filter(file=>!file.mime_type.startsWith("image/")&&!file.mime_type.startsWith("audio/")).length}</button>
+            <button type="button" onClick={()=>setGalleryFilter("audio")} className={galleryFilter==="audio"?"rounded-full border border-foreground bg-foreground px-3 py-1.5 text-xs text-background":"rounded-full border border-border px-3 py-1.5 text-xs text-muted"}>Audio · {files.filter(file=>file.mime_type.startsWith("audio/")).length}</button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
+            {!galleryFiles.length?<div className="grid min-h-56 place-items-center text-center text-sm text-muted"><div><Images size={30} className="mx-auto mb-3 opacity-60"/><p>Aucun fichier dans cette catégorie.</p><p className="mt-1 text-xs">Les fichiers et médias partagés dans ce groupe apparaîtront ici.</p></div></div>:
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                {galleryFiles.map(file=>{
+                  const isImage=file.mime_type.startsWith("image/");
+                  const isAudio=file.mime_type.startsWith("audio/");
+                  return <article key={file.id} className="overflow-hidden rounded-xl border border-border bg-surface">
+                    <button type="button" className="block aspect-[4/3] w-full overflow-hidden bg-surface-secondary" onClick={()=>{setShowGallery(false);if(isAudio)void listenVoice(file);else void previewAttachment(file);}} title={isAudio?"Écouter le fichier":"Ouvrir le fichier"}>
+                      {isImage&&galleryUrls[file.id]?<img src={galleryUrls[file.id]} alt={file.original_name} loading="lazy" className="h-full w-full object-cover transition hover:scale-[1.02]"/>:
+                        <span className="flex h-full flex-col items-center justify-center gap-2 text-muted">{isAudio?<Mic size={30}/>:<FileText size={30}/>}<span className="max-w-[90%] truncate px-2 text-[10px]">{isAudio?"Fichier audio":file.mime_type==="application/pdf"?"Document PDF":"Document"}</span></span>}
+                    </button>
+                    <div className="space-y-2 p-3">
+                      <p className="truncate text-xs font-medium" title={file.original_name}>{file.original_name}</p>
+                      <p className="text-[10px] text-muted">{fileSize(file.size_bytes)}{file.created_at&&" · "+date(file.created_at)}</p>
+                      <div className="flex items-center justify-between gap-2">
+                        <button type="button" className="text-xs underline underline-offset-2" onClick={()=>{setShowGallery(false);if(isAudio)void listenVoice(file);else void previewAttachment(file);}}>{isAudio?"Écouter":"Aperçu"}</button>
+                        <button type="button" className="rounded-lg p-1.5 hover:bg-surface-secondary" title="Télécharger" aria-label={"Télécharger "+file.original_name} onClick={()=>void openFile(file)}><Download size={15}/></button>
+                      </div>
+                    </div>
+                  </article>;
+                })}
+              </div>}
+          </div>
+        </div>
+      </div>}
       {previewFile&&<div role="dialog" aria-modal="true" aria-label={`Aperçu ${previewFile.file.original_name}`} className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"><div className="flex h-[min(85vh,850px)] w-[min(96vw,1050px)] flex-col overflow-hidden rounded-2xl bg-background text-foreground"><div className="flex items-center justify-between gap-3 border-b border-border p-3"><span className="truncate font-medium">{previewFile.file.original_name}</span><div className="flex items-center gap-3"><button type="button" aria-label="Télécharger" onClick={()=>void openFile(previewFile.file)}><Download size={18}/></button><button type="button" aria-label="Fermer l’aperçu" onClick={()=>setPreviewFile(null)}><X size={18}/></button></div></div><div className="min-h-0 flex-1 bg-surface p-2">{previewFile.file.mime_type.startsWith('image/')?<img src={previewFile.url} alt={previewFile.file.original_name} className="h-full w-full object-contain"/>:(['application/pdf','text/plain'].includes(previewFile.file.mime_type))?<iframe title={previewFile.file.original_name} src={previewFile.url} className="h-full w-full rounded-md bg-white"/>:<div className="grid h-full place-items-center text-center text-sm text-muted"><div>Aperçu natif non pris en charge pour ce format.<br/>Utilise Télécharger pour consulter le fichier original.</div></div>}</div></div></div>}
       {selection&&<div className={`relative z-10 shrink-0 border-t border-border bg-surface px-3 py-2 ${keyboardVisible ? "pb-3" : "pb-[max(12px,env(safe-area-inset-bottom))]"} sm:px-6 sm:py-3`}>
         {showJumpToBottom&&<button type="button" onClick={()=>jumpToLatest("smooth")}
