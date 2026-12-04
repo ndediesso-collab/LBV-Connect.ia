@@ -20,7 +20,9 @@ from app.services.oria_collab_rich_meta_v1 import safe_images, safe_sources
 from app.services.token_billing_service import (
     TokenBillingService, OpenRouterTokenBillingService,
 )
-from app.services.oria_plugin_tools import OriaPluginToolExecutor, plugin_tools_requested
+from app.services.oria_plugin_tools import (
+    OriaPluginToolExecutor, plugin_tools_requested, MAX_PLUGIN_TOOL_RESULT_RESERVE_TOKENS,
+)
 
 
 @dataclass(frozen=True)
@@ -114,7 +116,7 @@ def quote_collab_text(
         if not plugin_tools:
             raise ValueError('Aucun compte externe connecté ne correspond à cette demande.')
     if selection.provider is ChatProvider.OPENAI:
-        reserve_input = estimated_input_tokens * 3 + 4096 if plugin_tools else estimated_input_tokens
+        reserve_input = estimated_input_tokens * 3 + 4096 + MAX_PLUGIN_TOOL_RESULT_RESERVE_TOKENS if plugin_tools else estimated_input_tokens
         reserve_output = max_output_tokens * 3 if plugin_tools else max_output_tokens
         credits, xaf = TokenBillingService.estimate_reservation(
             model=selection.oria_model, estimated_input_tokens=reserve_input,
@@ -134,7 +136,7 @@ def quote_collab_text(
             payload['tools'] = plugin_tools
             payload['tool_choice'] = 'required'
             payload['parallel_tool_calls'] = True
-        reserve_input = estimated_input_tokens * 3 + 4096 if plugin_tools else estimated_input_tokens
+        reserve_input = estimated_input_tokens * 3 + 4096 + MAX_PLUGIN_TOOL_RESULT_RESERVE_TOKENS if plugin_tools else estimated_input_tokens
         reserve_output = max_output_tokens * 3 if plugin_tools else max_output_tokens
         if reserve_input > 250_000 or reserve_output > 32_000:
             raise ValueError('Contexte trop volumineux pour une demande avec plugins externes.')
