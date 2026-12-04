@@ -56,3 +56,25 @@ $function$;
 
 revoke all on function public.oria_plugin_consume_oauth_state(text) from public, anon, authenticated;
 grant execute on function public.oria_plugin_consume_oauth_state(text) to service_role;
+
+
+-- Minimal audit trail for server-executed, read-only plugin tool calls.
+-- Never store message bodies, search queries, access tokens or API responses.
+create table if not exists public.oria_plugin_action_logs (
+    id uuid primary key default gen_random_uuid(),
+    user_id uuid not null references auth.users(id) on delete cascade,
+    provider text not null check (provider in ('google', 'github', 'supabase', 'render')),
+    tool_name text not null,
+    status text not null default 'started'
+        check (status in ('started', 'success', 'error', 'reauth_required')),
+    resource_count integer not null default 0 check (resource_count >= 0),
+    error_code text,
+    created_at timestamptz not null default now()
+);
+
+create index if not exists idx_oria_plugin_action_logs_user_created
+    on public.oria_plugin_action_logs (user_id, created_at desc);
+
+alter table public.oria_plugin_action_logs enable row level security;
+revoke all on table public.oria_plugin_action_logs from public, anon, authenticated;
+grant all on table public.oria_plugin_action_logs to service_role;
