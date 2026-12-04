@@ -75,6 +75,7 @@ from app.repositories.supabase_artifact_repository import (
 
 
 from app.services.openai_service import OpenAIService
+from app.services.oria_plugin_tools import plugin_tools_requested
 from app.services.chat_provider_router import (
     ChatProvider, active_chat_provider, select_chat_model,
     ChatProviderConfigurationError, ChatModelNotAvailableError,
@@ -5130,6 +5131,11 @@ async def chat(
     )
 
     selection = _oria_chat_selection(model, wallet, is_trial_model)
+    if selection.provider is ChatProvider.OPENROUTER and plugin_tools_requested(message):
+        raise HTTPException(
+            status_code=409,
+            detail="Les connexions externes ORIA Plugins nécessitent le fournisseur OpenAI actif.",
+        )
     provider_api_model = selection.api_model
     if selection.provider is ChatProvider.OPENROUTER:
         generation_message = (message if document_types else
@@ -5185,6 +5191,7 @@ async def chat(
                 visual_mode=visual_mode,
                 artifact_types=document_types,
                 max_output_tokens=paid_output_cap,
+                plugin_user_id=authenticated_user_id,
             )
         except Exception as error:
             try:
@@ -7639,6 +7646,11 @@ async def chat_stream(
     prepare_ms = (perf_counter() - prepare_started_at) * 1000
 
     selection = _oria_chat_selection(model, wallet, is_trial_model)
+    if selection.provider is ChatProvider.OPENROUTER and plugin_tools_requested(message):
+        raise HTTPException(
+            status_code=409,
+            detail="Les connexions externes ORIA Plugins nécessitent le fournisseur OpenAI actif.",
+        )
     if selection.provider is ChatProvider.OPENROUTER:
         return await _oria_openrouter_stream_route(
             selection=selection, repository=repository, wallet=wallet,
@@ -7678,6 +7690,7 @@ async def chat_stream(
     websocket_available = (
         openai_service.supports_responses_websocket()
         and not (bool(document_types) and web)
+        and not plugin_tools_requested(message)
     )
     transport = (
         "websocket"
@@ -7805,6 +7818,7 @@ async def chat_stream(
                         visual_mode=visual_mode,
                         artifact_types=document_types,
                         max_output_tokens=paid_output_cap,
+                        plugin_user_id=authenticated_user_id,
                     )
 
                     try:
