@@ -16,9 +16,6 @@ declare
     v_request constant uuid := 'a4000000-0000-4000-8000-000000000001';
     v_rejected_request constant uuid := 'a5000000-0000-4000-8000-000000000001';
     v_reader_request constant uuid := 'a6000000-0000-4000-8000-000000000001';
-    v_request_draft constant uuid := 'a7000000-0000-4000-8000-000000000001';
-    v_rejected_draft constant uuid := 'a7000000-0000-4000-8000-000000000002';
-    v_reader_draft constant uuid := 'a7000000-0000-4000-8000-000000000003';
     v_visitor_token constant text := 'oria-phase67-visitor-token-0123456789';
     v_visitor_hash text;
     v_result jsonb;
@@ -67,15 +64,13 @@ begin
     end if;
 
     insert into public.oria_assistant_requests (
-        id, draft_id, owner_user_id, assistant_id, assistant_name, conversation_id,
-        request_type, summary, customer_name, customer_phone, customer_email,
-        customer_details, customer_consent_at
+        id, owner_user_id, assistant_id, conversation_id, request_type, summary,
+        customer_name, customer_phone, customer_email, customer_details
     ) values (
-        v_request, v_request_draft, v_owner, v_assistant, 'Assistant phases 6 et 7',
-        v_conversation, 'Location automobile',
+        v_request, v_owner, v_assistant, v_conversation, 'Location automobile',
         'Demande de location Toyota Corolla pour trois jours',
         'Awa', '+24106000000', 'awa@example.test',
-        '{"vehicle":"Toyota Corolla","days":3}'::jsonb, now()
+        '{"vehicle":"Toyota Corolla","days":3}'::jsonb
     );
 
     if not exists (
@@ -149,12 +144,11 @@ begin
     end if;
 
     insert into public.oria_assistant_requests (
-        id, draft_id, owner_user_id, assistant_id, assistant_name, conversation_id,
-        request_type, summary, customer_name, customer_phone, customer_details, customer_consent_at
+        id, owner_user_id, assistant_id, conversation_id, request_type, summary,
+        customer_name, customer_phone, customer_details
     ) values (
-        v_rejected_request, v_rejected_draft, v_owner, v_assistant, 'Assistant phases 6 et 7',
-        v_conversation, 'Prestation',
-        'Demande de prestation à refuser', 'Awa', '+24106000000', '{}'::jsonb, now()
+        v_rejected_request, v_owner, v_assistant, v_conversation, 'Prestation',
+        'Demande de prestation à refuser', 'Awa', '+24106000000', '{}'::jsonb
     );
 
     select public.oria_commerce_assistant_request_workflow_update_v1(
@@ -167,12 +161,11 @@ begin
     end if;
 
     insert into public.oria_assistant_requests (
-        id, draft_id, owner_user_id, assistant_id, assistant_name, conversation_id,
-        request_type, summary, customer_name, customer_phone, customer_details, customer_consent_at
+        id, owner_user_id, assistant_id, conversation_id, request_type, summary,
+        customer_name, customer_phone, customer_details
     ) values (
-        v_reader_request, v_reader_draft, v_owner, v_assistant, 'Assistant phases 6 et 7',
-        v_conversation, 'Prestation',
-        'Demande à protéger contre le rôle reader', 'Awa', '+24106000000', '{}'::jsonb, now()
+        v_reader_request, v_owner, v_assistant, v_conversation, 'Prestation',
+        'Demande à protéger contre le rôle reader', 'Awa', '+24106000000', '{}'::jsonb
     );
 
     begin
