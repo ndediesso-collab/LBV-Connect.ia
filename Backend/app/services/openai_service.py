@@ -3629,6 +3629,8 @@ class OpenAIService:
                             "success": False,
                             "error": "L'action demandée n'a pas pu être exécutée.",
                         }
+                if plugin_billing is not None:
+                    plugin_billing.record_tool_result(name, tool_result)
                 function_outputs.append({
                     "type": "function_call_output",
                     "call_id": call_id,
