@@ -279,6 +279,17 @@ export default function OriaActivityOperationsPage() {
     }
   };
 
+  const copyDocumentAccessUrl = async () => {
+    if (!documentAccessUrl) return;
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("clipboard_unavailable");
+      await navigator.clipboard.writeText(documentAccessUrl);
+      setNotice("Lien sécurisé copié. Tu peux le transmettre au client.");
+    } catch {
+      setError("La copie automatique n'est pas disponible ici. Sélectionne le lien affiché puis copie-le manuellement.");
+    }
+  };
+
   const downloadDocument = async (documentId: string, filename: string) => {
     if (!businessId) return;
     setError("");
@@ -351,7 +362,7 @@ export default function OriaActivityOperationsPage() {
               <p className="mt-1 text-xs leading-5 text-muted">Le versement vient d’être confirmé. Tu peux transmettre ce lien au client pour qu’il consulte ou télécharge son reçu sans passer par l’Assistant.</p>
               <a href={documentAccessUrl} target="_blank" rel="noopener noreferrer" className="mt-2 block break-all text-xs underline underline-offset-2">{documentAccessUrl}</a>
               <div className="mt-3 flex flex-wrap gap-2">
-                <button type="button" onClick={() => { void navigator.clipboard.writeText(documentAccessUrl).then(() => setNotice("Lien sécurisé copié. Tu peux le transmettre au client." )).catch(() => setError("Impossible de copier automatiquement le lien. Sélectionne-le puis copie-le manuellement.")); }} className="inline-flex items-center gap-2 rounded-xl bg-foreground px-3 py-2 text-xs font-semibold text-background"><Copy size={14} /> Copier le lien</button>
+                <button type="button" onClick={() => void copyDocumentAccessUrl()} className="inline-flex items-center gap-2 rounded-xl bg-foreground px-3 py-2 text-xs font-semibold text-background"><Copy size={14} /> Copier le lien</button>
                 <a href={documentAccessUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-2 text-xs font-semibold"><ExternalLink size={14} /> Ouvrir le reçu</a>
                 <button type="button" onClick={() => setDocumentAccessUrl("")} className="rounded-xl border border-border px-3 py-2 text-xs text-muted">Masquer</button>
               </div>
