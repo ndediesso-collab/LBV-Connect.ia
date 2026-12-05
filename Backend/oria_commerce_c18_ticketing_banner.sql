@@ -50,7 +50,7 @@ begin
 
     if p_banner_storage_path is not null
        and p_banner_storage_path !~ (
-           '^' || p_event_id::text || '/[a-f0-9]{32}\\.(jpg|png|webp)$'
+           '^' || p_event_id::text || '/[a-f0-9]{32}\.(jpg|png|webp)$'
        ) then
         raise exception 'Invalid event banner storage path' using errcode = '22023';
     end if;
@@ -83,7 +83,7 @@ begin
             add constraint oria_commerce_events_banner_path_valid
             check (
                 banner_storage_path is null
-                or banner_storage_path ~ '^[0-9a-f-]{36}/[a-f0-9]{32}\\.(jpg|png|webp)$'
+                or banner_storage_path ~ '^[0-9a-f-]{36}/[a-f0-9]{32}\.(jpg|png|webp)$'
             );
     end if;
 end
