@@ -4610,6 +4610,14 @@ async def _oria_openrouter_execute_classic(*, service, selection, repository,
     reservation_id = reservation_id or _oria_openrouter_reserve(
         repository=repository, uid=uid, action=action, quote=quote,
     )
+    if plugin_billing is None:
+        plugin_billing = _create_plugin_billing_extension(
+            repository=repository, user_id=uid, reservation_id=reservation_id,
+            provider="openrouter", model=selection.api_model,
+            max_output_tokens=quote.max_output_tokens,
+            initial_reserved_credits=quote.reserved_credits,
+            message=message, history=history, attachments=attachments, web=web,
+        )
     try:
         response = await asyncio.to_thread(
             service.chat, model=selection.api_model, message=message,
@@ -5237,7 +5245,7 @@ async def chat(
         if citation_text:
             response_text += citation_text
     else:
-        reservation_id, _reserved_amount, paid_output_cap = _reserve_chat_credits(
+        reservation_id, reserved_amount, paid_output_cap = _reserve_chat_credits(
             repository=repository,
             authenticated_user_id=authenticated_user_id,
             action=action,
@@ -5248,6 +5256,12 @@ async def chat(
             web=web,
             reasoning_mode=reasoning_mode, document_types=document_types,
             plugin_user_id=authenticated_user_id,
+        )
+        plugin_billing = _create_plugin_billing_extension(
+            repository=repository, user_id=authenticated_user_id,
+            reservation_id=reservation_id, provider="openai", model=model,
+            max_output_tokens=paid_output_cap, initial_reserved_credits=reserved_amount,
+            message=message, history=history, attachments=attachments, web=web,
         )
 
         openai_service = OpenAIService()
@@ -5264,6 +5278,7 @@ async def chat(
                 artifact_types=document_types,
                 max_output_tokens=paid_output_cap,
                 plugin_user_id=authenticated_user_id,
+                plugin_billing=plugin_billing,
             )
         except Exception as error:
             # Un tour Plugins peut avoir déjà consommé une ou plusieurs réponses
@@ -7764,6 +7779,12 @@ async def chat_stream(
         document_types=document_types, streaming=True,
         plugin_user_id=authenticated_user_id,
     )
+    plugin_billing = _create_plugin_billing_extension(
+        repository=repository, user_id=authenticated_user_id,
+        reservation_id=reservation_id, provider="openai", model=model,
+        max_output_tokens=paid_output_cap, initial_reserved_credits=reserved_amount,
+        message=message, history=history, attachments=attachments, web=web,
+    )
 
     reserve_ms = (perf_counter() - reserve_started_at) * 1000
 
@@ -7852,6 +7873,7 @@ async def chat_stream(
                     "reservation_id": reservation_id,
                     "reserved_credits": reserved_amount,
                     "transport": transport,
+                    "plugin_billing_warning": plugin_billing is not None,
                     "live_modify": websocket_available,
                     "artifact_requests": artifact_requests,
                     "timing": {
@@ -8074,6 +8096,7 @@ async def chat_stream(
                         artifact_types=document_types,
                         max_output_tokens=paid_output_cap,
                         plugin_user_id=authenticated_user_id,
+                        plugin_billing=plugin_billing,
                     )
 
                     for item in stream_result:
