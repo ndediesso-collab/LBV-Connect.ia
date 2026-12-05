@@ -221,7 +221,7 @@ def test_openai_plugin_loop_can_exceed_five_provider_responses(monkeypatch):
         "usage": _openai_usage(),
     }
     responses = _OpenAIResponses(
-        [_openai_tool_response(i) for i in range(6)] + [final]
+        [_openai_tool_response(i) for i in range(5)] + [final]
     )
     service = OpenAIService(
         client=SimpleNamespace(responses=responses),
@@ -243,8 +243,8 @@ def test_openai_plugin_loop_can_exceed_five_provider_responses(monkeypatch):
     assert result is final
     assert len(parts) == 7
     assert len(responses.requests) == 6
-    assert len(executor.calls) == 7  # six continuations plus the initial response passed above
-    assert len(billing.reservations) == 7
+    assert len(executor.calls) == 6  # initial response plus five continuation tool calls
+    assert len(billing.reservations) == 6
     assert usage["total_tokens"] == 98
 
 
