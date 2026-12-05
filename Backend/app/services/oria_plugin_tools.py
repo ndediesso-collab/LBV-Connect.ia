@@ -21,7 +21,7 @@ _PROVIDER_INTENTS = {
         re.IGNORECASE,
     ),
     "github": re.compile(
-        r"\b(github|d[eé]p[oô]ts?|repos?(?:itory)?s?|pull\s*requests?|"
+        r"\b(github|git|d[eé]p[oô]ts?|repos?(?:itory)?s?|pull\s*requests?|"
         r"commits?|branches?)\b",
         re.IGNORECASE,
     ),
@@ -38,8 +38,9 @@ _PROVIDER_INTENTS = {
 
 _READ_ACTION_INTENT = re.compile(
     r"\b(consult\w*|recherch\w*|cherch\w*|retrouv\w*|lis\w*|lire|"
-    r"ouvr\w*|montre\w*|affich\w*|list\w*|v[eé]rif\w*|regard\w*|"
-    r"analys\w*|check|search|read|open|show|list|review|look\s+up)\b",
+    r"ouvr\w*|essaie\w*|essaye\w*|test\w*|utilis\w*|montre\w*|"
+    r"affich\w*|list\w*|v[eé]rif\w*|regard\w*|analys\w*|"
+    r"check|search|read|open|show|list|review|look\s+up)\b",
     re.IGNORECASE,
 )
 
