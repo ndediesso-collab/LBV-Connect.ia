@@ -488,7 +488,7 @@ def test_render_logs_filters_by_owner_and_resource_array_and_redacts_secrets(mon
 
     assert result["success"] is True
     assert result["has_more"] is True
-    assert "[REDACTED_OPENAI_KEY]" in result["logs"][0]["message"]
+    assert "[REDACTED]" in result["logs"][0]["message"]
     assert captured["params"]["ownerId"] == "owner-12345"
     assert captured["params"]["resource"] == ["srv-123456"]
     assert captured["params"]["limit"] == 50
