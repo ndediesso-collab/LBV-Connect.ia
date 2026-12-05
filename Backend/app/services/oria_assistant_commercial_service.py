@@ -897,10 +897,18 @@ def _anonymize_commercial_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
     return safe
 
 
+def assistant_commercial_pack_eligible(owner_user_id: str) -> bool:
+    """Assistant commercial analytics require an active Pro or Business pack."""
+    from app.services.oria_assistant_service import assistant_ticketing_pack_eligible
+    return assistant_ticketing_pack_eligible(owner_user_id)
+
+
 def get_owner_commercial_summary(
     owner_user_id: str, *, start_date: str, end_date: str,
     assistant_id: str | None = None, compare: bool = True,
 ) -> dict[str, Any]:
+    if not assistant_commercial_pack_eligible(owner_user_id):
+        raise HTTPException(403, "Les données ORIA Assistant du bilan sont réservées aux packs Pro et Business actifs.")
     try:
         start = date.fromisoformat(start_date)
         end = date.fromisoformat(end_date)
@@ -1009,7 +1017,7 @@ def _analysis_instructions() -> str:
 
 async def generate_owner_commercial_report(
     owner_user_id: str, *, start_date: str, end_date: str,
-    model: str, assistant_id: str | None = None,
+    model: str, assistant_id: str | None = None, business_id: str | None = None,
 ) -> dict[str, Any]:
     """Use the same Chat principal provider, quote, reservation and settlement helpers."""
     from app.route.ai import (
@@ -1025,6 +1033,14 @@ async def generate_owner_commercial_report(
         owner_user_id, start_date=start_date, end_date=end_date,
         assistant_id=assistant_id, compare=True,
     ))
+    if business_id:
+        # Keep the original Assistant calculation/report and enrich the same snapshot
+        # with deterministic Commerce aggregates for the selected activity.
+        from app.services.oria_commerce_commercial_service import OriaCommerceCommercialService
+        activity_summary = OriaCommerceCommercialService(supabase).get_summary(
+            owner_user_id, business_id, start_date=start_date, end_date=end_date, compare=True,
+        )
+        snapshot["oria_activity"] = activity_summary
     selection, wallet, action, repository = _resolve_billable_selection(owner_user_id, model)
     report_id = str(uuid4())
     prompt_data = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"))
