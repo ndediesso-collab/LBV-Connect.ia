@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, CheckCircle2, CircleDollarSign, Download, FileText, LoaderCircle, Mail, Plus, RefreshCw, Wallet } from "lucide-react";
+import { ArrowLeft, CheckCircle2, CircleDollarSign, Copy, Download, ExternalLink, FileText, LoaderCircle, Mail, Plus, RefreshCw, Wallet } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
@@ -74,6 +74,7 @@ export default function OriaActivityOperationsPage() {
   });
   const [confirmingPayment, setConfirmingPayment] = useState("");
   const [confirmFields, setConfirmFields] = useState({ payment_reference: "", note: "" });
+  const [documentAccessUrl, setDocumentAccessUrl] = useState("");
 
   const api = useCallback(async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
     const result = await supabase.auth.getSession();
@@ -245,7 +246,7 @@ export default function OriaActivityOperationsPage() {
     setSaving(true);
     setError("");
     try {
-      const payload = await api<{ payment: { document?: { document_number?: string }; document_generation_pending?: boolean } }>(
+      const payload = await api<{ payment: { document?: { document_number?: string }; document_generation_pending?: boolean; document_access_url?: string } }>(
         "/commerce/businesses/" + businessId + "/payments/" + paymentId + "/confirm",
         {
           method: "POST",
@@ -257,6 +258,12 @@ export default function OriaActivityOperationsPage() {
       );
       setConfirmingPayment("");
       setConfirmFields({ payment_reference: "", note: "" });
+      if (payload.payment.document_access_url) {
+        const path = payload.payment.document_access_url;
+        setDocumentAccessUrl(/^https?:\\/\\//i.test(path) ? path : API_URL + (path.startsWith("/") ? path : "/" + path));
+      } else {
+        setDocumentAccessUrl("");
+      }
       if (selected) {
         await loadDetails(businessId, selected.id);
         await loadOperations(businessId);
@@ -335,6 +342,22 @@ export default function OriaActivityOperationsPage() {
       </header>
 
       <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:py-8">
+        {documentAccessUrl && <section className="mb-5 rounded-2xl border border-border bg-surface p-4 sm:p-5">
+          <div className="flex items-start gap-3">
+            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-surface-secondary"><ExternalLink size={17} /></span>
+            <div className="min-w-0 flex-1">
+              <h2 className="text-sm font-semibold">Lien sécurisé du reçu client</h2>
+              <p className="mt-1 text-xs leading-5 text-muted">Le versement vient d’être confirmé. Tu peux transmettre ce lien au client pour qu’il consulte ou télécharge son reçu sans passer par l’Assistant.</p>
+              <a href={documentAccessUrl} target="_blank" rel="noopener noreferrer" className="mt-2 block break-all text-xs underline underline-offset-2">{documentAccessUrl}</a>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button type="button" onClick={() => { void navigator.clipboard.writeText(documentAccessUrl).then(() => setNotice("Lien sécurisé copié. Tu peux le transmettre au client." )).catch(() => setError("Impossible de copier automatiquement le lien. Sélectionne-le puis copie-le manuellement.")); }} className="inline-flex items-center gap-2 rounded-xl bg-foreground px-3 py-2 text-xs font-semibold text-background"><Copy size={14} /> Copier le lien</button>
+                <a href={documentAccessUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-2 text-xs font-semibold"><ExternalLink size={14} /> Ouvrir le reçu</a>
+                <button type="button" onClick={() => setDocumentAccessUrl("")} className="rounded-xl border border-border px-3 py-2 text-xs text-muted">Masquer</button>
+              </div>
+              <p className="mt-2 text-[10px] text-muted">Ce lien est privé : transmets-le uniquement au client concerné.</p>
+            </div>
+          </div>
+        </section>}
         <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
           <div><p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-muted">GESTION MANUELLE DISPONIBLE</p><h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">Opérations</h1><p className="mt-1 text-sm text-muted">Enregistre les ventes, locations, prestations et réservations. Les encaissements ne sont comptés qu'après confirmation.</p></div>
           <div className="flex gap-2">
