@@ -226,9 +226,6 @@ export default function OriaCommerceCatalogPage() {
           </Link>
           <div className="flex items-center gap-2">
             {businesses.length > 0 && <select aria-label="Activité active" value={businessId} onChange={event => { setBusinessId(event.target.value); setSelectedId(""); }} className="max-w-[220px] rounded-xl border border-border bg-surface px-3 py-2 text-xs font-semibold">{businesses.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>}
-            <Link href="/commerce/demandes" className="hidden rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary sm:inline-flex">Demandes</Link>
-            <Link href="/assistant" className="hidden rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary sm:inline-flex">Assistant</Link>
-            <Link href="/commerce" className="inline-flex items-center gap-1.5 rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary"><ArrowLeft size={14} /> Commerce</Link>
           </div>
         </div>
       </header>
