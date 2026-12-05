@@ -243,3 +243,35 @@ def test_openrouter_plugin_billing_returns_each_unique_provider_request_id(monke
     billing = OpenRouterTokenBillingService.calculate(result)
     assert billing.request_ids == ("or-tool-1", "or-final-2")
     assert billing.total_cost_usd == Decimal("0.003")
+
+
+def test_openrouter_plugin_stream_preserves_each_paid_request_for_settlement(monkeypatch):
+    from app.services.token_billing_service import OpenRouterTokenBillingService
+
+    monkeypatch.setattr("app.services.openrouter_chat_service.OriaPluginToolExecutor", _Executor)
+    responses = [_tool_call_response(), _final_response()]
+    service = OpenRouterChatService(
+        api_key="test",
+        opener=lambda *args, **kwargs: _Response(responses.pop(0)),
+        capabilities_by_model={
+            "openai/gpt-6-luna": {
+                "reasoning_efforts": {"fast": None, "balanced": "medium", "deep": "high"},
+                "web_search": True, "images": True, "tool_calling": True,
+            }
+        },
+        prompt_builder=lambda **kwargs: kwargs["message"],
+    )
+
+    events = list(service.chat_stream(
+        model="openai/gpt-6-luna",
+        message="Analyse mon dépôt GitHub.",
+        plugin_user_id="user-1",
+        generation_id="generation-1",
+    ))
+    usage_event = next(event for event in events if event.get("type") == "usage")
+
+    assert len(usage_event["provider_usage_parts"]) == 2
+    billing = OpenRouterTokenBillingService.calculate(usage_event)
+    assert billing.request_ids == ("or-tool-1", "or-final-2")
+    assert billing.total_cost_usd == Decimal("0.003")
+    assert billing.total_tokens == 42
