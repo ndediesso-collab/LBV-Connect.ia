@@ -130,6 +130,15 @@ export default function OriaPluginsSettingsPage() {
         authorizeSend: "Autoriser l'envoi Gmail",
         sendAllowed: "Permission d'envoi Gmail activée. Chaque e-mail restera soumis à confirmation dans le chat.",
         sendPermissionInfo: "Cette permission permet uniquement à ORIA d'envoyer un e-mail après confirmation explicite. Elle n'autorise pas la lecture ou la modification supplémentaire de la boîte.",
+        authorizeGithubWrite: "Autoriser les écritures GitHub",
+        githubWriteAllowed: "Écriture autorisée sur les dépôts publics. Chaque commit et chaque Pull Request attendent une confirmation.",
+        githubWriteInfo: "L'accès en écriture est séparé et limité aux dépôts publics avec public_repo. Les dépôts privés restent exclus.",
+        authorizeSupabaseWrite: "Autoriser Database: Write",
+        supabaseWriteAllowed: "Permission Database: Write activée. ORIA ne propose que des changements de structure SQL non destructifs, avec confirmation.",
+        supabaseWriteInfo: "La permission Database: Write doit être activée dans l'application OAuth Supabase, puis autorisée à nouveau ici.",
+        renderDeploy: "Autoriser les déploiements manuels depuis ORIA",
+        renderDeployInfo: "La clé Render doit inclure le droit Deploys: Write. Chaque déploiement demandera une confirmation explicite.",
+        renderDeployAllowed: "Les déploiements manuels sont activés et restent soumis à confirmation.",
         noConnections: "Aucune connexion n'est encore configurée.",
       }
     : {
@@ -163,6 +172,15 @@ export default function OriaPluginsSettingsPage() {
         authorizeSend: "Authorize Gmail sending",
         sendAllowed: "Gmail send permission is enabled. Every email will still require confirmation in chat.",
         sendPermissionInfo: "This permission only lets ORIA send an email after explicit confirmation. It does not add mailbox reading or editing access.",
+        authorizeGithubWrite: "Authorize GitHub writes",
+        githubWriteAllowed: "Public-repository writes are enabled. Every commit and pull request requires confirmation.",
+        githubWriteInfo: "Write access is separate and limited to public repositories through public_repo. Private repositories remain excluded.",
+        authorizeSupabaseWrite: "Authorize Database: Write",
+        supabaseWriteAllowed: "Database: Write is enabled. ORIA only proposes non-destructive SQL schema changes with confirmation.",
+        supabaseWriteInfo: "Enable Database: Write in your Supabase OAuth app, then authorize it again here.",
+        renderDeploy: "Allow manual deploys from ORIA",
+        renderDeployInfo: "Your Render API key must include Deploys: Write. Every deployment requires explicit confirmation.",
+        renderDeployAllowed: "Manual deploys are enabled and still require confirmation.",
         noConnections: "No connection has been configured yet.",
       };
 
