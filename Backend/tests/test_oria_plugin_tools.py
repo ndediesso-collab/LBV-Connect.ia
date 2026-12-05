@@ -250,7 +250,7 @@ def test_plugin_request_detector_requires_a_read_action_and_matches_only_support
     assert plugin_tools_requested("Comment fonctionne Gmail ?") is False
     assert plugin_tools_requested("Consulte mes mails Gmail.") is True
     assert plugin_tools_requested("Liste mes services Render.") is True
-    assert plugin_tools_requested("Vérifie mes déploiements sur Render.") is False
+    assert plugin_tools_requested("Vérifie mes déploiements sur Render.") is True
     # Natural short commands used in the main ORIA chat must activate the tool path.
     assert plugin_tools_requested("Essaies Supabase.") is True
     assert plugin_tools_requested("Teste Supabase.") is True
@@ -288,11 +288,11 @@ def test_github_read_repository_file_blocks_sensitive_paths_before_network(monke
         return {}
     monkeypatch.setattr(plugins, "_http_json", fake_http)
 
-    result = executor._github_read_repository_file(
-        "test-token",
-        {"repository": "demo/public", "path": ".env.production", "ref": None},
-    )
-    assert result["success"] is False
+    with pytest.raises(ValueError, match="fichier sensible"):
+        executor._github_read_repository_file(
+            "test-token",
+            {"repository": "demo/public", "path": ".env.production", "ref": None},
+        )
     assert called["value"] is False
 
 

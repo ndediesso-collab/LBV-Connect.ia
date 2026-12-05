@@ -7,6 +7,7 @@ import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from urllib.parse import quote as url_quote
 
 from app.core.supabase import supabase
 from app.services import oria_plugins_service as plugins
