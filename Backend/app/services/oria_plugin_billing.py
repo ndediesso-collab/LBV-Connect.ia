@@ -41,6 +41,7 @@ class OriaPluginBillingExtension:
         provider: str,
         model: str,
         max_output_tokens: int,
+        initial_reserved_credits: int,
         web_enabled: bool = False,
     ) -> None:
         if provider not in {"openai", "openrouter"}:
@@ -54,7 +55,11 @@ class OriaPluginBillingExtension:
         self.reservation_id = str(reservation_id)
         self.provider = provider
         self.model = str(model)
+        if isinstance(initial_reserved_credits, bool) or not isinstance(initial_reserved_credits, int) or initial_reserved_credits <= 0:
+            raise ValueError("Réservation initiale de crédits invalide.")
         self.max_output_tokens = max_output_tokens
+        self.initial_reserved_credits = initial_reserved_credits
+        self.total_reserved_credits = initial_reserved_credits
         self.web_enabled = bool(web_enabled)
         self.interrupted_reason: str | None = None
         self.extensions_count = 0
@@ -141,4 +146,5 @@ class OriaPluginBillingExtension:
             self.mark_interrupted(reason)
             raise PluginBillingLimitReached(reason) from error
 
+        self.total_reserved_credits += int(amount)
         self.extensions_count += 1
