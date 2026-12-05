@@ -1,4 +1,4 @@
--- ORIA Plugins: persistent, one-time approval lifecycle for future write actions.
+-- ORIA Plugins: persistent, one-time approval lifecycle for confirmed write actions.
 -- Apply after Backend/oria_plugins_v1.sql. The existing read-only tools are unchanged.
 
 create table if not exists public.oria_plugin_pending_actions (
@@ -82,8 +82,8 @@ grant execute on function public.oria_plugin_approve_pending_action(uuid, uuid)
 grant execute on function public.oria_plugin_claim_pending_action(uuid, uuid)
     to service_role;
 
--- The first supported executor is Gmail send only. It requires an explicit
--- user confirmation and records uncertain provider outcomes without retrying.
+-- Gmail send, GitHub writes, Supabase DDL and Render manual deploys all require
+-- explicit user confirmation and preserve uncertain provider outcomes without retrying.
 alter table public.oria_plugin_pending_actions
     drop constraint if exists oria_plugin_pending_actions_status_check;
 alter table public.oria_plugin_pending_actions
