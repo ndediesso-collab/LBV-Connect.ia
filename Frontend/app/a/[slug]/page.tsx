@@ -394,6 +394,13 @@ export function PublicAssistantPage({ view = "chat" }: { view?: PublicAssistantV
         setAssistant(publicAssistant);
         setVisitorPushNotice("");
 
+        if (view === "catalogue") {
+          setVisitor(null);
+          setMessages([]);
+          setConversationList([]);
+          return;
+        }
+
         let storedToken = "";
         let activeConversationId = "";
         try {
@@ -462,7 +469,7 @@ export function PublicAssistantPage({ view = "chat" }: { view?: PublicAssistantV
     }
     if (slug) void initialize();
     return () => { active = false; };
-  }, [createVisitorSession, fetchPublic, listVisitorConversations, loadMessages, persistVisitorIdentity, slug, storageKey]);
+  }, [createVisitorSession, fetchPublic, listVisitorConversations, loadMessages, persistVisitorIdentity, slug, storageKey, view]);
 
   useEffect(() => {
     if (view !== "catalogue" || !assistant?.catalog_enabled || loading) return;
@@ -500,7 +507,12 @@ export function PublicAssistantPage({ view = "chat" }: { view?: PublicAssistantV
   }, [view, visitor, loading, loadMessages, loadVisitorRequestWorkflows]);
 
   useEffect(() => {
-    if (view !== "billetterie" || !assistant?.ticketing_enabled || !visitor || loading) return;
+    if (view !== "billetterie" || !assistant?.ticketing_enabled || loading) return;
+    if (!visitor) {
+      setTicketingLoading(false);
+      return;
+    }
+    setTicketingLoading(true);
     let active = true;
     const refresh = () => {
       if (document.visibilityState !== "visible") return;
@@ -1239,6 +1251,18 @@ export function PublicAssistantPage({ view = "chat" }: { view?: PublicAssistantV
               </div>
             ) : assistant ? (
               <>
+                {view === "catalogue" && !assistant.catalog_enabled && (
+                  <section className="mx-auto w-full max-w-5xl rounded-2xl border border-neutral-200 bg-white p-6 text-center">
+                    <h1 className="text-base font-bold text-neutral-950">Catalogue indisponible</h1>
+                    <p className="mt-2 text-xs leading-5 text-neutral-600">Cette activité ne publie pas de catalogue pour le moment.</p>
+                  </section>
+                )}
+                {view === "billetterie" && !assistant.ticketing_enabled && (
+                  <section className="mx-auto w-full max-w-5xl rounded-2xl border border-neutral-200 bg-white p-6 text-center">
+                    <h1 className="text-base font-bold text-neutral-950">Billetterie indisponible</h1>
+                    <p className="mt-2 text-xs leading-5 text-neutral-600">Aucune billetterie publique n&apos;est activée pour cette activité.</p>
+                  </section>
+                )}
                 {view === "catalogue" && assistant.catalog_enabled && (
                   <section className="mx-auto mb-8 w-full max-w-5xl rounded-3xl border border-neutral-200 bg-white p-4 shadow-sm sm:p-6" aria-label="Catalogue de produits et services">
                     <div className="flex flex-wrap items-center justify-between gap-3">
