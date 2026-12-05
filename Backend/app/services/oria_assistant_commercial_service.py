@@ -997,19 +997,24 @@ def _resolve_billable_selection(owner_user_id: str, model: str):
 
 def _analysis_instructions() -> str:
     return (
-        "Tu es l'analyste commercial d'ORIA Assistant. Analyse uniquement les indicateurs et tendances fournis. "
+        "Tu es l'analyste commercial d'ORIA Activité. Analyse uniquement les indicateurs et tendances fournis. "
         "Ne recalcule pas les chiffres, ne les modifie pas et n'invente aucune vente, paiement, origine de trafic, "
-        "satisfaction client ou cause non mesurée. Le chiffre d'affaires encaissé est exclusivement celui déclaré "
-        "dans les agrégats. Distingue toujours les gains théoriques (devis renseignés sur les opportunités en cours et gagnées, hors dossiers perdus), les devis saisis tous statuts confondus et les encaissements réellement déclarés. Les gains théoriques ne sont jamais du chiffre d'affaires encaissé. Les montants de devises différentes "
-        "ne doivent jamais être additionnés. Explique les limites lorsque des données sont absentes. "
+        "satisfaction client ou cause non mesurée. Le chiffre d'affaires encaissé correspond exclusivement aux "
+        "paiements confirmés, nets des remboursements, tels qu'ils figurent dans les agrégats. Les opérations, "
+        "commandes et billets en attente ne sont pas des encaissements. Les montants de devises différentes "
+        "ne doivent jamais être additionnés ni convertis implicitement. Distingue les montants prévus, les montants "
+        "en attente et les encaissements réellement confirmés. Explique les limites lorsque des données sont absentes. "
+        "Les indicateurs Assistant sont facultatifs et ne représentent qu'une partie de l'activité globale. "
         "Réponds en français avec Markdown structuré : synthèse exécutive, diagnostic, tendances observées, "
-        "opportunités fondées sur les chiffres et recommandations hiérarchisées et justifiées."
+        "points d'attention et recommandations hiérarchisées et justifiées."
     )
 
 
 async def generate_owner_commercial_report(
     owner_user_id: str, *, start_date: str, end_date: str,
     model: str, assistant_id: str | None = None,
+    business_id: str | None = None,
+    source_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Use the same Chat principal provider, quote, reservation and settlement helpers."""
     from app.route.ai import (
@@ -1021,10 +1026,13 @@ async def generate_owner_commercial_report(
         _settle_chat_reservation,
     )
 
-    snapshot = _anonymize_commercial_snapshot(get_owner_commercial_summary(
-        owner_user_id, start_date=start_date, end_date=end_date,
-        assistant_id=assistant_id, compare=True,
-    ))
+    if source_snapshot is None:
+        source_snapshot = get_owner_commercial_summary(
+            owner_user_id, start_date=start_date, end_date=end_date,
+            assistant_id=assistant_id, compare=True,
+        )
+    snapshot = _anonymize_commercial_snapshot(source_snapshot)
+    normalized_business_id = _uuid(business_id, "activité")
     selection, wallet, action, repository = _resolve_billable_selection(owner_user_id, model)
     report_id = str(uuid4())
     prompt_data = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"))
@@ -1061,6 +1069,8 @@ async def generate_owner_commercial_report(
             "model": selection.oria_model,
         },
     }
+    if normalized_business_id is not None:
+        report_row["business_id"] = normalized_business_id
     try:
         inserted = _first(
             supabase.table("oria_assistant_commercial_reports")
@@ -1239,19 +1249,23 @@ def _update_report_status(owner_user_id: str, report_id: str, content: dict[str,
 
 
 def list_owner_commercial_reports(
-    owner_user_id: str, *, assistant_id: str | None = None, limit: int = 20, offset: int = 0,
+    owner_user_id: str, *, assistant_id: str | None = None,
+    business_id: str | None = None, limit: int = 20, offset: int = 0,
 ) -> list[dict[str, Any]]:
     normalized_assistant = _uuid(assistant_id, "assistant")
+    normalized_business = _uuid(business_id, "activité")
     safe_limit = max(1, min(int(limit), 100))
     safe_offset = max(0, int(offset))
     try:
         query = (
             supabase.table("oria_assistant_commercial_reports").select(
-                "id,owner_user_id,assistant_id,period_start,period_end,analysis_content,generated_at,created_at"
+                "id,owner_user_id,assistant_id,business_id,period_start,period_end,analysis_content,generated_at,created_at"
             ).eq("owner_user_id", owner_user_id)
         )
         if normalized_assistant:
             query = query.eq("assistant_id", normalized_assistant)
+        if normalized_business:
+            query = query.eq("business_id", normalized_business)
         response = query.order("generated_at", desc=True).range(
             safe_offset, safe_offset + safe_limit - 1
         ).execute()
@@ -1260,12 +1274,19 @@ def list_owner_commercial_reports(
         logger.exception("Commercial report history query failed")
         raise HTTPException(503, "Impossible de charger l'historique des bilans.") from exc
 
-def get_owner_commercial_report(owner_user_id: str, report_id: str) -> dict[str, Any]:
+def get_owner_commercial_report(
+    owner_user_id: str, report_id: str, *, business_id: str | None = None,
+) -> dict[str, Any]:
     normalized = str(UUID(str(report_id)))
+    normalized_business = _uuid(business_id, "activité")
     try:
         row = _first(
             supabase.table("oria_assistant_commercial_reports").select("*")
-            .eq("id", normalized).eq("owner_user_id", owner_user_id).limit(1).execute().data
+            .eq("id", normalized).eq("owner_user_id", owner_user_id)
+            .eq("business_id", normalized_business) if normalized_business else
+            supabase.table("oria_assistant_commercial_reports").select("*")
+            .eq("id", normalized).eq("owner_user_id", owner_user_id)
+        ).limit(1).execute().data
         )
     except Exception as exc:
         logger.exception("Commercial report fetch failed")
