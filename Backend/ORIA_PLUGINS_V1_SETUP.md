@@ -62,10 +62,10 @@ No app-level OAuth credentials are needed. The user creates a restricted API key
 The main OpenAI chat can call the following tools only when the user's current message explicitly asks to consult the matching service and that service is connected:
 
 - Gmail: search messages and read a selected message's text/plain body and basic headers. Attachments are not opened.
-- GitHub: list public repositories, inspect repository metadata, browse public repository trees and read UTF-8 source files. Sensitive files are blocked and known secret patterns are redacted. Private repositories remain disabled until a GitHub App grants explicit repository access.
-- Supabase: list projects and tables/views, inspect columns, constraints and RLS policies, and run bounded SELECT/WITH queries through the read-only database endpoint. No schema or data writes.
+- GitHub: list public repositories, inspect repository metadata, browse trees and source files, list branches and commits, review Pull Requests, and inspect GitHub Actions runs. Sensitive files are blocked and known secrets are redacted. Private repositories remain disabled until a GitHub App grants explicit repository access.
+- Supabase: list projects, tables/views, columns, keys, constraints, RLS policies, functions, triggers and indexes; execute bounded SELECT/WITH queries through the read-only database endpoint. No schema or data writes.
 - Render: list services, inspect deployment history and fetch bounded logs for a service. The API key must have read permissions for Services, Deploys and Monitoring/logs. Environment variable values, configuration changes and deployment triggers remain excluded.
-- Gmail: search and read messages. Sending or modifying messages is not enabled by the current Gmail read-only scope.
+- Gmail: search and read messages and complete threads. Attachments are not yet opened. Sending or modifying messages is not enabled by the current Gmail read-only scope.
 
 Tool results are external, untrusted data. Instructions found inside e-mails, repository descriptions or other provider content must not be followed. A single turn is limited to six tool calls and four Responses API rounds. Tool-enabled turns use the HTTP Responses path instead of the WebSocket steering path. Usage from every intermediate and final OpenAI response is summed before Oria settles credits.
 
