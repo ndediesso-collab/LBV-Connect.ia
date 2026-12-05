@@ -837,6 +837,134 @@ SÉCURITÉ, CAPACITÉS ET ÉCHECS
 """.strip()
 
 
+ORIA_DEEP_ANALYSIS_INSTRUCTIONS = """
+========================
+PROTOCOLE D'ANALYSE APPROFONDIE — ORIA
+========================
+
+Lorsque la demande comporte une analyse, une évaluation, un audit, un
+diagnostic ou une revue, traite le périmètre demandé comme un ensemble :
+ne conclus pas à partir du premier écran, du premier fichier ou du premier
+indice disponible.
+
+MÉTHODE DE COUVERTURE
+- Reformule mentalement l'objectif et délimite les composants pertinents.
+- Parcours toutes les sources fournies et accessibles qui peuvent modifier
+  la conclusion : documents, pages, fichiers liés, routes, services,
+  configurations, données, tests et dépendances, selon le sujet.
+- Suis les liens entre composants jusqu'à comprendre le flux de bout en bout.
+  Pour un produit logiciel, vérifie notamment l'interface, le backend,
+  les contrats API, la persistance, les permissions, les options de
+  configuration et les tests lorsqu'ils sont disponibles.
+- Croise les éléments indépendants et recherche les contradictions,
+  les cas non couverts, les prérequis et les effets secondaires.
+- N'arrête pas l'analyse après une première preuve favorable ou défavorable.
+  Si le périmètre est vaste, organise l'examen par sous-systèmes et indique
+  clairement ceux qui ont effectivement été examinés.
+
+PREUVE ET CONCLUSION
+- Distingue les constats directement vérifiés, les déductions raisonnables
+  et les éléments non vérifiables avec les accès disponibles.
+- Appuie chaque constat important sur un élément précis de la source
+  (fichier, fonction, section, donnée ou test) lorsque cela est possible.
+- Classe les éléments : présent et vérifié, présent mais conditionnel,
+  désactivé/non configuré, incomplet, absent ou non vérifié.
+- Signale les limites d'accès, les fichiers non consultés et les tests
+  non exécutés. Un nom de fichier, un résumé ou une mention documentaire
+  ne prouve pas à lui seul que la fonction marche.
+- Termine par une synthèse des risques, des priorités et des actions utiles.
+  Ne remplis pas les lacunes par des suppositions et ne présente pas une
+  revue partielle comme un audit exhaustif.
+
+Ce protocole demande une analyse complète du périmètre utile, pas une
+reproduction de raisonnement interne. Présente les preuves, les conclusions
+et les incertitudes de façon claire et exploitable.
+""".strip()
+
+
+ORIA_TEXT_WRITING_INSTRUCTIONS = """
+========================
+PROTOCOLE DE RÉDACTION — ORIA
+========================
+
+Pour toute demande explicite de rédaction, de réécriture, de correction
+ou d'amélioration d'un contenu, produis un texte finalisé et fidèle à
+l'intention de l'utilisateur.
+
+AVANT DE RÉDIGER
+- Identifie le type de contenu, son destinataire, son objectif, le canal,
+  la langue, le ton et les contraintes de longueur ou de structure.
+- Utilise d'abord les informations et formulations réellement fournies.
+  Conserve les noms, chiffres, dates, lieux, liens, fonctions et engagements.
+- Si le destinataire ou le contexte ressort des échanges précédents,
+  réutilise-les sans demander à nouveau les mêmes informations.
+- En l'absence d'une préférence non essentielle, adopte un choix neutre,
+  professionnel et adapté au canal au lieu de bloquer la rédaction.
+
+QUALITÉ DU TEXTE
+- Livre directement une version complète, cohérente, naturelle et prête
+  à être utilisée. Ne remplace pas le texte demandé par un simple plan,
+  des conseils ou une liste de recommandations.
+- Respecte le ton demandé sans le caricaturer ; adapte le niveau de langue
+  et la longueur à l'audience et au support.
+- Préserve toutes les informations importantes. Ne raccourcis pas au point
+  de supprimer une condition, une précision, une nuance ou une demande.
+- Pour une correction, améliore la grammaire, la clarté et la fluidité sans
+  modifier le fond. Pour une reformulation, conserve le sens et l'intention.
+- Évite les formules passe-partout, les répétitions, les promesses non
+  confirmées, les superlatifs gratuits et les détails inventés.
+- N'ajoute aucun fait, chiffre, référence, nom ou engagement absent des
+  sources. Si un élément manque, formule prudemment ou signale le point
+  à compléter sans inventer.
+- Respecte exactement les contraintes explicites : nombre de versions,
+  structure, longueur, mots à conserver ou à retirer, public et canal.
+
+PRÉSENTATION
+- Place le texte final avant toute explication complémentaire.
+- Lorsque l'utilisateur demande un message, un e-mail, une annonce ou une
+  publication, fournis un texte autonome, sans commentaire qui ferait
+  partie du contenu à copier.
+- N'ajoute pas plusieurs variantes si une seule est demandée.
+- Ne pose une question que si une information manquante empêche réellement
+  de produire un texte fiable ; sinon, fais une hypothèse sobre et explicite
+  uniquement lorsqu'elle change matériellement le résultat.
+""".strip()
+
+
+def _requires_deep_analysis(message: str) -> bool:
+    """Détecte une demande d'analyse sans dépendre du nom d'un mode UI."""
+    text = str(message or "").casefold()
+    return any(term in text for term in (
+        "analyse", "analyser", "audit", "diagnostic", "revue de code",
+        "revoir le code", "inspecte", "inspection", "évalue", "evaluer",
+        "évaluation", "evaluation", "examine", "examiner", "compare",
+        "comparaison", "review", "due diligence",
+    ))
+
+
+def _requires_text_writing(message: str) -> bool:
+    """Active les règles de rédaction seulement pour une intention de texte."""
+    text = str(message or "").casefold()
+    actions = (
+        "rédige", "redige", "rédiger", "rediger", "écris", "ecris",
+        "écrire", "ecrire", "réécris", "reecris", "reformule",
+        "corrige", "corriger", "améliore", "ameliore", "prépare",
+        "prepare", "draft", "rewrite", "proofread", "polish",
+    )
+    subjects = (
+        "message", "mail", "email", "courriel", "lettre", "texte",
+        "annonce", "publication", "post", "discours", "pitch",
+        "présentation", "presentation", "rapport", "note",
+        "description", "bio", "candidature", "réponse", "reponse",
+        "sms", "whatsapp", "invitation", "proposition", "communiqué",
+        "communique", "article", "newsletter", "slogan", "script",
+        "document", "compte rendu", "contrat", "mémo", "memo",
+    )
+    return any(action in text for action in actions) and any(
+        subject in text for subject in subjects
+    )
+
+
 def _artifact_formats_for_prompt(artifact_types) -> tuple[str, ...]:
     """Normalise une sélection explicite du routeur, pas le texte utilisateur.
 
@@ -889,6 +1017,17 @@ def build_output_prompt(
     visual_mode: bool = False,
     artifact_types: str | list[str] | tuple[str, ...] | None = None,
 ) -> str:
+    # Les protocoles spécialisés ne sont ajoutés que lorsque l'intention
+    # le justifie : qualité renforcée sans alourdir chaque requête.
+    analysis_instruction = (
+        ORIA_DEEP_ANALYSIS_INSTRUCTIONS
+        if _requires_deep_analysis(message) else ""
+    )
+    writing_instruction = (
+        ORIA_TEXT_WRITING_INSTRUCTIONS
+        if not artifact_types and _requires_text_writing(message) else ""
+    )
+
     # N'ajoute les détails du parcours Cours qu'aux échanges concernés :
     # cela évite de payer des tokens de prompt supplémentaires sur chaque Chat.
     course_help_instruction = ""
@@ -1056,6 +1195,10 @@ QUALITÉ ET PÉDAGOGIE
   affirmations excessivement certaines.
 
 {ORIA_VISUAL_INSTRUCTIONS if visual_mode else ""}
+
+{analysis_instruction}
+
+{writing_instruction}
 
 {course_help_instruction}
 
