@@ -412,7 +412,10 @@ class OriaCommerceCommercialService:
             "trends": [{"date": key, **value} for key, value in sorted(daily.items())],
         }
 
-    def _aggregate_range(self, business_id: str, business: dict[str, Any], start_date: str, end_date: str) -> dict[str, Any]:
+    def _aggregate_range(
+        self, business_id: str, business: dict[str, Any], start_date: str, end_date: str,
+        *, include_assistant: bool = True,
+    ) -> dict[str, Any]:
         start, end, start_utc, end_utc, zone = _period(start_date, end_date, str(business.get("timezone") or "Africa/Libreville"))
         base = [("eq", "business_id", business_id)]
         customers = self._fetch_rows("oria_commerce_customers", [*base, ("lt", "created_at", end_utc.isoformat())])
@@ -442,7 +445,7 @@ class OriaCommerceCommercialService:
         ) if event_ids else []
         assistants = self._fetch_optional(
             "oria_assistants", [("eq", "commerce_business_id", business_id), ("is_", "archived_at", "null")], "id,name"
-        )
+        ) if include_assistant else []
         assistant_ids = [str(row.get("id")) for row in assistants if row.get("id")]
         workflows = self._fetch_optional(
             "oria_commerce_assistant_request_workflows",
@@ -469,7 +472,11 @@ class OriaCommerceCommercialService:
         context = self._context(user_id, business_id)
         business = context["business"]
         _period(start_date, end_date, str(business.get("timezone") or "Africa/Libreville"))
-        current = self._aggregate_range(business_id, business, start_date, end_date)
+        from app.services.oria_assistant_commercial_service import assistant_commercial_pack_eligible
+        include_assistant = assistant_commercial_pack_eligible(user_id)
+        current = self._aggregate_range(
+            business_id, business, start_date, end_date, include_assistant=include_assistant,
+        )
         current["activity"] = {
             "name": str(business.get("name") or "Activité"),
             "currency": str(business.get("currency") or "XAF"),
@@ -481,7 +488,10 @@ class OriaCommerceCommercialService:
             length = (end - start).days + 1
             previous_end = start - timedelta(days=1)
             previous_start = previous_end - timedelta(days=length - 1)
-            previous = self._aggregate_range(business_id, business, previous_start.isoformat(), previous_end.isoformat())
+            previous = self._aggregate_range(
+                business_id, business, previous_start.isoformat(), previous_end.isoformat(),
+                include_assistant=include_assistant,
+            )
             current["comparison"] = self._comparison(current, previous)
         return current
 
