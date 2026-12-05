@@ -102,7 +102,8 @@ _TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
     "github_list_public_repositories": _tool_schema(
         "github_list_public_repositories",
         "Liste au maximum 10 dépôts GitHub publics récemment mis à jour. "
-        "N'accède jamais aux dépôts privés.",
+        "N'accède jamais aux dépôts privés. Lorsqu'un utilisateur demande de tester, "
+        "vérifier, ouvrir ou lister Git/GitHub, appelle cet outil avant de répondre.",
         {
             "username": {
                 "type": ["string", "null"],
@@ -114,7 +115,8 @@ _TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
     "supabase_list_projects": _tool_schema(
         "supabase_list_projects",
         "Liste les projets Supabase auxquels le compte connecté a accès. "
-        "Ne lit aucune table et n'exécute aucune requête SQL.",
+        "Ne lit aucune table et n'exécute aucune requête SQL. Lorsqu'un utilisateur "
+        "demande de tester, vérifier ou lister Supabase, appelle cet outil avant de répondre.",
         {},
         [],
     ),
