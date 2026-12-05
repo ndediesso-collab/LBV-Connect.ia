@@ -71,7 +71,7 @@ jobs:
 
       - name: Compile Commerce, Assistant and WhatsApp modules
         working-directory: Backend
-        run: python -m py_compile app/route/oria_commerce.py app/route/oria_commerce_customers.py app/route/oria_commerce_catalog.py app/route/oria_commerce_operations.py app/route/oria_commerce_commercial.py app/route/oria_assistant.py app/route/oria_commerce_ticketing.py app/services/oria_commerce_service.py app/services/oria_commerce_customers_service.py app/services/oria_commerce_catalog_service.py app/services/oria_commerce_operations_service.py app/services/oria_commerce_commercial_service.py app/services/oria_commerce_ticket_delivery_service.py app/services/oria_commerce_document_delivery_service.py app/services/oria_commerce_assistant_documents_service.py app/services/oria_commerce_ticketing_service.py app/services/oria_commerce_ticket_pdf.py app/services/oria_assistant_service.py app/services/oria_assistant_customer_service.py app/services/oria_assistant_identity_service.py app/services/oria_assistant_email_worker.py app/services/oria_assistant_banner_service.py app/services/oria_assistant_requests_service.py app/route/oria_whatsapp.py app/services/oria_whatsapp_cloud_service.py
+        run: python -m py_compile app/route/oria_commerce.py app/route/oria_commerce_customers.py app/route/oria_commerce_catalog.py app/route/oria_commerce_operations.py app/route/oria_commerce_commercial.py app/route/oria_assistant.py app/route/oria_commerce_ticketing.py app/services/oria_commerce_service.py app/services/oria_commerce_customers_service.py app/services/oria_commerce_catalog_service.py app/services/oria_commerce_operations_service.py app/services/oria_commerce_commercial_service.py app/services/oria_commerce_ticket_delivery_service.py app/services/oria_commerce_document_delivery_service.py app/services/oria_commerce_assistant_documents_service.py app/services/oria_commerce_ticketing_service.py app/services/oria_commerce_ticket_banner_service.py app/services/oria_commerce_ticket_pdf.py app/services/oria_assistant_service.py app/services/oria_assistant_customer_service.py app/services/oria_assistant_identity_service.py app/services/oria_assistant_email_worker.py app/services/oria_assistant_banner_service.py app/services/oria_assistant_requests_service.py app/route/oria_whatsapp.py app/services/oria_whatsapp_cloud_service.py
 
       - name: Compile opt-in Supabase integration test
         working-directory: Backend
@@ -359,3 +359,13 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_commerce_server_read_permissions_c17_smoke_test.sql
+
+      - name: Apply ORIA Commerce event ticketing banner C18
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_commerce_c18_ticketing_banner.sql
+
+      - name: Run ORIA Commerce event ticketing banner C18 smoke test
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_commerce_c18_ticketing_banner_smoke_test.sql

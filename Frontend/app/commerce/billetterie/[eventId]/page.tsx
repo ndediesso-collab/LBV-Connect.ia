@@ -16,6 +16,7 @@ type EventItem = {
   starts_at: string; ends_at: string | null; status: string; currency: string;
   airtel_money_number: string | null; moov_money_number: string | null;
   payment_instructions: string | null;
+  banner_url?: string | null;
 };
 type TicketType = { id: string; name: string; description: string | null; unit_price: number; quantity_total: number; sold: number; is_active: boolean };
 type EventAssistantLink = { id: string; name: string; slug: string; is_public: boolean; business_linked?: boolean; linked: boolean };
@@ -57,6 +58,7 @@ export default function TicketingEventPage() {
   const [assistantLinks, setAssistantLinks] = useState<EventAssistantLink[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [bannerBusy, setBannerBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [ticketAccessUrl, setTicketAccessUrl] = useState("");
@@ -105,6 +107,44 @@ export default function TicketingEventPage() {
   }, [api, eventId]);
 
   useEffect(() => { void Promise.resolve().then(load); }, [load]);
+
+  async function uploadTicketBanner(file: File | undefined) {
+    if (!file) return;
+    setBannerBusy(true); setError(""); setNotice("");
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error("Session ORIA expirée. Reconnecte-toi.");
+      const response = await fetch(API_URL + "/commerce/events/" + eventId + "/banner", {
+        method: "PUT",
+        headers: { Authorization: "Bearer " + session.access_token, "Content-Type": file.type },
+        body: file, cache: "no-store",
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : "Envoi de la bannière impossible.");
+      setEvent(current => current ? { ...current, banner_url: payload.banner_url || null } : current);
+      setNotice("La bannière de la page de billetterie a été mise à jour.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Envoi de la bannière impossible.");
+    } finally { setBannerBusy(false); }
+  }
+
+  async function removeTicketBanner() {
+    if (!event?.banner_url) return;
+    setBannerBusy(true); setError(""); setNotice("");
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error("Session ORIA expirée. Reconnecte-toi.");
+      const response = await fetch(API_URL + "/commerce/events/" + eventId + "/banner", {
+        method: "DELETE", headers: { Authorization: "Bearer " + session.access_token }, cache: "no-store",
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : "Retrait de la bannière impossible.");
+      setEvent(current => current ? { ...current, banner_url: null } : current);
+      setNotice("La bannière a été retirée de la page de billetterie.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Retrait de la bannière impossible.");
+    } finally { setBannerBusy(false); }
+  }
 
   async function createTicketType(formEvent: React.FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
@@ -363,6 +403,33 @@ export default function TicketingEventPage() {
               </div>
               {event.status === "draft" && <p className="mt-4 text-xs text-muted">Ajoute au moins une catégorie de billet avant de publier.</p>}
             </header>
+
+            <section className="mt-4 rounded-2xl border border-border bg-surface p-4 sm:p-5">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <h2 className="text-sm font-bold">Bannière de la billetterie</h2>
+                  <p className="mt-1 max-w-2xl text-xs leading-5 text-muted">Cette image s’affichera uniquement sur la page publique d’achat de cet événement. Elle est indépendante de la bannière de ton assistant.</p>
+                </div>
+                <div className="flex shrink-0 flex-wrap gap-2">
+                  <label className="inline-flex cursor-pointer items-center justify-center rounded-xl bg-foreground px-3.5 py-2.5 text-xs font-semibold text-background transition hover:opacity-90">
+                    {bannerBusy ? <LoaderCircle size={14} className="mr-2 animate-spin" /> : <Plus size={14} className="mr-2" />}
+                    {bannerBusy ? "Envoi…" : event.banner_url ? "Changer la bannière" : "Ajouter une bannière"}
+                    <input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" disabled={bannerBusy} onChange={event => { const file = event.currentTarget.files?.[0]; void uploadTicketBanner(file); event.currentTarget.value = ""; }} />
+                  </label>
+                  {event.banner_url && <button type="button" onClick={() => void removeTicketBanner()} disabled={bannerBusy} className="rounded-xl border border-border px-3 py-2.5 text-xs font-semibold text-muted disabled:opacity-50">Retirer</button>}
+                </div>
+              </div>
+              {event.banner_url ? (
+                <div className="mt-4 overflow-hidden rounded-xl border border-border bg-surface-secondary">
+                  <img src={event.banner_url} alt={"Bannière de " + event.title} className="h-32 w-full object-cover sm:h-40" />
+                </div>
+              ) : (
+                <div className="mt-4 grid min-h-24 place-items-center rounded-xl border border-dashed border-border bg-surface-secondary px-4 py-5 text-center">
+                  <p className="text-xs font-medium text-muted">Aucune bannière configurée pour le moment.</p>
+                </div>
+              )}
+              <p className="mt-2 text-[10px] leading-4 text-muted">Formats JPG, PNG ou WebP · 5 Mo maximum · dimensions minimales : 320 × 80 px.</p>
+            </section>
 
             {error && <div role="alert" className="mt-4 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>}
             {notice && <div className="mt-4 rounded-xl border border-border bg-surface-secondary px-4 py-3 text-sm">{notice}</div>}

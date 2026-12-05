@@ -7,7 +7,7 @@ from io import BytesIO
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -23,6 +23,8 @@ from app.services.oria_commerce_service import (
 )
 from app.services.oria_commerce_ticketing_service import OriaCommerceTicketingService
 from app.services.oria_commerce_ticket_delivery_service import OriaCommerceTicketDeliveryService
+from app.services.oria_assistant_banner_service import MAX_BANNER_BYTES, AssistantBannerError
+from app.services.oria_commerce_ticket_banner_service import OriaCommerceTicketBannerService
 from app.services.oria_commerce_operations_service import OriaCommerceOperationsService
 
 
@@ -31,6 +33,7 @@ logger = logging.getLogger("oria.commerce.ticketing")
 router = APIRouter(prefix="/commerce", tags=["ORIA Commerce Ticketing"])
 public_router = APIRouter(prefix="/public/commerce", tags=["ORIA Public Ticketing"])
 ticketing_service = OriaCommerceTicketingService(supabase)
+ticket_banner_service = OriaCommerceTicketBannerService(supabase, ticketing_service)
 assistant_documents_service = OriaCommerceAssistantDocumentsService(supabase)
 operations_service = OriaCommerceOperationsService(supabase)
 ticket_delivery_service = OriaCommerceTicketDeliveryService(
@@ -181,6 +184,54 @@ def create_event(
 @router.get("/events/{event_id}")
 def get_event(event_id: UUID, user_id: str = Depends(authenticated_user)):
     return {"event": _run(ticketing_service.get_event, user_id, str(event_id))}
+
+@router.put("/events/{event_id}/banner")
+async def upload_event_ticket_banner(
+    event_id: UUID,
+    request: Request,
+    user_id: str = Depends(authenticated_user),
+):
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > MAX_BANNER_BYTES:
+                raise HTTPException(413, "L'image dépasse la limite de 5 Mo.")
+        except ValueError:
+            raise HTTPException(400, "Taille de fichier invalide.") from None
+
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > MAX_BANNER_BYTES:
+            raise HTTPException(413, "L'image dépasse la limite de 5 Mo.")
+        chunks.append(chunk)
+
+    try:
+        result = ticket_banner_service.upload_banner(
+            user_id, str(event_id), b"".join(chunks), content_type,
+        )
+    except AssistantBannerError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
+    except CommerceError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
+    return {"success": True, **result}
+
+
+@router.delete("/events/{event_id}/banner")
+def delete_event_ticket_banner(
+    event_id: UUID,
+    user_id: str = Depends(authenticated_user),
+):
+    try:
+        result = ticket_banner_service.delete_banner(user_id, str(event_id))
+    except AssistantBannerError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
+    except CommerceError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
+    return {"success": True, **result}
+
 
 @router.get("/events/{event_id}/assistant-links")
 def list_event_assistant_links(event_id: UUID, user_id: str = Depends(authenticated_user)):
