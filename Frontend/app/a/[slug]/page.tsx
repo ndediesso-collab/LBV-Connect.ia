@@ -393,6 +393,13 @@ export function PublicAssistantPage({ view = "chat" }: { view?: PublicAssistantV
         if (!publicAssistant?.name) throw new PublicApiError("Cet assistant n'est pas disponible publiquement.", 404);
         setAssistant(publicAssistant);
         setVisitorPushNotice("");
+        if (view === "chat") {
+          const prefilledMessage = new URLSearchParams(window.location.search).get("message");
+          if (prefilledMessage) {
+            setDraft(prefilledMessage.slice(0, 8000));
+            window.history.replaceState({}, "", window.location.pathname);
+          }
+        }
 
         if (view === "catalogue") {
           setVisitor(null);
@@ -462,7 +469,10 @@ export function PublicAssistantPage({ view = "chat" }: { view?: PublicAssistantV
         }
         if (active) setVisitor(session);
       } catch (err) {
-        if (active) setError(userFacingError(err));
+        if (active) {
+          setError(userFacingError(err));
+          if (view === "billetterie") setTicketingLoading(false);
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -508,11 +518,7 @@ export function PublicAssistantPage({ view = "chat" }: { view?: PublicAssistantV
 
   useEffect(() => {
     if (view !== "billetterie" || !assistant?.ticketing_enabled || loading) return;
-    if (!visitor) {
-      setTicketingLoading(false);
-      return;
-    }
-    setTicketingLoading(true);
+    if (!visitor) return;
     let active = true;
     const refresh = () => {
       if (document.visibilityState !== "visible") return;
@@ -538,14 +544,6 @@ export function PublicAssistantPage({ view = "chat" }: { view?: PublicAssistantV
   const selectedTicketEvent = ticketEvents.find(item => item.slug === selectedTicketEventSlug) || ticketEvents[0] || null;
   const selectedTicketType = selectedTicketEvent?.ticket_types.find(item => item.id === selectedTicketTypeId)
     || selectedTicketEvent?.ticket_types[0] || null;
-
-  useEffect(() => {
-    if (view !== "chat" || typeof window === "undefined") return;
-    const message = new URLSearchParams(window.location.search).get("message");
-    if (!message) return;
-    setDraft(message.slice(0, 8000));
-    window.history.replaceState({}, "", window.location.pathname);
-  }, [view, slug]);
 
   const createAssistantTicketOrder = async (event: FormEvent) => {
     event.preventDefault();
