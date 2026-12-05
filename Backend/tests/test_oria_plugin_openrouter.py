@@ -275,3 +275,117 @@ def test_openrouter_plugin_stream_preserves_each_paid_request_for_settlement(mon
     assert billing.request_ids == ("or-tool-1", "or-final-2")
     assert billing.total_cost_usd == Decimal("0.003")
     assert billing.total_tokens == 42
+
+
+
+class _PluginBillingSession:
+    def __init__(self, *, refuse=False):
+        self.reservations = []
+        self.actions = []
+        self.interrupted_reason = None
+        self.refuse = refuse
+
+    @property
+    def interrupted(self):
+        return self.interrupted_reason is not None
+
+    @property
+    def stop_message(self):
+        return "Arrêt propre : crédits insuffisants."
+
+    def reserve_next_call(self, *, estimated_input_tokens):
+        self.reservations.append(estimated_input_tokens)
+        if self.refuse:
+            from app.services.oria_plugin_billing import PluginBillingLimitReached
+            self.interrupted_reason = "credits"
+            raise PluginBillingLimitReached("credits")
+
+    def mark_interrupted(self, reason):
+        self.interrupted_reason = reason
+
+    def record_tool_result(self, tool_name, result):
+        self.actions.append((tool_name, result))
+
+
+def test_openrouter_plugin_loop_can_exceed_five_provider_responses(monkeypatch):
+    from copy import deepcopy
+
+    monkeypatch.setattr("app.services.openrouter_chat_service.OriaPluginToolExecutor", _Executor)
+    responses = []
+    for index in range(6):
+        item = deepcopy(_tool_call_response())
+        item["id"] = f"or-tool-{index}"
+        item["choices"][0]["message"]["tool_calls"][0]["id"] = f"call-{index}"
+        responses.append(item)
+    responses.append(_final_response())
+    billing = _PluginBillingSession()
+    opened = []
+
+    def opener(*args, **kwargs):
+        opened.append(True)
+        return _Response(responses.pop(0))
+
+    service = OpenRouterChatService(
+        api_key="test",
+        opener=opener,
+        capabilities_by_model={
+            "openai/gpt-6-luna": {
+                "reasoning_efforts": {"fast": None, "balanced": "medium", "deep": "high"},
+                "web_search": True, "images": True, "tool_calling": True,
+            }
+        },
+        prompt_builder=lambda **kwargs: kwargs["message"],
+    )
+
+    result = service.chat(
+        model="openai/gpt-6-luna",
+        message="Analyse mon dépôt GitHub.",
+        plugin_user_id="user-1",
+        plugin_billing=billing,
+    )
+
+    assert result["message"] == "J'ai trouvé le dépôt demo/repo."
+    assert result["plugin_tool_calls"] == 6
+    assert len(result["provider_usage_parts"]) == 7
+    assert len(opened) == 7  # Initial response plus six continuation responses.
+    assert len(billing.reservations) == 6
+    assert len(billing.actions) == 6
+
+
+def test_openrouter_plugin_loop_does_not_call_provider_when_extension_is_refused(monkeypatch):
+    from app.services.oria_plugin_billing import PluginBillingLimitReached
+
+    monkeypatch.setattr("app.services.openrouter_chat_service.OriaPluginToolExecutor", _Executor)
+    opened = []
+    billing = _PluginBillingSession(refuse=True)
+
+    def opener(*args, **kwargs):
+        opened.append(True)
+        return _Response(_tool_call_response())
+
+    service = OpenRouterChatService(
+        api_key="test",
+        opener=opener,
+        capabilities_by_model={
+            "openai/gpt-6-luna": {
+                "reasoning_efforts": {"fast": None, "balanced": "medium", "deep": "high"},
+                "web_search": True, "images": True, "tool_calling": True,
+            }
+        },
+        prompt_builder=lambda **kwargs: kwargs["message"],
+    )
+
+    result = service.chat(
+        model="openai/gpt-6-luna",
+        message="Analyse mon dépôt GitHub.",
+        plugin_user_id="user-1",
+        plugin_billing=billing,
+    )
+
+    assert result["message"] == "Arrêt propre : crédits insuffisants."
+    assert result["plugin_execution_status"] == "interrupted"
+    assert result["plugin_stop_reason"] == "credits"
+    assert len(result["provider_usage_parts"]) == 1
+    assert len(opened) == 1
+    assert len(billing.reservations) == 1
+    assert len(billing.actions) == 1
