@@ -76,7 +76,7 @@ const PROVIDERS: Array<{
     title: "Render",
     subtitle: "Hébergement",
     description:
-      "Ajoutez une clé API Render limitée à votre workspace. Les déploiements manuels peuvent être activés séparément avec le droit Deploys: Write et restent soumis à confirmation.",
+      "Ajoutez une clé API Render limitée à votre workspace. Les déploiements manuels peuvent être activés séparément avec le droit Deploys: Run et restent soumis à confirmation.",
     icon: PlugZap,
   },
 ];
@@ -137,7 +137,7 @@ export default function OriaPluginsSettingsPage() {
         supabaseWriteAllowed: "Permission Database: Write activée. ORIA ne propose que des changements de structure SQL non destructifs, avec confirmation.",
         supabaseWriteInfo: "La permission Database: Write doit être activée dans l'application OAuth Supabase, puis autorisée à nouveau ici.",
         renderDeploy: "Autoriser les déploiements manuels depuis ORIA",
-        renderDeployInfo: "La clé Render doit inclure le droit Deploys: Write. Chaque déploiement demandera une confirmation explicite.",
+        renderDeployInfo: "La clé Render doit inclure le droit Deploys: Run. Ce droit permet aussi l'annulation et le rollback côté Render ; ORIA ne propose actuellement que le lancement manuel, toujours confirmé.",
         renderDeployAllowed: "Les déploiements manuels sont activés et restent soumis à confirmation.",
         noConnections: "Aucune connexion n'est encore configurée.",
       }
@@ -179,7 +179,7 @@ export default function OriaPluginsSettingsPage() {
         supabaseWriteAllowed: "Database: Write is enabled. ORIA only proposes non-destructive SQL schema changes with confirmation.",
         supabaseWriteInfo: "Enable Database: Write in your Supabase OAuth app, then authorize it again here.",
         renderDeploy: "Allow manual deploys from ORIA",
-        renderDeployInfo: "Your Render API key must include Deploys: Write. Every deployment requires explicit confirmation.",
+        renderDeployInfo: "Your Render API key must include Deploys: Run. This permission also allows cancellation and rollback on Render; ORIA currently exposes only confirmed manual deployment.",
         renderDeployAllowed: "Manual deploys are enabled and still require confirmation.",
         noConnections: "No connection has been configured yet.",
       };
