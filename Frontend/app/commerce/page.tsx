@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   ArrowLeft,
-  BarChart3,
   Building2,
   Check,
   Clock3,
@@ -13,17 +12,14 @@ import {
   Mail,
   MessageCircle,
   Plus,
-  Package,
   Search,
   Send,
   Pencil,
   Trash2,
   Table2,
   List,
-  Ticket,
   UserRound,
   Users,
-  Wallet,
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -584,23 +580,11 @@ export default function OriaCommercePage() {
       <header className="sticky top-0 z-30 border-b border-border bg-background/90 backdrop-blur-xl">
         <div className="mx-auto flex max-w-[1500px] items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
-            <Link href="/chat" aria-label="Retour au chat" className="grid size-9 shrink-0 place-items-center rounded-xl border border-border hover:bg-surface-secondary">
-              <ArrowLeft size={17} />
+            <Link href="/chat" aria-label="Retour au chat" className="inline-flex shrink-0 items-center gap-2 rounded-xl border border-border px-3 py-2 text-xs font-semibold text-muted transition hover:bg-surface-secondary hover:text-foreground">
+              <ArrowLeft size={15} /> Retour au Chat
             </Link>
-            <div className="grid size-9 shrink-0 place-items-center rounded-xl bg-foreground text-background">
-              <Building2 size={19} />
-            </div>
-            <div className="min-w-0">
-              <p className="text-sm font-semibold tracking-tight">ORIA <span className="font-normal text-muted">/ Activité</span></p>
-              <p className="hidden text-[11px] text-muted sm:block">Gestion de votre activité</p>
-            </div>
           </div>
           <div className="flex items-center gap-2">
-            <Link href="/commerce/operations" className="hidden rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary sm:inline-flex">Opérations</Link>
-            <Link href="/commerce/bilan-commercial" className="hidden rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary sm:inline-flex">Bilan commercial</Link>
-            <Link href="/commerce/catalogue" className="hidden rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary sm:inline-flex">Catalogue</Link>
-            <Link href="/commerce/demandes" className="hidden rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary sm:inline-flex">Demandes Assistant</Link>
-            <Link href="/assistant" className="hidden rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary sm:inline-flex">ORIA Assistant</Link>
             {businesses.length > 0 && (
               <select
                 aria-label="Activité active"
@@ -628,21 +612,6 @@ export default function OriaCommercePage() {
           <div className="flex flex-wrap items-center gap-2">
             {businessId && canManageActivity && <button type="button" onClick={openActivityEditor} className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-3 text-xs font-semibold hover:bg-surface-secondary"><Pencil size={14} />Modifier l&apos;activité</button>}
             <button type="button" onClick={() => setViewMode(value => value === "table" ? "list" : "table")} className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-3 text-xs font-semibold hover:bg-surface-secondary">{viewMode === "table" ? <List size={15} /> : <Table2 size={15} />}{viewMode === "table" ? "Vue détaillée" : "Tableau clients"}</button>
-            <Link href="/commerce/operations" className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-3 text-xs font-semibold hover:bg-surface-secondary">
-              <Wallet size={15} /> Opérations
-            </Link>
-            <Link href="/commerce/bilan-commercial" className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-3 text-xs font-semibold hover:bg-surface-secondary">
-              <BarChart3 size={15} /> Bilan commercial
-            </Link>
-            <Link href="/commerce/catalogue" className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-3 text-xs font-semibold hover:bg-surface-secondary">
-              <Package size={15} /> Catalogue
-            </Link>
-            <Link href="/commerce/demandes" className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-3 text-xs font-semibold hover:bg-surface-secondary">
-              <MessageCircle size={15} /> Demandes Assistant
-            </Link>
-            <Link href="/commerce/billetterie" className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-3 text-xs font-semibold hover:bg-surface-secondary">
-              <Ticket size={15} /> Billetterie
-            </Link>
             {businessId && canWrite && (
               <button type="button" onClick={() => setShowCreateCustomer(true)} className="inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background transition hover:opacity-85">
                 <Plus size={16} /> Nouveau client

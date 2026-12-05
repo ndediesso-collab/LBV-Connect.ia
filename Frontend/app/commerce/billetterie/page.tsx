@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { ArrowLeft, CalendarDays, LoaderCircle, MapPin, Plus, Ticket, Users } from "lucide-react";
+import { CalendarDays, LoaderCircle, MapPin, Plus, Ticket, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 
@@ -88,7 +88,7 @@ export default function TicketingHomePage() {
         setBusinesses(rows);
         setBusinessId(rows[0]?.id || "");
         setLoading(false);
-        if (!rows.length) setError("Crée d'abord une entreprise dans ORIA Commerce.");
+        if (!rows.length) setError("Crée d'abord une entreprise dans ORIA Activité.");
       })
       .catch(err => {
         if (active) {
@@ -142,15 +142,6 @@ export default function TicketingHomePage() {
   return (
     <main className="min-h-screen bg-background px-4 py-6 text-foreground sm:px-6 lg:px-8">
       <div className="mx-auto max-w-6xl">
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-          <Link href="/commerce" className="inline-flex items-center gap-2 text-sm text-muted hover:text-foreground">
-            <ArrowLeft size={16} /> Retour à Commerce
-          </Link>
-          <span className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-1.5 text-xs text-muted">
-            <Ticket size={14} /> ORIA Commerce · Billetterie
-          </span>
-        </div>
-
         <header className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted">Ventes et contrôle d&apos;accès</p>

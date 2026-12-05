@@ -2,11 +2,12 @@
 
 
 import { OriaRichMessage } from "@/components/oria-chat/OriaRichMessage";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
-  ArrowUp, Building2, CalendarDays, CarFront, Check, Copy, Download, Eye, FileText, Hotel, LoaderCircle,
-  LockKeyhole, MapPin, MessageCircle, Plus, Store, Ticket, Wallet,
+  ArrowLeft, ArrowRight, ArrowUp, Building2, CalendarDays, CarFront, Check, Copy, Download, Eye, FileText, Hotel, LoaderCircle,
+  LockKeyhole, MapPin, MessageCircle, Plus, Store, Ticket,
 } from "lucide-react";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
@@ -192,7 +193,9 @@ function userFacingError(error: unknown): string {
   return "La connexion au service a été interrompue. Vérifiez votre connexion puis réessayez.";
 }
 
-export default function PublicAssistantPage() {
+type PublicAssistantView = "chat" | "catalogue" | "billetterie";
+
+export function PublicAssistantPage({ view = "chat" }: { view?: PublicAssistantView } = {}) {
   const params = useParams<{ slug: string }>();
   const slug = String(params.slug || "");
   const [assistant, setAssistant] = useState<PublicAssistant | null>(null);
@@ -390,6 +393,20 @@ export default function PublicAssistantPage() {
         if (!publicAssistant?.name) throw new PublicApiError("Cet assistant n'est pas disponible publiquement.", 404);
         setAssistant(publicAssistant);
         setVisitorPushNotice("");
+        if (view === "chat") {
+          const prefilledMessage = new URLSearchParams(window.location.search).get("message");
+          if (prefilledMessage) {
+            setDraft(prefilledMessage.slice(0, 8000));
+            window.history.replaceState({}, "", window.location.pathname);
+          }
+        }
+
+        if (view === "catalogue") {
+          setVisitor(null);
+          setMessages([]);
+          setConversationList([]);
+          return;
+        }
 
         let storedToken = "";
         let activeConversationId = "";
@@ -452,35 +469,39 @@ export default function PublicAssistantPage() {
         }
         if (active) setVisitor(session);
       } catch (err) {
-        if (active) setError(userFacingError(err));
+        if (active) {
+          setError(userFacingError(err));
+          if (view === "billetterie") setTicketingLoading(false);
+        }
       } finally {
         if (active) setLoading(false);
       }
     }
     if (slug) void initialize();
     return () => { active = false; };
-  }, [createVisitorSession, fetchPublic, listVisitorConversations, loadMessages, persistVisitorIdentity, slug, storageKey]);
+  }, [createVisitorSession, fetchPublic, listVisitorConversations, loadMessages, persistVisitorIdentity, slug, storageKey, view]);
 
   useEffect(() => {
-    if (!assistant?.catalog_enabled || loading) return;
+    if (view !== "catalogue" || !assistant?.catalog_enabled || loading) return;
     void Promise.resolve().then(() => loadPublicCatalog());
-  }, [assistant?.catalog_enabled, loading, loadPublicCatalog]);
+  }, [view, assistant?.catalog_enabled, loading, loadPublicCatalog]);
 
   useEffect(() => {
-    if (!visitor || loading) return;
+    if (view !== "chat" || !visitor || loading) return;
     void Promise.resolve()
       .then(() => loadVisitorRequestWorkflows(visitor))
       .catch(() => { /* Keep the current request state during a temporary public API failure. */ });
-  }, [visitor, loading, loadVisitorRequestWorkflows]);
+  }, [view, visitor, loading, loadVisitorRequestWorkflows]);
 
   useEffect(() => {
+    if (view !== "chat") return;
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages, sending]);
+  }, [view, messages, sending]);
 
   // Refresh the active transcript while the visitor keeps the shop open so a
   // merchant's newly published ticket or receipt appears without a reload.
   useEffect(() => {
-    if (!visitor || loading) return;
+    if (view !== "chat" || !visitor || loading) return;
     const refresh = () => {
       if (document.visibilityState === "visible") {
         void loadMessages(visitor).catch(() => { /* keep the current transcript during transient outages */ });
@@ -493,10 +514,11 @@ export default function PublicAssistantPage() {
       window.clearInterval(interval);
       window.removeEventListener("focus", refresh);
     };
-  }, [visitor, loading, loadMessages, loadVisitorRequestWorkflows]);
+  }, [view, visitor, loading, loadMessages, loadVisitorRequestWorkflows]);
 
   useEffect(() => {
-    if (!assistant?.ticketing_enabled || !visitor || loading) return;
+    if (view !== "billetterie" || !assistant?.ticketing_enabled || loading) return;
+    if (!visitor) return;
     let active = true;
     const refresh = () => {
       if (document.visibilityState !== "visible") return;
@@ -517,7 +539,7 @@ export default function PublicAssistantPage() {
       window.clearInterval(interval);
       window.removeEventListener("focus", refresh);
     };
-  }, [assistant?.ticketing_enabled, visitor, loading, loadTicketingData]);
+  }, [view, assistant?.ticketing_enabled, visitor, loading, loadTicketingData]);
 
   const selectedTicketEvent = ticketEvents.find(item => item.slug === selectedTicketEventSlug) || ticketEvents[0] || null;
   const selectedTicketType = selectedTicketEvent?.ticket_types.find(item => item.id === selectedTicketTypeId)
@@ -1149,29 +1171,35 @@ export default function PublicAssistantPage() {
                 <p className="oria-business-description">{description}</p>
               </div>
             </div>
-            <div className="oria-header-actions">
-              <div className="oria-status" aria-label="Assistant disponible">
-                <span className="oria-status-dot" />
-                <span className="oria-status-label">Assistant disponible</span>
+            {view === "chat" ? (
+              <div className="oria-header-actions">
+                <div className="oria-status" aria-label="Assistant disponible">
+                  <span className="oria-status-dot" />
+                  <span className="oria-status-label">Assistant disponible</span>
+                </div>
+                <select
+                  value={visitor?.conversation_id || ""}
+                  onChange={event => void switchConversation(event.target.value)}
+                  disabled={!visitor || restarting || sending}
+                  aria-label="Choisir une conversation précédente"
+                  title="Historique des conversations"
+                  className="max-w-[138px] rounded-xl border border-neutral-200 bg-white px-2 py-2 text-[11px] text-neutral-700 outline-none sm:max-w-[190px] sm:px-3"
+                >
+                  {conversationList.map((item, index) => (
+                    <option key={item.conversation_id} value={item.conversation_id}>
+                      Discussion {conversationList.length - index} · {item.created_at ? new Date(item.created_at).toLocaleDateString("fr-GA") : "Historique"}
+                    </option>
+                  ))}
+                </select>
+                <button className="oria-icon-button" type="button" onClick={() => void restartConversation()} disabled={!visitor || restarting || sending} aria-label="Nouvelle conversation" title="Nouvelle conversation">
+                  {restarting ? <LoaderCircle size={15} className="animate-spin" /> : <Plus size={15} />}
+                </button>
               </div>
-              <select
-                value={visitor?.conversation_id || ""}
-                onChange={event => void switchConversation(event.target.value)}
-                disabled={!visitor || restarting || sending}
-                aria-label="Choisir une conversation précédente"
-                title="Historique des conversations"
-                className="max-w-[138px] rounded-xl border border-neutral-200 bg-white px-2 py-2 text-[11px] text-neutral-700 outline-none sm:max-w-[190px] sm:px-3"
-              >
-                {conversationList.map((item, index) => (
-                  <option key={item.conversation_id} value={item.conversation_id}>
-                    Discussion {conversationList.length - index} · {item.created_at ? new Date(item.created_at).toLocaleDateString("fr-GA") : "Historique"}
-                  </option>
-                ))}
-              </select>
-              <button className="oria-icon-button" type="button" onClick={() => void restartConversation()} disabled={!visitor || restarting || sending} aria-label="Nouvelle conversation" title="Nouvelle conversation">
-                {restarting ? <LoaderCircle size={15} className="animate-spin" /> : <Plus size={15} />}
-              </button>
-            </div>
+            ) : (
+              <Link href={`/a/${encodeURIComponent(slug)}`} className="inline-flex items-center gap-2 rounded-xl border border-neutral-200 bg-white px-3 py-2 text-xs font-semibold text-neutral-800 transition hover:bg-neutral-50">
+                <ArrowLeft size={14} /> Retour à l&apos;assistant
+              </Link>
+            )}
           </header>
 
           {assistant?.banner_url && (
@@ -1185,6 +1213,31 @@ export default function PublicAssistantPage() {
             </div>
           )}
 
+          {view === "chat" && assistant && (assistant.catalog_enabled || assistant.ticketing_enabled) && (
+            <nav className="mx-auto grid w-full max-w-5xl gap-2 px-4 pt-3 sm:grid-cols-2" aria-label="Accès à la boutique">
+              {assistant.catalog_enabled && (
+                <Link href={`/a/${encodeURIComponent(slug)}/catalogue`} className="group flex items-center gap-3 rounded-2xl border border-neutral-200 bg-white px-4 py-3 text-left shadow-sm transition hover:border-neutral-400 hover:shadow-md">
+                  <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-neutral-950 text-white"><Store size={17} /></span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-xs font-bold text-neutral-950">Voir le catalogue</span>
+                    <span className="mt-0.5 block text-[10px] text-neutral-500">Produits et services de l&apos;activité</span>
+                  </span>
+                  <ArrowRight size={15} className="shrink-0 text-neutral-400 transition group-hover:translate-x-0.5 group-hover:text-neutral-900" />
+                </Link>
+              )}
+              {assistant.ticketing_enabled && (
+                <Link href={`/a/${encodeURIComponent(slug)}/billetterie`} className="group flex items-center gap-3 rounded-2xl border border-neutral-200 bg-white px-4 py-3 text-left shadow-sm transition hover:border-neutral-400 hover:shadow-md">
+                  <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-neutral-950 text-white"><Ticket size={17} /></span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-xs font-bold text-neutral-950">Acheter des billets</span>
+                    <span className="mt-0.5 block text-[10px] text-neutral-500">Événements et réservations</span>
+                  </span>
+                  <ArrowRight size={15} className="shrink-0 text-neutral-400 transition group-hover:translate-x-0.5 group-hover:text-neutral-900" />
+                </Link>
+              )}
+            </nav>
+          )}
+
           <section className="oria-conversation" ref={conversationRef} aria-live="polite">
             {loading ? (
               <div className="oria-loading"><LoaderCircle size={19} className="animate-spin" /> Chargement de l&apos;assistant…</div>
@@ -1196,7 +1249,19 @@ export default function PublicAssistantPage() {
               </div>
             ) : assistant ? (
               <>
-                {assistant.catalog_enabled && (
+                {view === "catalogue" && !assistant.catalog_enabled && (
+                  <section className="mx-auto w-full max-w-5xl rounded-2xl border border-neutral-200 bg-white p-6 text-center">
+                    <h1 className="text-base font-bold text-neutral-950">Catalogue indisponible</h1>
+                    <p className="mt-2 text-xs leading-5 text-neutral-600">Cette activité ne publie pas de catalogue pour le moment.</p>
+                  </section>
+                )}
+                {view === "billetterie" && !assistant.ticketing_enabled && (
+                  <section className="mx-auto w-full max-w-5xl rounded-2xl border border-neutral-200 bg-white p-6 text-center">
+                    <h1 className="text-base font-bold text-neutral-950">Billetterie indisponible</h1>
+                    <p className="mt-2 text-xs leading-5 text-neutral-600">Aucune billetterie publique n&apos;est activée pour cette activité.</p>
+                  </section>
+                )}
+                {view === "catalogue" && assistant.catalog_enabled && (
                   <section className="mx-auto mb-8 w-full max-w-5xl rounded-3xl border border-neutral-200 bg-white p-4 shadow-sm sm:p-6" aria-label="Catalogue de produits et services">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-3">
@@ -1233,8 +1298,8 @@ export default function PublicAssistantPage() {
                               {item.conditions && <p className="mt-2 rounded-lg bg-neutral-50 p-2 text-[10px] leading-4 text-neutral-600"><strong>Conditions :</strong> {item.conditions}</p>}
                               {item.attributes && Object.keys(item.attributes).length > 0 && <dl className="mt-2 grid grid-cols-2 gap-2">{Object.entries(item.attributes).map(([key, value]) => <div key={key}><dt className="text-[9px] text-neutral-500">{key}</dt><dd className="text-[11px] font-semibold text-neutral-800">{String(value)}</dd></div>)}</dl>}
                               <div className="mt-4 flex flex-wrap gap-2">
-                                <button type="button" disabled={!visitor || sending || ["sold_out", "unavailable"].includes(item.availability_status)} onClick={() => { setDraft(requestMessage); inputRef.current?.focus(); }} className="rounded-xl bg-neutral-950 px-3 py-2.5 text-[10px] font-semibold text-white disabled:opacity-40">Faire une demande</button>
-                                <button type="button" disabled={!visitor || sending} onClick={() => { setDraft(contactMessage); inputRef.current?.focus(); }} className="rounded-xl border border-neutral-300 px-3 py-2.5 text-[10px] font-semibold text-neutral-700 disabled:opacity-40">Être contacté</button>
+                                <Link href={`/a/${encodeURIComponent(slug)}?message=${encodeURIComponent(requestMessage)}`} className={`rounded-xl bg-neutral-950 px-3 py-2.5 text-[10px] font-semibold text-white ${["sold_out", "unavailable"].includes(item.availability_status) ? "pointer-events-none opacity-40" : "hover:bg-neutral-700"}`}>Faire une demande</Link>
+                                <Link href={`/a/${encodeURIComponent(slug)}?message=${encodeURIComponent(contactMessage)}`} className="rounded-xl border border-neutral-300 px-3 py-2.5 text-[10px] font-semibold text-neutral-700 hover:bg-neutral-50">Être contacté</Link>
                               </div>
                             </div>
                           </article>;
@@ -1243,7 +1308,7 @@ export default function PublicAssistantPage() {
                   </section>
                 )}
 
-                {assistant.ticketing_enabled && (
+                {view === "billetterie" && assistant.ticketing_enabled && (
                   <section className="mx-auto mb-8 w-full max-w-5xl rounded-3xl border border-neutral-200 bg-white p-4 shadow-sm sm:p-6" aria-label="Événements et billetterie">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-3">
@@ -1372,7 +1437,7 @@ export default function PublicAssistantPage() {
                     <p className="mt-4 text-[10px] leading-4 text-neutral-500">Les billets avec QR code sont générés uniquement après vérification manuelle du paiement par le marchand. La commande et les places sont gérées par ORIA Commerce.</p>
                   </section>
                 )}
-                {visitorRequestWorkflows.length > 0 && (
+                {view === "chat" && visitorRequestWorkflows.length > 0 && (
                   <section className="mx-auto mb-6 w-full max-w-5xl rounded-2xl border border-neutral-200 bg-white p-4 shadow-sm sm:p-5" aria-label="Suivi des demandes">
                     <h2 className="text-sm font-bold text-neutral-950">Suivi de vos demandes</h2>
                     <p className="mt-1 text-[10px] leading-4 text-neutral-500">Les demandes sont vérifiées par le propriétaire. Un paiement déclaré n&apos;est pas confirmé tant que le transfert n&apos;a pas été contrôlé.</p>
@@ -1407,7 +1472,7 @@ export default function PublicAssistantPage() {
                     {requestWorkflowNotice && <p role="status" className="mt-3 rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-[11px] leading-5 text-neutral-700">{requestWorkflowNotice}</p>}
                   </section>
                 )}
-                {messages.length === 0 && (
+                {view === "chat" && messages.length === 0 && (
                   <>
                     <div className="oria-welcome-block">
                       <div className="oria-welcome-mark"><ActivityIcon size={19} strokeWidth={1.7} /></div>
@@ -1422,7 +1487,7 @@ export default function PublicAssistantPage() {
                     </div>
                   </>
                 )}
-                <div className="oria-messages">
+                {view === "chat" && <div className="oria-messages">
                   {messages.length === 0 && (
                     <div className="oria-message-row">
                       <div className="oria-mini-avatar" aria-hidden="true">{initials}</div>
@@ -1495,12 +1560,12 @@ export default function PublicAssistantPage() {
                     </div>
                   )}
                   <div ref={bottomRef} />
-                </div>
+                </div>}
               </>
             ) : null}
           </section>
 
-          {assistant && (
+          {assistant && view === "chat" && (
             <>
               {error && <div className="oria-error" role="alert">{error}</div>}
               <div className="oria-composer-wrap">
@@ -1714,4 +1779,8 @@ export default function PublicAssistantPage() {
       </div>
     </main>
   );
+}
+
+export default function PublicAssistantHomePage() {
+  return <PublicAssistantPage view="chat" />;
 }

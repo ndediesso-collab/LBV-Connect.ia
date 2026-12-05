@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { ArrowLeft, Check, Eye, EyeOff, ImagePlus, LoaderCircle, Package, Plus, RefreshCw, Save, Search, Trash2, X } from "lucide-react";
+import { Check, Eye, EyeOff, ImagePlus, LoaderCircle, Package, Plus, RefreshCw, Save, Search, Trash2, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
@@ -70,6 +70,7 @@ export default function OriaCommerceCatalogPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [pendingPhoto, setPendingPhoto] = useState<File | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [role, setRole] = useState("");
@@ -130,12 +131,13 @@ export default function OriaCommerceCatalogPage() {
   const canWrite = role !== "" && role !== "reader";
   const selectedBusiness = businesses.find(item => item.id === businessId);
 
-  function choose(item: CatalogItem) { setSelectedId(item.id); setDraft(toDraft(item)); setError(""); setNotice(""); }
-  function startNew() { setSelectedId(""); setDraft(EMPTY); setError(""); setNotice(""); }
+  function choose(item: CatalogItem) { setSelectedId(item.id); setDraft(toDraft(item)); setPendingPhoto(null); setError(""); setNotice(""); }
+  function startNew() { setSelectedId(""); setDraft(EMPTY); setPendingPhoto(null); setError(""); setNotice(""); }
 
   async function saveItem(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!businessId || !canWrite || saving) return;
+    const photoToUpload = selectedId ? null : pendingPhoto;
     setSaving(true); setError(""); setNotice("");
     try {
       let attributes: Record<string, string | number | boolean>;
@@ -161,26 +163,38 @@ export default function OriaCommerceCatalogPage() {
       await loadItems();
       setSelectedId(payload.item.id); setDraft(toDraft(payload.item));
       setNotice(draft.is_published ? "Fiche enregistrée et publiée dans le catalogue public." : "Fiche enregistrée comme brouillon.");
+      if (photoToUpload) {
+        setPendingPhoto(null);
+        await uploadPhoto(photoToUpload, payload.item.id);
+      }
     } catch (err) { setError(err instanceof Error ? err.message : "Impossible d'enregistrer cette fiche."); }
     finally { setSaving(false); }
   }
 
-  async function uploadPhoto(file?: File) {
-    if (!file || !selectedId || !businessId || !canWrite || uploading) return;
-    setUploading(true); setError(""); setNotice("");
+  async function uploadPhoto(file?: File, targetItemId?: string) {
+    if (!file || !businessId || !canWrite || uploading) return;
+    setError(""); setNotice("");
     try {
       if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) throw new Error("Utilise une photo JPG, PNG ou WebP.");
       if (file.size > 5 * 1024 * 1024) throw new Error("La photo ne peut pas dépasser 5 Mo.");
+      const itemId = targetItemId || selectedId;
+      if (!itemId) {
+        setPendingPhoto(file);
+        setNotice("Photo prête. Elle sera ajoutée automatiquement après l’enregistrement de la fiche.");
+        return;
+      }
+      setUploading(true);
       const { data: { session } } = await supabase.auth.getSession();
       if (!session?.access_token) throw new Error("Session ORIA expirée.");
       const params = new URLSearchParams({ alt_text: file.name });
-      const response = await fetch(API_URL + "/commerce/businesses/" + businessId + "/catalog/items/" + selectedId + "/media?" + params.toString(), {
+      const response = await fetch(API_URL + "/commerce/businesses/" + businessId + "/catalog/items/" + itemId + "/media?" + params.toString(), {
         method: "POST",
         headers: { authorization: "Bearer " + session.access_token, "user-id": session.user.id, "Content-Type": file.type },
         body: file,
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : "La photo n'a pas pu être envoyée.");
+      setPendingPhoto(null);
       await loadItems(); setNotice("Photo ajoutée au catalogue.");
     } catch (err) { setError(err instanceof Error ? err.message : "Impossible d'ajouter cette photo."); }
     finally { setUploading(false); }
@@ -226,9 +240,6 @@ export default function OriaCommerceCatalogPage() {
           </Link>
           <div className="flex items-center gap-2">
             {businesses.length > 0 && <select aria-label="Activité active" value={businessId} onChange={event => { setBusinessId(event.target.value); setSelectedId(""); }} className="max-w-[220px] rounded-xl border border-border bg-surface px-3 py-2 text-xs font-semibold">{businesses.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>}
-            <Link href="/commerce/demandes" className="hidden rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary sm:inline-flex">Demandes</Link>
-            <Link href="/assistant" className="hidden rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary sm:inline-flex">Assistant</Link>
-            <Link href="/commerce" className="inline-flex items-center gap-1.5 rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary"><ArrowLeft size={14} /> Commerce</Link>
           </div>
         </div>
       </header>
@@ -287,10 +298,30 @@ export default function OriaCommerceCatalogPage() {
                 <label className="flex items-center gap-3 rounded-xl border border-border bg-background px-3 py-3 text-xs"><input type="checkbox" checked={draft.is_published} onChange={event => setDraft(value => ({ ...value, is_published: event.target.checked }))} disabled={!canWrite} className="size-4" /><span><strong>Publier cette fiche</strong><span className="mt-0.5 block text-[11px] text-muted">La fiche apparaîtra dans le catalogue de l’Assistant public. Vérifie les prix et les disponibilités avant publication.</span></span></label>
                 <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-4">{selected && <button type="button" onClick={startNew} className="rounded-xl border border-border px-4 py-2.5 text-xs font-semibold">Annuler</button>}<button type="submit" disabled={!canWrite || saving || !businessId} className="inline-flex items-center gap-2 rounded-xl bg-foreground px-5 py-2.5 text-xs font-semibold text-background disabled:opacity-50">{saving ? <LoaderCircle size={14} className="animate-spin" /> : <Save size={14} />}{selected ? "Enregistrer les modifications" : "Créer la fiche"}</button></div>
               </form>
-              {selected && <div className="mt-7 border-t border-border pt-5">
-                <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-sm font-semibold">Photographies</h3><p className="mt-1 text-[11px] text-muted">JPG, PNG ou WebP · 5 Mo maximum</p></div><label className={"inline-flex cursor-pointer items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-xs font-semibold " + (!canWrite || uploading ? "pointer-events-none opacity-50" : "hover:bg-surface-secondary")}><ImagePlus size={14} />{uploading ? "Envoi…" : "Ajouter une photo"}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={!canWrite || uploading} className="hidden" onChange={event => { void uploadPhoto(event.target.files?.[0]); event.currentTarget.value = ""; }} /></label></div>
-                {(selected.images || []).length === 0 ? <p className="mt-3 rounded-xl bg-surface-secondary p-4 text-xs text-muted">Aucune photo enregistrée. Une photo aide les visiteurs à identifier rapidement l’offre.</p> : <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">{selected.images.map(image => <div key={image.id} className="relative overflow-hidden rounded-xl border border-border">{image.image_url && <img src={image.image_url} alt={image.alt_text || selected.name} className="aspect-square w-full object-cover" />}{image.is_cover && <span className="absolute left-2 top-2 rounded-full bg-white/90 px-2 py-1 text-[10px] font-semibold">Couverture</span>}{canWrite && <button type="button" onClick={() => void deleteImage(image.id)} aria-label="Supprimer la photo" className="absolute right-2 top-2 grid size-8 place-items-center rounded-full bg-white/90 text-red-700"><Trash2 size={14} /></button>}</div>)}</div>}
-              </div>}
+              <div className="mt-7 border-t border-border pt-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-semibold">Photographies</h3>
+                    <p className="mt-1 text-[11px] text-muted">JPG, PNG ou WebP · 5 Mo maximum</p>
+                  </div>
+                  <label className={"inline-flex cursor-pointer items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-xs font-semibold " + (!canWrite || uploading ? "pointer-events-none opacity-50" : "hover:bg-surface-secondary")}>
+                    <ImagePlus size={14} />{uploading ? "Envoi…" : selected ? "Ajouter une photo" : "Choisir une photo"}
+                    <input type="file" accept="image/jpeg,image/png,image/webp" disabled={!canWrite || uploading} className="hidden" onChange={event => { void uploadPhoto(event.target.files?.[0]); event.currentTarget.value = ""; }} />
+                  </label>
+                </div>
+                {pendingPhoto && !selected && (
+                  <p className="mt-3 rounded-xl border border-dashed border-border bg-surface-secondary p-3 text-xs text-muted">
+                    Photo en attente : <strong className="text-foreground">{pendingPhoto.name}</strong>. Elle sera envoyée après la création de la fiche.
+                  </p>
+                )}
+                {selected ? (
+                  (selected.images || []).length === 0
+                    ? <p className="mt-3 rounded-xl bg-surface-secondary p-4 text-xs text-muted">Aucune photo enregistrée. Une photo aide les visiteurs à identifier rapidement l’offre.</p>
+                    : <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">{selected.images.map(image => <div key={image.id} className="relative overflow-hidden rounded-xl border border-border">{image.image_url && <img src={image.image_url} alt={image.alt_text || selected.name} className="aspect-square w-full object-cover" />}{image.is_cover && <span className="absolute left-2 top-2 rounded-full bg-white/90 px-2 py-1 text-[10px] font-semibold">Couverture</span>}{canWrite && <button type="button" onClick={() => void deleteImage(image.id)} aria-label="Supprimer la photo" className="absolute right-2 top-2 grid size-8 place-items-center rounded-full bg-white/90 text-red-700"><Trash2 size={14} /></button>}</div>)}</div>
+                ) : !pendingPhoto ? (
+                  <p className="mt-3 rounded-xl bg-surface-secondary p-4 text-xs text-muted">Tu peux choisir une photo dès maintenant : elle sera ajoutée automatiquement une fois la fiche créée.</p>
+                ) : null}
+              </div>
               {selected && <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-surface-secondary p-3"><div><p className="text-xs font-semibold">État de la fiche</p><p className="mt-1 text-[11px] text-muted">Dernière vérification : {dateLabel(selected.last_verified_at)}</p></div><div className="flex items-center gap-2 text-xs">{selected.is_published ? <><Eye size={14} />Publiée</> : <><EyeOff size={14} />Brouillon</>}</div></div>}
             </section>
           </div>

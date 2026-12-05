@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { Bot, Check, Clock3, CreditCard, LoaderCircle, Mail, RefreshCw, Search, UserRound } from "lucide-react";
+import { Check, Clock3, CreditCard, LoaderCircle, Mail, RefreshCw, Search, UserRound } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
@@ -366,22 +366,6 @@ export default function CommerceAssistantRequestsPage() {
 
   return (
     <main className="min-h-screen bg-background text-foreground">
-      <header className="sticky top-0 z-20 border-b border-border bg-background/90 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <Link href="/commerce" className="flex min-w-0 items-center gap-3 font-semibold tracking-tight">
-            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-foreground text-background"><Bot size={19} /></span>
-            <span className="truncate">ORIA <span className="font-normal text-muted">/ Demandes assistant</span></span>
-          </Link>
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={() => void loadRequests()} disabled={loading} className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary disabled:opacity-50">
-              {loading ? <LoaderCircle size={14} className="animate-spin" /> : <RefreshCw size={14} />} Actualiser
-            </button>
-            <Link href="/commerce/catalogue" className="hidden rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary sm:inline-flex">Catalogue</Link>
-            <Link href="/assistant" className="hidden rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary sm:inline-flex">Configuration Assistant</Link>
-          </div>
-        </div>
-      </header>
-
       <div className="mx-auto max-w-7xl px-4 py-7 sm:px-6 lg:py-10">
         {notice && <p role="status" className="mb-5 rounded-xl border border-border bg-surface-secondary px-4 py-3 text-sm">{notice}</p>}
         <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
@@ -390,7 +374,12 @@ export default function CommerceAssistantRequestsPage() {
             <h1 className="mt-2 text-2xl font-semibold tracking-tight">Demandes reçues par l&apos;assistant</h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">Cette vue affiche les demandes déjà enregistrées par ORIA Assistant et reliées à vos fiches clients Commerce. Elle ne crée pas de copie supplémentaire.</p>
           </div>
-          <div className="rounded-2xl border border-border bg-surface px-4 py-3 text-sm"><strong className="tabular-nums">{rows.length}</strong><span className="ml-2 text-muted">sur cette page</span></div>
+          <div className="flex items-center gap-2">
+            <div className="rounded-2xl border border-border bg-surface px-4 py-3 text-sm"><strong className="tabular-nums">{rows.length}</strong><span className="ml-2 text-muted">sur cette page</span></div>
+            <button type="button" onClick={() => void loadRequests()} disabled={loading} className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-xs font-semibold hover:bg-surface-secondary disabled:opacity-50">
+              {loading ? <LoaderCircle size={14} className="animate-spin" /> : <RefreshCw size={14} />} Actualiser
+            </button>
+          </div>
         </div>
 
         {error && <p role="alert" className="mb-5 rounded-xl border border-border-strong bg-surface-secondary px-4 py-3 text-sm">{error}</p>}
@@ -431,7 +420,7 @@ export default function CommerceAssistantRequestsPage() {
           <section className="rounded-2xl border border-dashed border-border p-8 text-center">
             <p className="text-sm font-semibold">Aucune entreprise Commerce</p>
             <p className="mt-2 text-sm text-muted">Crée d&apos;abord une entreprise puis associe-la à ton assistant.</p>
-            <Link href="/commerce" className="mt-4 inline-flex rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background">Ouvrir ORIA Commerce</Link>
+            <Link href="/commerce" className="mt-4 inline-flex rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background">Ouvrir ORIA Activité</Link>
           </section>
         ) : (
           <div className="grid gap-5 lg:grid-cols-[minmax(300px,0.85fr)_minmax(0,1.35fr)]">
