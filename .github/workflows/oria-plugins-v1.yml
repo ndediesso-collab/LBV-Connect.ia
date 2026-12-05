@@ -24,6 +24,8 @@ on:
       - "Backend/oria_plugins_v1.sql"
       - "Frontend/app/settings/page.tsx"
       - "Frontend/app/settings/plugins/**"
+      - "Frontend/app/chat/page.tsx"
+      - "Frontend/components/oria-chat/**"
       - ".github/workflows/oria-plugins-v1.yml"
   pull_request:
     paths:
@@ -44,6 +46,8 @@ on:
       - "Backend/oria_plugins_v1.sql"
       - "Frontend/app/settings/page.tsx"
       - "Frontend/app/settings/plugins/**"
+      - "Frontend/app/chat/page.tsx"
+      - "Frontend/components/oria-chat/**"
       - ".github/workflows/oria-plugins-v1.yml"
 
 jobs:
