@@ -70,6 +70,14 @@ class AddCustomerIdentityBody(BaseModel):
     is_primary: bool = False
 
 
+class UpdateCustomerIdentityBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    channel: Channel
+    identity_type: Literal["email", "phone", "handle", "external_id"]
+    value: str = Field(min_length=1, max_length=320)
+    is_primary: bool = False
+
+
 class CreateCustomerActivityBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     activity_type: Literal["note", "call", "email", "message", "meeting", "request", "other"]
@@ -178,6 +186,37 @@ def add_customer_identity(
         is_primary=body.is_primary,
     )
     return {"identity": identity}
+
+
+@router.patch("/businesses/{business_id}/customers/{customer_id}/identities/{identity_id}")
+def update_customer_identity(
+    business_id: UUID,
+    customer_id: UUID,
+    identity_id: UUID,
+    body: UpdateCustomerIdentityBody,
+    user_id: str = Depends(authenticated_user),
+):
+    identity = _run(
+        customer_service.update_identity,
+        user_id, str(business_id), str(customer_id), str(identity_id),
+        channel=body.channel, identity_type=body.identity_type,
+        value=body.value, is_primary=body.is_primary,
+    )
+    return {"identity": identity}
+
+
+@router.delete("/businesses/{business_id}/customers/{customer_id}/identities/{identity_id}")
+def delete_customer_identity(
+    business_id: UUID,
+    customer_id: UUID,
+    identity_id: UUID,
+    user_id: str = Depends(authenticated_user),
+):
+    result = _run(
+        customer_service.delete_identity,
+        user_id, str(business_id), str(customer_id), str(identity_id),
+    )
+    return {"success": True, "identity": result}
 
 
 @router.get("/businesses/{business_id}/customers/{customer_id}/activities")

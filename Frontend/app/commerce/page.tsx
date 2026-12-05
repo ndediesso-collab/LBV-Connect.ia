@@ -14,6 +14,10 @@ import {
   Plus,
   Search,
   Send,
+  Pencil,
+  Trash2,
+  Table2,
+  List,
   Ticket,
   UserRound,
   Users,
@@ -27,8 +31,12 @@ const PAGE_SIZE = 25;
 type Business = {
   id: string;
   name: string;
+  legal_name?: string | null;
+  description?: string | null;
+  business_type?: string | null;
   currency: string;
   country_code: string;
+  timezone?: string;
   member_role?: string;
   membership_status?: string;
 };
@@ -39,6 +47,8 @@ type Customer = {
   display_name: string;
   company_name: string | null;
   notes?: string | null;
+  primary_phone?: string | null;
+  primary_email?: string | null;
   status: CustomerStatus;
   source_channel: string;
   created_at: string;
@@ -48,6 +58,7 @@ type Customer = {
 };
 
 type CustomerStatus = "lead" | "customer" | "inactive" | "archived";
+type CustomerDraft = { display_name: string; company_name: string; notes: string; status: CustomerStatus };
 type IdentityType = "email" | "phone" | "handle" | "external_id";
 type Channel = "manual" | "web" | "whatsapp" | "instagram" | "tiktok" | "phone" | "email" | "in_person" | "other";
 
@@ -97,16 +108,25 @@ const CHANNEL_LABELS: Record<string, string> = {
   other: "Autre",
 };
 
+const BUSINESS_TYPE_LABELS: Record<string, string> = {
+  car_rental: "Location de véhicules",
+  retail: "Commerce / boutique",
+  events: "Événementiel",
+  restaurant: "Restauration",
+  services: "Prestations de services",
+  other: "Autre activité",
+};
+
 const ACTIVITY_LABELS: Record<string, string> = {
   note: "Note",
-  call: "Appel",
-  email: "E-mail",
-  message: "Message",
-  meeting: "Rendez-vous",
-  request: "Demande",
+  call: "Appel consigné",
+  email: "E-mail consigné",
+  message: "Message consigné",
+  meeting: "Rendez-vous consigné",
+  request: "Demande reçue",
   system: "Système",
   status_change: "Changement de statut",
-  other: "Interaction",
+  other: "Autre échange",
 };
 
 function formatDate(value?: string | null) {
@@ -137,6 +157,8 @@ export default function OriaCommercePage() {
   const [businessRole, setBusinessRole] = useState("");
   const [businessRoleBusinessId, setBusinessRoleBusinessId] = useState("");
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [customerDrafts, setCustomerDrafts] = useState<Record<string, CustomerDraft>>({});
+  const [viewMode, setViewMode] = useState<"table" | "list">("table");
   const [selectedCustomerId, setSelectedCustomerId] = useState("");
   const [detail, setDetail] = useState<CustomerDetail | null>(null);
   const [activities, setActivities] = useState<Activity[]>([]);
@@ -154,12 +176,16 @@ export default function OriaCommercePage() {
   const [showCreateCustomer, setShowCreateCustomer] = useState(false);
   const [showCreateBusiness, setShowCreateBusiness] = useState(false);
   const [showEditCustomer, setShowEditCustomer] = useState(false);
+  const [showEditBusiness, setShowEditBusiness] = useState(false);
+  const [editingIdentityId, setEditingIdentityId] = useState("");
 
   const [newBusiness, setNewBusiness] = useState({
-    name: "",
-    country_code: "GA",
-    currency: "XAF",
-    timezone: "Africa/Libreville",
+    name: "", business_type: "services", description: "",
+    country_code: "GA", currency: "XAF", timezone: "Africa/Libreville",
+  });
+  const [editBusiness, setEditBusiness] = useState({
+    name: "", business_type: "other", description: "",
+    country_code: "GA", currency: "XAF", timezone: "Africa/Libreville",
   });
   const [newCustomer, setNewCustomer] = useState({
     display_name: "",
@@ -171,6 +197,10 @@ export default function OriaCommercePage() {
     display_name: "",
     company_name: "",
     notes: "",
+  });
+  const [editIdentity, setEditIdentity] = useState({
+    channel: "manual" as Channel, identity_type: "phone" as IdentityType,
+    value: "", is_primary: false,
   });
   const [newIdentity, setNewIdentity] = useState({
     channel: "whatsapp" as Channel,
@@ -216,7 +246,7 @@ export default function OriaCommercePage() {
   }, [supabase]);
 
   const loadBusinesses = useCallback(async () => {
-    const payload = await api<{ businesses: Business[] }>("/commerce/businesses");
+    const payload = await api<{ businesses: Business[] }>("/commerce/activities");
     const rows = Array.isArray(payload.businesses) ? payload.businesses : [];
     setBusinesses(rows);
     setBusinessId(current => current && rows.some(row => row.id === current) ? current : rows[0]?.id || "");
@@ -259,6 +289,12 @@ export default function OriaCommercePage() {
       );
       const rows = Array.isArray(payload.customers) ? payload.customers : [];
       setCustomers(rows);
+      setCustomerDrafts(Object.fromEntries(rows.map(row => [row.id, {
+        display_name: row.display_name,
+        company_name: row.company_name || "",
+        notes: row.notes || "",
+        status: row.status,
+      }])));
       setCanLoadMore(rows.length === PAGE_SIZE);
       setSelectedCustomerId(current => current && rows.some(row => row.id === current) ? current : rows[0]?.id || "");
     } catch (err) {
@@ -306,6 +342,7 @@ export default function OriaCommercePage() {
   }, [loadCustomerDetail, loadCustomers, selectedCustomerId]);
 
   const canWrite = businessRoleBusinessId === businessId && businessRole !== "" && businessRole !== "reader";
+  const canManageActivity = businessRoleBusinessId === businessId && (businessRole === "owner" || businessRole === "admin");
   const selectedBusiness = businesses.find(item => item.id === businessId) || null;
 
   async function createBusiness(event: FormEvent<HTMLFormElement>) {
@@ -314,20 +351,47 @@ export default function OriaCommercePage() {
     setError("");
     setNotice("");
     try {
-      const payload = await api<{ id: string; name: string }>("/commerce/businesses", {
+      const payload = await api<{ id: string; name: string }>("/commerce/activities", {
         method: "POST",
         body: JSON.stringify(newBusiness),
       });
       await loadBusinesses();
       setBusinessId(payload.id);
       setShowCreateBusiness(false);
-      setNewBusiness({ name: "", country_code: "GA", currency: "XAF", timezone: "Africa/Libreville" });
-      setNotice("Entreprise créée. Tu peux maintenant enregistrer tes premiers clients.");
+      setNewBusiness({ name: "", business_type: "services", description: "", country_code: "GA", currency: "XAF", timezone: "Africa/Libreville" });
+      setNotice("Activité créée. Tu peux maintenant enregistrer tes premiers clients.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossible de créer l'entreprise.");
     } finally {
       setSaving(false);
     }
+  }
+
+  async function updateBusiness(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!businessId) return;
+    setSaving(true); setError("");
+    try {
+      await api("/commerce/activities/" + businessId, {
+        method: "PATCH",
+        body: JSON.stringify({ name: editBusiness.name.trim(), business_type: editBusiness.business_type,
+          description: editBusiness.description.trim() || null, country_code: editBusiness.country_code.toUpperCase(),
+          currency: editBusiness.currency.toUpperCase(), timezone: editBusiness.timezone }),
+      });
+      setShowEditBusiness(false);
+      await loadBusinesses();
+      setNotice("Informations de l'activité mises à jour.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de modifier l'activité.");
+    } finally { setSaving(false); }
+  }
+
+  function openActivityEditor() {
+    if (!selectedBusiness) return;
+    setEditBusiness({ name: selectedBusiness.name, business_type: selectedBusiness.business_type || "other",
+      description: selectedBusiness.description || "", country_code: selectedBusiness.country_code || "GA",
+      currency: selectedBusiness.currency || "XAF", timezone: selectedBusiness.timezone || "Africa/Libreville" });
+    setShowEditBusiness(true);
   }
 
   async function createCustomer(event: FormEvent<HTMLFormElement>) {
@@ -372,6 +436,60 @@ export default function OriaCommercePage() {
     } finally {
       setSaving(false);
     }
+  }
+
+  function updateCustomerDraft<K extends keyof CustomerDraft>(customerId: string, key: K, value: CustomerDraft[K]) {
+    setCustomerDrafts(current => ({
+      ...current,
+      [customerId]: { ...(current[customerId] || { display_name: "", company_name: "", notes: "", status: "lead" }), [key]: value },
+    }));
+  }
+
+  async function saveCustomerRow(customer: Customer) {
+    if (!businessId) return;
+    const draft = customerDrafts[customer.id];
+    if (!draft || !draft.display_name.trim()) { setError("Le nom du client est obligatoire."); return; }
+    setSaving(true); setError("");
+    try {
+      await api("/commerce/businesses/" + businessId + "/customers/" + customer.id, {
+        method: "PATCH", body: JSON.stringify({ display_name: draft.display_name.trim(),
+          company_name: draft.company_name.trim() || null, notes: draft.notes.trim() || null, status: draft.status }),
+      });
+      setNotice("Fiche de " + draft.display_name.trim() + " mise à jour.");
+      await loadCustomers();
+      if (selectedCustomerId === customer.id) await loadCustomerDetail(customer.id);
+    } catch (err) { setError(err instanceof Error ? err.message : "Impossible d'enregistrer cette fiche."); }
+    finally { setSaving(false); }
+  }
+
+  function openIdentityEditor(identity: Identity) {
+    setEditingIdentityId(identity.id);
+    setEditIdentity({ channel: identity.channel, identity_type: identity.identity_type,
+      value: identity.value_display, is_primary: identity.is_primary });
+  }
+
+  async function saveIdentity(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!businessId || !selectedCustomerId || !editingIdentityId) return;
+    setSaving(true); setError("");
+    try {
+      await api("/commerce/businesses/" + businessId + "/customers/" + selectedCustomerId + "/identities/" + editingIdentityId,
+        { method: "PATCH", body: JSON.stringify(editIdentity) });
+      setEditingIdentityId(""); setNotice("Coordonnée mise à jour."); await refreshCurrentCustomer();
+    } catch (err) { setError(err instanceof Error ? err.message : "Impossible de modifier cette coordonnée."); }
+    finally { setSaving(false); }
+  }
+
+  async function deleteIdentity(identity: Identity) {
+    if (!businessId || !selectedCustomerId) return;
+    if (!window.confirm("Supprimer la coordonnée " + identity.value_display + " ?")) return;
+    setSaving(true); setError("");
+    try {
+      await api("/commerce/businesses/" + businessId + "/customers/" + selectedCustomerId + "/identities/" + identity.id, { method: "DELETE" });
+      if (editingIdentityId === identity.id) setEditingIdentityId("");
+      setNotice("Coordonnée supprimée."); await refreshCurrentCustomer();
+    } catch (err) { setError(err instanceof Error ? err.message : "Impossible de supprimer cette coordonnée."); }
+    finally { setSaving(false); }
   }
 
   async function addActivity(event: FormEvent<HTMLFormElement>) {
@@ -470,8 +588,8 @@ export default function OriaCommercePage() {
               <Building2 size={19} />
             </div>
             <div className="min-w-0">
-              <p className="text-sm font-semibold tracking-tight">ORIA <span className="font-normal text-muted">/ Commerce</span></p>
-              <p className="hidden text-[11px] text-muted sm:block">Gestion de la relation client</p>
+              <p className="text-sm font-semibold tracking-tight">ORIA <span className="font-normal text-muted">/ Activité</span></p>
+              <p className="hidden text-[11px] text-muted sm:block">Gestion de votre activité</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -479,7 +597,7 @@ export default function OriaCommercePage() {
             <Link href="/assistant" className="hidden rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary sm:inline-flex">ORIA Assistant</Link>
             {businesses.length > 0 && (
               <select
-                aria-label="Entreprise active"
+                aria-label="Activité active"
                 value={businessId}
                 onChange={event => { setBusinessId(event.target.value); setSelectedCustomerId(""); }}
                 className="max-w-[180px] rounded-xl border border-border bg-surface px-3 py-2 text-xs font-semibold sm:max-w-[240px]"
@@ -488,7 +606,7 @@ export default function OriaCommercePage() {
               </select>
             )}
             <button type="button" onClick={() => setShowCreateBusiness(true)} className="inline-flex items-center gap-1.5 rounded-xl bg-foreground px-3 py-2 text-xs font-semibold text-background hover:opacity-85">
-              <Plus size={14} /><span className="hidden sm:inline">Entreprise</span>
+              <Plus size={14} /><span className="hidden sm:inline">Créer mon activité</span>
             </button>
           </div>
         </div>
@@ -497,11 +615,13 @@ export default function OriaCommercePage() {
       <div className="mx-auto max-w-[1500px] px-4 py-6 sm:px-6 lg:py-8">
         <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-muted">Espace commercial</p>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-muted">{BUSINESS_TYPE_LABELS[selectedBusiness?.business_type || ""] || "ACTIVITÉ"}</p>
             <h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">Clients</h1>
-            <p className="mt-1 text-sm text-muted">Centralise tes contacts et garde une trace de chaque échange.</p>
+            <p className="mt-1 text-sm text-muted">Consulte et mets à jour les fiches de tes clients et leur historique.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {businessId && canManageActivity && <button type="button" onClick={openActivityEditor} className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-3 text-xs font-semibold hover:bg-surface-secondary"><Pencil size={14} />Modifier l'activité</button>}
+            <button type="button" onClick={() => setViewMode(value => value === "table" ? "list" : "table")} className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-3 text-xs font-semibold hover:bg-surface-secondary">{viewMode === "table" ? <List size={15} /> : <Table2 size={15} />}{viewMode === "table" ? "Vue détaillée" : "Tableau clients"}</button>
             <Link href="/commerce/demandes" className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-3 text-xs font-semibold hover:bg-surface-secondary">
               <MessageCircle size={15} /> Demandes Assistant
             </Link>
@@ -534,11 +654,51 @@ export default function OriaCommercePage() {
         ) : businesses.length === 0 ? (
           <section className="mx-auto max-w-xl rounded-3xl border border-border bg-surface p-6 text-center shadow-sm sm:p-10">
             <span className="mx-auto grid size-14 place-items-center rounded-2xl bg-surface-secondary"><Building2 size={25} /></span>
-            <h2 className="mt-5 text-xl font-semibold">Configure ton entreprise</h2>
-            <p className="mt-2 text-sm leading-6 text-muted">Crée ton espace commercial pour commencer à enregistrer tes clients et leurs échanges.</p>
-            <button type="button" onClick={() => setShowCreateBusiness(true)} className="mt-6 rounded-xl bg-foreground px-5 py-3 text-sm font-semibold text-background">Créer mon entreprise</button>
+            <h2 className="mt-5 text-xl font-semibold">Crée ton activité</h2>
+            <p className="mt-2 text-sm leading-6 text-muted">Configure ton espace pour enregistrer tes clients et suivre ton activité professionnelle.</p>
+            <button type="button" onClick={() => setShowCreateBusiness(true)} className="mt-6 rounded-xl bg-foreground px-5 py-3 text-sm font-semibold text-background">Créer mon activité</button>
           </section>
         ) : (
+          {viewMode === "table" ? (
+            <section className="overflow-hidden rounded-2xl border border-border bg-surface">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-4">
+                <div><h2 className="text-sm font-semibold">Tableau des clients</h2><p className="mt-1 text-xs text-muted">Modifie directement les informations utiles puis enregistre chaque fiche.</p></div>
+                <span className="rounded-full bg-surface-secondary px-2.5 py-1 text-[11px] text-muted">{customers.length} fiche(s) affichée(s)</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 border-b border-border p-4">
+                <form onSubmit={submitSearch} className="flex min-w-[240px] flex-1 gap-2">
+                  <label className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-border bg-background px-3"><Search size={15} className="shrink-0 text-muted"/><input value={searchInput} onChange={event => setSearchInput(event.target.value)} placeholder="Nom, société, téléphone, e-mail…" className="min-w-0 flex-1 bg-transparent py-2.5 text-xs outline-none"/></label>
+                  <button type="submit" className="rounded-xl bg-foreground px-3 text-xs font-semibold text-background">Chercher</button>
+                </form>
+                <select value={statusFilter} onChange={event => { setStatusFilter(event.target.value); setOffset(0); }} className="rounded-lg border border-border bg-background px-2.5 py-2.5 text-xs"><option value="">Tous les statuts</option>{Object.entries(STATUS_LABELS).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select>
+                <button type="button" onClick={() => { setSearchInput(""); setActiveSearch(""); setStatusFilter(""); setOffset(0); }} className="text-xs text-muted underline underline-offset-2">Réinitialiser</button>
+              </div>
+              {listLoading ? <div className="p-8 text-sm text-muted">Actualisation…</div> : customers.length === 0 ? <div className="p-12 text-center"><Users size={25} className="mx-auto text-muted"/><p className="mt-3 text-sm font-semibold">Aucun client trouvé</p><p className="mt-1 text-xs text-muted">Ajoute un client pour commencer à suivre ton activité.</p></div> : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[1180px] border-collapse text-left text-xs">
+                    <thead className="bg-surface-secondary text-muted"><tr><th className="px-3 py-3 font-semibold">Nom du client</th><th className="px-3 py-3 font-semibold">Société</th><th className="px-3 py-3 font-semibold">Téléphone principal</th><th className="px-3 py-3 font-semibold">E-mail principal</th><th className="px-3 py-3 font-semibold">Notes</th><th className="px-3 py-3 font-semibold">Statut</th><th className="px-3 py-3 font-semibold">Dernière activité</th><th className="px-3 py-3 font-semibold">Action</th></tr></thead>
+                    <tbody className="divide-y divide-border">
+                      {customers.map(customer => {
+                        const draft: CustomerDraft = customerDrafts[customer.id] || { display_name: customer.display_name, company_name: customer.company_name || "", notes: customer.notes || "", status: customer.status };
+                        const changed = draft.display_name !== customer.display_name || draft.company_name !== (customer.company_name || "") || draft.notes !== (customer.notes || "") || draft.status !== customer.status;
+                        return <tr key={customer.id} className="align-top hover:bg-surface-secondary/50">
+                          <td className="min-w-[180px] px-3 py-2"><input aria-label="Nom du client" value={draft.display_name} onChange={event => updateCustomerDraft(customer.id,"display_name",event.target.value)} disabled={!canWrite} className="w-full rounded-lg border border-border bg-background px-2.5 py-2 font-medium disabled:border-transparent disabled:bg-transparent"/></td>
+                          <td className="min-w-[150px] px-3 py-2"><input aria-label="Société du client" value={draft.company_name} onChange={event => updateCustomerDraft(customer.id,"company_name",event.target.value)} disabled={!canWrite} placeholder="—" className="w-full rounded-lg border border-border bg-background px-2.5 py-2 disabled:border-transparent disabled:bg-transparent"/></td>
+                          <td className="min-w-[145px] px-3 py-2 text-muted">{customer.primary_phone || "—"}</td>
+                          <td className="min-w-[180px] px-3 py-2 text-muted">{customer.primary_email || "—"}</td>
+                          <td className="min-w-[210px] px-3 py-2"><input aria-label="Notes du client" value={draft.notes} onChange={event => updateCustomerDraft(customer.id,"notes",event.target.value)} disabled={!canWrite} placeholder="Ajouter une note…" className="w-full rounded-lg border border-border bg-background px-2.5 py-2 disabled:border-transparent disabled:bg-transparent"/></td>
+                          <td className="min-w-[130px] px-3 py-2"><select aria-label="Statut du client" value={draft.status} onChange={event => updateCustomerDraft(customer.id,"status",event.target.value as CustomerStatus)} disabled={!canWrite} className="w-full rounded-lg border border-border bg-background px-2.5 py-2 disabled:border-transparent disabled:bg-transparent">{Object.entries(STATUS_LABELS).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></td>
+                          <td className="min-w-[135px] px-3 py-2 text-muted">{customer.last_activity_at ? formatDate(customer.last_activity_at) : "Aucune"}</td>
+                          <td className="whitespace-nowrap px-3 py-2"><div className="flex items-center gap-1.5"><button type="button" onClick={() => { setSelectedCustomerId(customer.id); setViewMode("list"); }} className="rounded-lg border border-border px-2.5 py-2 text-[11px] font-semibold hover:bg-surface-secondary">Ouvrir</button>{canWrite && <button type="button" disabled={saving || !changed || !draft.display_name.trim()} onClick={() => void saveCustomerRow(customer)} className="rounded-lg bg-foreground px-2.5 py-2 text-[11px] font-semibold text-background disabled:opacity-40">Enregistrer</button>}</div></td>
+                        </tr>;
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <div className="flex items-center justify-between border-t border-border px-4 py-3"><span className="text-[11px] text-muted">Page {Math.floor(offset / PAGE_SIZE) + 1}</span><div className="flex gap-2"><button type="button" disabled={offset===0||listLoading} onClick={() => setOffset(value=>Math.max(0,value-PAGE_SIZE))} className="rounded-lg border border-border px-3 py-1.5 text-xs disabled:opacity-40">Précédent</button><button type="button" disabled={!canLoadMore||listLoading} onClick={() => setOffset(value=>value+PAGE_SIZE)} className="rounded-lg border border-border px-3 py-1.5 text-xs disabled:opacity-40">Suivant</button></div></div>
+            </section>
+          ) : (
           <div className="grid items-start gap-5 xl:grid-cols-[minmax(340px,0.85fr)_minmax(0,1.45fr)]">
             <section className="min-w-0 overflow-hidden rounded-2xl border border-border bg-surface">
               <div className="border-b border-border p-4">
@@ -657,12 +817,18 @@ export default function OriaCommercePage() {
                     ) : (
                       <div className="grid gap-2 sm:grid-cols-2">
                         {detail.identities.map(identity => (
-                          <div key={identity.id} className="flex min-w-0 items-center gap-3 rounded-xl border border-border p-3">
-                            <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-surface-secondary">{channelIcon(identity.channel)}</span>
-                            <span className="min-w-0 flex-1">
-                              <span className="block truncate text-sm font-medium">{identity.value_display}</span>
-                              <span className="mt-0.5 block text-[10px] text-muted">{CHANNEL_LABELS[identity.channel] || identity.channel} · {identity.identity_type}{identity.is_primary ? " · Principale" : ""}</span>
-                            </span>
+                          <div key={identity.id} className="min-w-0 rounded-xl border border-border p-3">
+                            <div className="flex items-center gap-3">
+                              <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-surface-secondary">{channelIcon(identity.channel)}</span>
+                              <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{identity.value_display}</span><span className="mt-0.5 block text-[10px] text-muted">{CHANNEL_LABELS[identity.channel] || identity.channel} · {identity.identity_type}{identity.is_primary ? " · Principale" : ""}</span></span>
+                              {canWrite && <div className="flex gap-1"><button type="button" onClick={() => openIdentityEditor(identity)} aria-label="Modifier la coordonnée" className="rounded-lg border border-border p-2"><Pencil size={13}/></button><button type="button" disabled={saving} onClick={() => void deleteIdentity(identity)} aria-label="Supprimer la coordonnée" className="rounded-lg border border-border p-2 text-red-600"><Trash2 size={13}/></button></div>}
+                            </div>
+                            {editingIdentityId === identity.id && <form onSubmit={saveIdentity} className="mt-3 grid gap-2">
+                              <select value={editIdentity.channel} onChange={event => setEditIdentity(value => ({...value,channel:event.target.value as Channel}))} className="rounded-lg border border-border bg-background px-2.5 py-2 text-xs">{channelOptions()}</select>
+                              <div className="grid grid-cols-[1fr_1.4fr] gap-2"><select value={editIdentity.identity_type} onChange={event => setEditIdentity(value => ({...value,identity_type:event.target.value as IdentityType}))} className="rounded-lg border border-border bg-background px-2.5 py-2 text-xs"><option value="phone">Téléphone</option><option value="email">E-mail</option><option value="handle">Identifiant / @</option><option value="external_id">ID externe</option></select><input required maxLength={320} value={editIdentity.value} onChange={event => setEditIdentity(value => ({...value,value:event.target.value}))} className="min-w-0 rounded-lg border border-border bg-background px-2.5 py-2 text-xs"/></div>
+                              <label className="flex items-center gap-2 text-[11px] text-muted"><input type="checkbox" checked={editIdentity.is_primary} onChange={event => setEditIdentity(value => ({...value,is_primary:event.target.checked}))}/>Coordonnée principale de ce type</label>
+                              <div className="flex justify-end gap-2"><button type="button" onClick={() => setEditingIdentityId("")} className="rounded-lg border border-border px-3 py-2 text-xs">Annuler</button><button type="submit" disabled={saving} className="rounded-lg bg-foreground px-3 py-2 text-xs font-semibold text-background">Enregistrer</button></div>
+                            </form>}
                           </div>
                         ))}
                       </div>
@@ -685,8 +851,9 @@ export default function OriaCommercePage() {
                   <section className="rounded-2xl border border-border bg-surface p-5 sm:p-6">
                     <div className="mb-4 flex items-center justify-between gap-3">
                       <div>
-                        <h3 className="text-sm font-semibold">Historique commercial</h3>
-                        <p className="mt-1 text-xs text-muted">Notes et échanges enregistrés sur cette fiche.</p>
+                        <h3 className="text-sm font-semibold">Historique des interactions</h3>
+                        <p className="mt-1 text-xs text-muted">Consigne ici les échanges qui ont déjà eu lieu avec ce client.</p>
+                        <p className="mt-1 text-[11px] text-muted">Ce formulaire n'envoie aucun message et ne passe aucun appel.</p>
                       </div>
                       <Clock3 size={17} className="text-muted" />
                     </div>
@@ -703,7 +870,7 @@ export default function OriaCommercePage() {
                             </div>
                             {activity.subject && <p className="mt-1 text-sm font-medium">{activity.subject}</p>}
                             {activity.content && <p className="mt-1 whitespace-pre-wrap text-xs leading-5 text-muted">{activity.content}</p>}
-                            <p className="mt-1 text-[10px] text-muted">{activity.channel ? CHANNEL_LABELS[activity.channel] : "Interne"} · {activity.direction === "inbound" ? "Entrant" : activity.direction === "outbound" ? "Sortant" : "Interne"}</p>
+                            <p className="mt-1 text-[10px] text-muted">{activity.channel ? CHANNEL_LABELS[activity.channel] : "Interne"} · {activity.direction === "inbound" ? "Reçu du client" : activity.direction === "outbound" ? "Envoyé par l'activité" : "Interne"}</p>
                           </article>
                         ))}
                       </div>
@@ -712,17 +879,19 @@ export default function OriaCommercePage() {
                       <form onSubmit={addActivity} className="mt-5 grid gap-3 rounded-xl bg-surface-secondary p-3">
                         <div className="grid gap-2 sm:grid-cols-3">
                           <select value={newActivity.activity_type} onChange={event => setNewActivity(value => ({ ...value, activity_type: event.target.value }))} className="rounded-lg border border-border bg-background px-3 py-2 text-xs">
-                            <option value="note">Note</option><option value="call">Appel</option><option value="message">Message</option><option value="email">E-mail</option><option value="meeting">Rendez-vous</option><option value="request">Demande</option><option value="other">Autre</option>
+                            <option value="note">Note interne</option><option value="call">Appel téléphonique consigné</option><option value="message">Message consigné</option><option value="email">E-mail consigné</option><option value="meeting">Rendez-vous consigné</option><option value="request">Demande reçue</option><option value="other">Autre échange</option>
                           </select>
-                          <select value={newActivity.channel} onChange={event => setNewActivity(value => ({ ...value, channel: event.target.value as Channel }))} className="rounded-lg border border-border bg-background px-3 py-2 text-xs">{channelOptions()}</select>
+                          <label className="grid gap-1 text-[10px] font-medium text-muted">Canal utilisé
+                            <select value={newActivity.channel} onChange={event => setNewActivity(value => ({ ...value, channel: event.target.value as Channel }))} className="rounded-lg border border-border bg-background px-3 py-2 text-xs">{channelOptions()}</select>
+                          </label>
                           <select value={newActivity.direction} onChange={event => setNewActivity(value => ({ ...value, direction: event.target.value as "inbound" | "outbound" | "internal" }))} className="rounded-lg border border-border bg-background px-3 py-2 text-xs">
-                            <option value="internal">Interne</option><option value="inbound">Entrant</option><option value="outbound">Sortant</option>
+                            <option value="internal">Interne</option><option value="inbound">Reçu du client</option><option value="outbound">Envoyé par l'activité</option>
                           </select>
                         </div>
                         <input maxLength={180} value={newActivity.subject} onChange={event => setNewActivity(value => ({ ...value, subject: event.target.value }))} placeholder="Objet de l'échange (facultatif)" className="rounded-lg border border-border bg-background px-3 py-2 text-xs" />
                         <textarea required maxLength={6000} rows={3} value={newActivity.content} onChange={event => setNewActivity(value => ({ ...value, content: event.target.value }))} placeholder="Note, résumé de l'appel ou contenu du message…" className="resize-y rounded-lg border border-border bg-background px-3 py-2 text-xs leading-5" />
                         <div className="flex justify-end">
-                          <button disabled={saving} type="submit" className="inline-flex items-center gap-2 rounded-lg bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-50"><Send size={13} />Enregistrer l&apos;interaction</button>
+                          <button disabled={saving} type="submit" className="inline-flex items-center gap-2 rounded-lg bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-50"><Send size={13} />Consigner l&apos;échange</button>
                         </div>
                       </form>
                     )}
@@ -731,6 +900,7 @@ export default function OriaCommercePage() {
               )}
             </section>
           </div>
+          )}
         )}
 
         {businessId && businessRoleBusinessId === businessId && !canWrite && businessRole === "reader" && (
@@ -742,11 +912,19 @@ export default function OriaCommercePage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setShowCreateBusiness(false); }}>
           <form onSubmit={createBusiness} className="my-auto w-full max-w-lg rounded-2xl border border-border bg-surface p-5 shadow-2xl sm:p-7">
             <div className="mb-5 flex items-start justify-between gap-3">
-              <div><h2 className="text-lg font-semibold">Créer une entreprise</h2><p className="mt-1 text-xs text-muted">Cet espace isolera les clients et les données commerciales de ton activité.</p></div>
+              <div><h2 className="text-lg font-semibold">Créer mon activité</h2><p className="mt-1 text-xs text-muted">Choisis le secteur de ton activité. Tes clients et tes données resteront dans cet espace.</p></div>
               <button type="button" onClick={() => setShowCreateBusiness(false)} aria-label="Fermer" className="rounded-lg p-1 hover:bg-surface-secondary"><X size={18} /></button>
             </div>
-            <label className="grid gap-1.5 text-xs font-semibold">Nom de l&apos;entreprise
-              <input required minLength={1} maxLength={140} value={newBusiness.name} onChange={event => setNewBusiness(value => ({ ...value, name: event.target.value }))} placeholder="Ex. Boutique Kharl" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+            <label className="grid gap-1.5 text-xs font-semibold">Nom de l'activité
+              <input required minLength={1} maxLength={140} value={newBusiness.name} onChange={event => setNewBusiness(value => ({ ...value, name: event.target.value }))} placeholder="Ex. Location Auto Libreville" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+            </label>
+            <label className="mt-4 grid gap-1.5 text-xs font-semibold">Secteur d'activité
+              <select value={newBusiness.business_type} onChange={event => setNewBusiness(value => ({...value,business_type:event.target.value}))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal">
+                <option value="car_rental">Location de véhicules</option><option value="retail">Commerce / Boutique</option><option value="events">Événementiel</option><option value="restaurant">Restauration</option><option value="services">Prestations de services</option><option value="other">Autre activité</option>
+              </select>
+            </label>
+            <label className="mt-4 grid gap-1.5 text-xs font-semibold">Description de l'activité (facultatif)
+              <textarea maxLength={2000} value={newBusiness.description} onChange={event => setNewBusiness(value => ({...value,description:event.target.value}))} placeholder="Décris brièvement ce que tu proposes à tes clients…" rows={3} className="resize-y rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal"/>
             </label>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               <label className="grid gap-1.5 text-xs font-semibold">Pays (code ISO)
@@ -761,8 +939,24 @@ export default function OriaCommercePage() {
             </label>
             <div className="mt-6 flex justify-end gap-2">
               <button type="button" onClick={() => setShowCreateBusiness(false)} className="rounded-xl border border-border px-4 py-2.5 text-xs font-semibold">Annuler</button>
-              <button disabled={saving || !newBusiness.name.trim()} type="submit" className="inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-50">{saving ? <LoaderCircle size={14} className="animate-spin" /> : <Plus size={14} />}Créer l&apos;entreprise</button>
+              <button disabled={saving || !newBusiness.name.trim()} type="submit" className="inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-50">{saving ? <LoaderCircle size={14} className="animate-spin" /> : <Plus size={14} />}Créer mon activité</button>
             </div>
+          </form>
+        </div>
+      )}
+
+      {showEditBusiness && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setShowEditBusiness(false); }}>
+          <form onSubmit={updateBusiness} className="my-auto w-full max-w-lg rounded-2xl border border-border bg-surface p-5 shadow-2xl sm:p-7">
+            <div className="mb-5 flex items-start justify-between gap-3"><div><h2 className="text-lg font-semibold">Modifier l'activité</h2><p className="mt-1 text-xs text-muted">Ces informations décrivent l'espace de gestion et son secteur.</p></div><button type="button" onClick={() => setShowEditBusiness(false)} aria-label="Fermer" className="rounded-lg p-1 hover:bg-surface-secondary"><X size={18}/></button></div>
+            <div className="grid gap-3">
+              <label className="grid gap-1.5 text-xs font-semibold">Nom de l'activité<input required maxLength={140} value={editBusiness.name} onChange={event => setEditBusiness(value => ({...value,name:event.target.value}))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal"/></label>
+              <label className="grid gap-1.5 text-xs font-semibold">Secteur d'activité<select value={editBusiness.business_type} onChange={event => setEditBusiness(value => ({...value,business_type:event.target.value}))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal"><option value="car_rental">Location de véhicules</option><option value="retail">Commerce / Boutique</option><option value="events">Événementiel</option><option value="restaurant">Restauration</option><option value="services">Prestations de services</option><option value="other">Autre activité</option></select></label>
+              <label className="grid gap-1.5 text-xs font-semibold">Description<textarea rows={3} maxLength={2000} value={editBusiness.description} onChange={event => setEditBusiness(value => ({...value,description:event.target.value}))} className="resize-y rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal"/></label>
+              <div className="grid gap-3 sm:grid-cols-2"><label className="grid gap-1.5 text-xs font-semibold">Pays<input required maxLength={2} value={editBusiness.country_code} onChange={event => setEditBusiness(value => ({...value,country_code:event.target.value.toUpperCase()}))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal"/></label><label className="grid gap-1.5 text-xs font-semibold">Devise<input required maxLength={3} value={editBusiness.currency} onChange={event => setEditBusiness(value => ({...value,currency:event.target.value.toUpperCase()}))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal"/></label></div>
+              <label className="grid gap-1.5 text-xs font-semibold">Fuseau horaire<input required maxLength={80} value={editBusiness.timezone} onChange={event => setEditBusiness(value => ({...value,timezone:event.target.value}))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal"/></label>
+            </div>
+            <div className="mt-6 flex justify-end gap-2"><button type="button" onClick={() => setShowEditBusiness(false)} className="rounded-xl border border-border px-4 py-2.5 text-xs font-semibold">Annuler</button><button type="submit" disabled={saving || !editBusiness.name.trim()} className="rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background">Enregistrer</button></div>
           </form>
         </div>
       )}

@@ -45,6 +45,16 @@ class CreateBusinessBody(BaseModel):
     timezone: str = Field(default="Africa/Libreville", min_length=1, max_length=80)
 
 
+class UpdateActivityBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str | None = Field(default=None, min_length=1, max_length=140)
+    description: str | None = Field(default=None, max_length=2000)
+    business_type: str | None = Field(default=None, max_length=80)
+    country_code: str | None = Field(default=None, min_length=2, max_length=2)
+    currency: str | None = Field(default=None, min_length=3, max_length=3)
+    timezone: str | None = Field(default=None, min_length=1, max_length=80)
+
+
 class InviteBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     contact_type: Literal["email", "phone"]
@@ -64,19 +74,32 @@ class UpdateMemberBody(BaseModel):
     status: Literal["active", "suspended", "revoked"] | None = None
 
 
+@router.post("/activities", status_code=201)
 @router.post("/businesses", status_code=201)
 def create_business(body: CreateBusinessBody, user_id: str = Depends(authenticated_user)):
     return _run(commerce_service.create_business, user_id, body.model_dump())
 
 
+@router.get("/activities")
 @router.get("/businesses")
 def list_businesses(user_id: str = Depends(authenticated_user)):
     return {"businesses": _run(commerce_service.list_businesses, user_id)}
 
 
+@router.get("/activities/{business_id}")
 @router.get("/businesses/{business_id}")
 def get_business_context(business_id: str, user_id: str = Depends(authenticated_user)):
     return _run(commerce_service.get_context, user_id, business_id)
+
+
+@router.patch("/activities/{business_id}")
+@router.patch("/businesses/{business_id}")
+def update_activity(business_id: str, body: UpdateActivityBody,
+                    user_id: str = Depends(authenticated_user)):
+    fields = body.model_dump(exclude_unset=True)
+    if not fields:
+        raise HTTPException(status_code=422, detail="Indique au moins une information à modifier.")
+    return _run(commerce_service.update_business, user_id, business_id, fields)
 
 
 @router.get("/businesses/{business_id}/members")

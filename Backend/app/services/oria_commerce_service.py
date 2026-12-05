@@ -100,6 +100,36 @@ class OriaCommerceService:
             "p_timezone": fields["timezone"].strip(),
         })
 
+    def update_business(self, user_id: str, business_id: str,
+                        fields: Mapping[str, Any]) -> dict[str, Any]:
+        allowed = {"name", "description", "business_type", "country_code", "currency", "timezone"}
+        if not fields or set(fields) - allowed:
+            raise CommerceError(422, "Aucune information d'activité valide à modifier.")
+        current = self.get_context(user_id, business_id)
+        merged = {key: fields.get(key, current.get(key)) for key in allowed}
+        name = str(merged["name"] or "").strip()
+        if not name:
+            raise CommerceError(422, "Le nom de l'activité est obligatoire.")
+        country_code = str(merged["country_code"] or "").strip().upper()
+        currency = str(merged["currency"] or "").strip().upper()
+        timezone = str(merged["timezone"] or "").strip()
+        business_type = str(merged["business_type"] or "").strip() or None
+        description = str(merged["description"] or "").strip() or None
+        if business_type is not None and len(business_type) > 80:
+            raise CommerceError(422, "Le secteur d'activité ne peut pas dépasser 80 caractères.")
+        if description is not None and len(description) > 2000:
+            raise CommerceError(422, "La description ne peut pas dépasser 2 000 caractères.")
+        return self._object_rpc("oria_commerce_activity_update_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_business_id": _uuid(business_id, "activité"),
+            "p_name": name,
+            "p_description": description,
+            "p_business_type": business_type,
+            "p_country_code": country_code,
+            "p_currency": currency,
+            "p_timezone": timezone,
+        })
+
     def list_businesses(self, user_id: str) -> list[dict[str, Any]]:
         data = self._rpc("oria_commerce_list_businesses_v1", {"p_user_id": _uuid(user_id, "utilisateur")})
         if not isinstance(data, list) or any(not isinstance(row, dict) for row in data):

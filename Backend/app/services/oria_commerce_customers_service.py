@@ -185,6 +185,32 @@ class OriaCommerceCustomerService:
             "p_is_primary": bool(is_primary),
         })
 
+    def update_identity(self, user_id: str, business_id: str, customer_id: str,
+                        identity_id: str, *, channel: str, identity_type: str,
+                        value: str, is_primary: bool) -> dict[str, Any]:
+        if channel not in CHANNELS:
+            raise CommerceError(422, "Canal d'identité invalide.")
+        display, _normalized = normalize_identity(identity_type, value)
+        return self._object_rpc("oria_commerce_customer_identity_update_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_business_id": _uuid(business_id, "entreprise"),
+            "p_customer_id": _uuid(customer_id, "client"),
+            "p_identity_id": _uuid(identity_id, "coordonnée"),
+            "p_channel": channel,
+            "p_identity_type": identity_type,
+            "p_value": display,
+            "p_is_primary": bool(is_primary),
+        })
+
+    def delete_identity(self, user_id: str, business_id: str, customer_id: str,
+                        identity_id: str) -> dict[str, Any]:
+        return self._object_rpc("oria_commerce_customer_identity_delete_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_business_id": _uuid(business_id, "entreprise"),
+            "p_customer_id": _uuid(customer_id, "client"),
+            "p_identity_id": _uuid(identity_id, "coordonnée"),
+        })
+
     def list_activities(self, user_id: str, business_id: str, customer_id: str, *,
                         limit: int, offset: int) -> list[dict[str, Any]]:
         if not 1 <= limit <= 100 or not 0 <= offset <= 100000:
