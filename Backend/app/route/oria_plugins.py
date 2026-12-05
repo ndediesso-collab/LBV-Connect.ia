@@ -97,17 +97,28 @@ def plugin_oauth_callback(
     error: str | None = None,
 ):
     if error:
-        # Log only the provider and the presence of a denial; never echo the
-        # provider-supplied query value or any OAuth code/state into logs.
+        # Keep only known OAuth error codes; never log provider descriptions,
+        # authorization codes, state values or tokens.
+        safe_error = error if error in {
+            "access_denied", "invalid_request", "server_error",
+            "temporarily_unavailable",
+        } else "provider_error"
         logger.warning(
-            "ORIA Plugins OAuth authorization denied provider=%s",
+            "ORIA Plugins OAuth authorization denied provider=%s error=%s",
             provider,
+            safe_error,
         )
         return RedirectResponse(
             frontend_plugins_url(status="error", provider=provider, reason="authorization_denied"),
             status_code=303,
         )
     if not code or not state:
+        logger.warning(
+            "ORIA Plugins OAuth callback incomplete provider=%s has_code=%s has_state=%s",
+            provider,
+            bool(code),
+            bool(state),
+        )
         return RedirectResponse(
             frontend_plugins_url(status="error", provider=provider, reason="invalid_callback"),
             status_code=303,
@@ -120,12 +131,10 @@ def plugin_oauth_callback(
             status_code=303,
         )
     except Exception as exc:
-        # The callback intentionally keeps the browser response generic.
-        # The traceback is server-side only and lets us distinguish token
-        # exchange, PKCE, provider identity and vault persistence failures.
-        # OAuth code, state, access tokens and client secrets are never logged.
-        logger.exception(
-            "ORIA Plugins OAuth callback failed provider=%s error_type=%s",
+        # complete_oauth_callback logs the precise internal stage and traceback.
+        # Keep the HTTP callback response generic and avoid duplicate traces.
+        logger.warning(
+            "ORIA Plugins OAuth callback redirected to error provider=%s error_type=%s",
             provider,
             type(exc).__name__,
         )
