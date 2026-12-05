@@ -7,18 +7,18 @@ begin;
 
 do $phase67$
 declare
-    v_owner constant uuid := '11111111-1111-4111-8111-111111111111';
-    v_admin constant uuid := '11111111-1111-4111-8111-111111111112';
-    v_reader constant uuid := '11111111-1111-4111-8111-111111111113';
+    v_owner constant uuid := 'a1000000-0000-4000-8000-000000000001';
+    v_admin constant uuid := 'a1000000-0000-4000-8000-000000000002';
+    v_reader constant uuid := 'a1000000-0000-4000-8000-000000000003';
     v_business uuid;
-    v_assistant constant uuid := '33333333-3333-4333-8333-333333333333';
-    v_conversation constant uuid := '44444444-4444-4444-8444-444444444444';
-    v_request constant uuid := '55555555-5555-4555-8555-555555555555';
-    v_rejected_request constant uuid := '66666666-6666-4666-8666-666666666666';
-    v_reader_request constant uuid := '88888888-8888-4888-8888-888888888888';
-    v_request_draft constant uuid := '99999999-9999-4999-8999-999999999991';
-    v_rejected_draft constant uuid := '99999999-9999-4999-8999-999999999992';
-    v_reader_draft constant uuid := '99999999-9999-4999-8999-999999999993';
+    v_assistant constant uuid := 'a2000000-0000-4000-8000-000000000001';
+    v_conversation constant uuid := 'a3000000-0000-4000-8000-000000000001';
+    v_request constant uuid := 'a4000000-0000-4000-8000-000000000001';
+    v_rejected_request constant uuid := 'a5000000-0000-4000-8000-000000000001';
+    v_reader_request constant uuid := 'a6000000-0000-4000-8000-000000000001';
+    v_request_draft constant uuid := 'a7000000-0000-4000-8000-000000000001';
+    v_rejected_draft constant uuid := 'a7000000-0000-4000-8000-000000000002';
+    v_reader_draft constant uuid := 'a7000000-0000-4000-8000-000000000003';
     v_visitor_token constant text := 'oria-phase67-visitor-token-0123456789';
     v_visitor_hash text;
     v_result jsonb;
@@ -26,7 +26,7 @@ declare
     v_request_link jsonb;
     v_workflow jsonb;
     v_events integer;
-    v_catalog_id uuid := '77777777-7777-4777-8777-777777777777';
+    v_catalog_id uuid := 'a8000000-0000-4000-8000-000000000001';
 begin
     v_visitor_hash := encode(digest(v_visitor_token, 'sha256'), 'hex');
 
@@ -50,7 +50,7 @@ begin
     insert into public.oria_assistants (
         id, owner_user_id, name, slug, is_public, commerce_business_id
     ) values (
-        v_assistant, v_owner, 'Assistant phases 6 et 7', 'assistant-phase67', true, v_business
+        v_assistant, v_owner, 'Assistant phases 6 et 7', 'assistant-phase67-smoke-20261205', true, v_business
     );
 
     insert into public.oria_assistant_conversations (
