@@ -3,6 +3,7 @@ name: ORIA Plugins V1
 on:
   push:
     branches:
+      - main
       - chantier/oria-plugins-v1
     paths:
       - "Backend/app/services/oria_plugins_service.py"
