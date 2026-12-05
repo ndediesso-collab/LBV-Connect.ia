@@ -450,7 +450,7 @@ export default function PublicEventPurchasePage() {
                       <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-amber-800/70">Numéro destinataire</p>
                       <p className="mt-1 text-xl font-black tracking-tight">{orderPaymentNumber || "Numéro non configuré — contacte l'organisateur."}</p>
                     </div>
-                    {event.payment_instructions && <p className="mt-3 whitespace-pre-wrap text-xs leading-5">{order.payment_instructions}</p>}
+                    {event.payment_instructions && <p className="mt-3 whitespace-pre-wrap text-xs leading-5">{event.payment_instructions}</p>}
                   </div>
 
                   {order.order.payer_name && order.order.payer_phone && (
