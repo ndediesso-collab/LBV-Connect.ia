@@ -82,7 +82,9 @@ begin
         );
     end if;
 
-    if c.status <> 'reserved' then raise exception 'reservation_not_active'; end if;
+    if c.status <> 'reserved' or c.expires_at <= now() then
+        raise exception 'reservation_not_active';
+    end if;
     if w.pack_expires_at is not null and w.pack_expires_at <= now()
        and w.pack_id <> 'discovery_pack' then
         raise exception 'inactive_pack';
@@ -168,7 +170,8 @@ begin
         return public.oria_get_api_budget_snapshot(p_user_id);
     end if;
 
-    if c.status <> 'reserved' or a.status <> 'reserved' then
+    if c.status <> 'reserved' or a.status <> 'reserved'
+       or c.expires_at <= now() or a.expires_at <= now() then
         raise exception 'reservation_not_active';
     end if;
     if w.pack_activated_at is distinct from a.pack_activated_at then
