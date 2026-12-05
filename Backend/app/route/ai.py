@@ -5139,7 +5139,7 @@ async def chat(
     )
 
     selection = _oria_chat_selection(model, wallet, is_trial_model)
-provider_api_model = selection.api_model
+    provider_api_model = selection.api_model
     if selection.provider is ChatProvider.OPENROUTER:
         generation_message = (message if document_types else
                               _code_output_instruction(message, attachments))
@@ -7651,7 +7651,7 @@ async def chat_stream(
     prepare_ms = (perf_counter() - prepare_started_at) * 1000
 
     selection = _oria_chat_selection(model, wallet, is_trial_model)
-if selection.provider is ChatProvider.OPENROUTER:
+    if selection.provider is ChatProvider.OPENROUTER:
         return await _oria_openrouter_stream_route(
             selection=selection, repository=repository, wallet=wallet,
             uid=authenticated_user_id, action=action, model=model,
