@@ -11,6 +11,7 @@ on:
       - "chantier/oria-assistant-identity-recovery-c7"
       - "chantier/oria-assistant-identity-email-recovery-c8"
       - "main"
+      - "work/oria-commerce-phases-8-10-final"
   pull_request:
     branches:
       - "chantier/oria-commerce"
@@ -101,7 +102,7 @@ jobs:
         run: npm ci
 
       - name: Lint changed Commerce and public shop pages
-        run: npx eslint app/commerce/page.tsx app/commerce/operations/page.tsx app/commerce/bilan-commercial/page.tsx app/commerce/catalogue/page.tsx app/commerce/demandes/page.tsx app/commerce/billetterie/page.tsx "app/commerce/billetterie/[eventId]/page.tsx" "app/e/[slug]/page.tsx" app/assistant/page.tsx app/assistant/inbox/page.tsx "app/a/[slug]/page.tsx"
+        run: npx eslint app/commerce/page.tsx app/commerce/operations/page.tsx app/commerce/bilan-commercial/page.tsx app/commerce/catalogue/page.tsx app/commerce/demandes/page.tsx app/commerce/billetterie/page.tsx "app/commerce/billetterie/[eventId]/page.tsx" "app/e/[slug]/page.tsx" app/commerce/layout.tsx components/commerce/CommerceNavigation.tsx app/assistant/page.tsx app/assistant/inbox/page.tsx "app/a/[slug]/page.tsx"
 
       - name: Build frontend
         run: npm run build
