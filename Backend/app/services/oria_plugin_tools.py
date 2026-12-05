@@ -42,6 +42,42 @@ _PROVIDER_INTENTS = {
 }
 
 
+_WRITE_ACTION_INTENT = re.compile(
+    r"\b(cr[eé]\w*|ajout\w*|modifi\w*|chang\w*|ecri\w*|écri\w*|"
+    r"pouss\w*|publ\w*|commit\w*|push|d[eé]plo\w*|lanc\w*|"
+    r"deploy|create|add|change|modify|write|push|commit|deploy|open)\b",
+    re.IGNORECASE,
+)
+
+
+def write_action_requested(message: str, provider: str) -> bool:
+    text = str(message or "")
+    if provider not in _PROVIDER_INTENTS or not _PROVIDER_INTENTS[provider].search(text):
+        return False
+    educational = bool(re.search(
+        r"\b(comment|explique|expliquer|how|what is|qu'est-ce que)\b",
+        text,
+        re.IGNORECASE,
+    ))
+    if educational or not _WRITE_ACTION_INTENT.search(text):
+        return False
+    if provider == "render":
+        return bool(re.search(r"\b(d[eé]plo\w*|deploy|relanc\w*)\b", text, re.IGNORECASE))
+    if provider == "github":
+        return bool(re.search(
+            r"\b(github|git|d[eé]p[oô]t|repos?(?:itory)?s?|branche|fichier|"
+            r"commit|push|pull\s*request|cr[eé]e|modifi|ajout|publ)\w*\b",
+            text, re.IGNORECASE,
+        ))
+    if provider == "supabase":
+        return bool(re.search(
+            r"\b(supabase|sql|table|sch[eé]ma|colonne|index|migration|"
+            r"ajout|cr[eé]e|modifi|structure)\w*\b",
+            text, re.IGNORECASE,
+        ))
+    return False
+
+
 _GMAIL_SEND_INTENT = re.compile(
     r"\b(envoi\w*|envoy\w*|transmet\w*|pr[eé]par\w*|r[eé]dig\w*|compos\w*|send)\b",
     re.IGNORECASE,
@@ -77,7 +113,8 @@ def plugin_tools_requested(message: str) -> bool:
     text = str(message or "")
     provider_match = any(pattern.search(text) for pattern in _PROVIDER_INTENTS.values())
     read_request = bool(_READ_ACTION_INTENT.search(text)) and provider_match
-    return read_request or gmail_send_requested(text)
+    write_request = any(write_action_requested(text, provider) for provider in ("github", "supabase", "render"))
+    return read_request or write_request or gmail_send_requested(text)
 
 
 
@@ -148,6 +185,61 @@ _TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
         },
         ["to", "cc", "bcc", "subject", "body"],
     ),
+
+    "github_prepare_branch_changes": _tool_schema(
+        "github_prepare_branch_changes",
+        "Prépare une proposition chiffrée pour publier des fichiers sur une nouvelle branche GitHub dédiée. Cet outil ne pousse rien avant confirmation explicite dans ORIA. Les branches main, master, production et prod sont interdites comme branches de destination.",
+        {
+            "repository": {"type": "string", "description": "Dépôt GitHub propriétaire/nom."},
+            "base_branch": {"type": "string", "description": "Branche existante servant de base."},
+            "new_branch": {"type": "string", "description": "Nouvelle branche dédiée commençant par oria/."},
+            "commit_message": {"type": "string", "description": "Message du commit."},
+            "files": {
+                "type": "array", "minItems": 1, "maxItems": 15,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string"},
+                        "content": {"type": "string"}
+                    },
+                    "required": ["path", "content"],
+                    "additionalProperties": False
+                }
+            }
+        },
+        ["repository", "base_branch", "new_branch", "commit_message", "files"],
+    ),
+    "github_prepare_pull_request": _tool_schema(
+        "github_prepare_pull_request",
+        "Prépare une Pull Request GitHub depuis une branche source vers une branche cible. La PR n'est ouverte qu'après confirmation explicite. Cet outil ne fusionne jamais les branches.",
+        {
+            "repository": {"type": "string", "description": "Dépôt GitHub propriétaire/nom."},
+            "head_branch": {"type": "string", "description": "Branche source déjà publiée."},
+            "base_branch": {"type": "string", "description": "Branche cible de la Pull Request."},
+            "title": {"type": "string", "description": "Titre de la Pull Request."},
+            "body": {"type": "string", "description": "Description de la Pull Request."}
+        },
+        ["repository", "head_branch", "base_branch", "title", "body"],
+    ),
+    "supabase_prepare_ddl": _tool_schema(
+        "supabase_prepare_ddl",
+        "Prépare une opération SQL de structure dans Supabase. Seuls CREATE TABLE, ALTER TABLE ADD COLUMN et CREATE INDEX dans public sont autorisés. Les écritures de données, suppressions, modifications destructrices et transactions manuelles sont bloquées. Aucun SQL n'est exécuté avant confirmation.",
+        {
+            "project_ref": {"type": "string", "description": "Référence du projet Supabase autorisé."},
+            "query": {"type": "string", "description": "Une seule instruction DDL non destructive."}
+        },
+        ["project_ref", "query"],
+    ),
+    "render_prepare_deploy": _tool_schema(
+        "render_prepare_deploy",
+        "Prépare une demande de déploiement manuel Render. Le déploiement ne démarre qu'après confirmation explicite dans ORIA. Aucun paramètre de service ni aucune variable d'environnement ne sera modifié.",
+        {
+            "service_id": {"type": "string", "description": "Identifiant d'un service Render."},
+            "commit_id": {"type": ["string", "null"], "description": "SHA de commit à déployer, ou null pour le dernier commit."}
+        },
+        ["service_id", "commit_id"],
+    ),
+
     "github_list_public_repositories": _tool_schema(
         "github_list_public_repositories",
         "Liste au maximum 10 dépôts GitHub publics récemment mis à jour. "
@@ -332,6 +424,8 @@ _TOOL_PROVIDER = {
     "gmail_read_message": "google",
     "gmail_read_thread": "google",
     "gmail_prepare_send": "google",
+    "github_prepare_branch_changes": "github",
+    "github_prepare_pull_request": "github",
     "github_list_public_repositories": "github",
     "github_get_repository": "github",
     "github_list_repository_files": "github",
@@ -340,6 +434,7 @@ _TOOL_PROVIDER = {
     "github_list_commits": "github",
     "github_list_pull_requests": "github",
     "github_list_workflow_runs": "github",
+    "supabase_prepare_ddl": "supabase",
     "supabase_list_projects": "supabase",
     "supabase_list_tables": "supabase",
     "supabase_inspect_table": "supabase",
@@ -348,6 +443,7 @@ _TOOL_PROVIDER = {
     "supabase_list_triggers": "supabase",
     "supabase_list_indexes": "supabase",
     "supabase_readonly_query": "supabase",
+    "render_prepare_deploy": "render",
     "render_list_services": "render",
     "render_list_deploys": "render",
     "render_list_logs": "render",
@@ -394,6 +490,16 @@ class OriaPluginToolExecutor:
             definition
             for name, definition in _TOOL_DEFINITIONS.items()
             if _TOOL_PROVIDER[name] in enabled
+            and (
+                name not in {
+                    "github_prepare_branch_changes", "github_prepare_pull_request",
+                    "supabase_prepare_ddl", "render_prepare_deploy",
+                }
+                or write_action_requested(
+                    message,
+                    _TOOL_PROVIDER[name],
+                )
+            )
             and not (
                 name == "gmail_prepare_send"
                 and not (send_requested and gmail_send_allowed)
@@ -1251,7 +1357,43 @@ class OriaPluginToolExecutor:
             if not token:
                 raise plugins.PluginCredentialError("La connexion doit être renouvelée.")
 
-            if tool_name == "gmail_prepare_send":
+            if tool_name == "github_prepare_branch_changes":
+                proposal = plugin_actions.prepare_github_branch_changes_action(
+                    user_id=self.user_id, arguments=arguments
+                )
+                result = {
+                    "success": True, "action_prepared": True,
+                    "action_id": proposal["id"], "expires_at": proposal["expires_at"],
+                    "next_step": "Une proposition complète est visible dans ORIA. Attends la confirmation explicite avant toute écriture GitHub.",
+                }
+            elif tool_name == "github_prepare_pull_request":
+                proposal = plugin_actions.prepare_github_pull_request_action(
+                    user_id=self.user_id, arguments=arguments
+                )
+                result = {
+                    "success": True, "action_prepared": True,
+                    "action_id": proposal["id"], "expires_at": proposal["expires_at"],
+                    "next_step": "La Pull Request sera ouverte uniquement après confirmation explicite dans ORIA. Aucune fusion n'est effectuée.",
+                }
+            elif tool_name == "supabase_prepare_ddl":
+                proposal = plugin_actions.prepare_supabase_ddl_action(
+                    user_id=self.user_id, arguments=arguments
+                )
+                result = {
+                    "success": True, "action_prepared": True,
+                    "action_id": proposal["id"], "expires_at": proposal["expires_at"],
+                    "next_step": "La requête DDL est en attente. Elle ne sera exécutée qu'après confirmation explicite dans ORIA.",
+                }
+            elif tool_name == "render_prepare_deploy":
+                proposal = plugin_actions.prepare_render_deploy_action(
+                    user_id=self.user_id, arguments=arguments
+                )
+                result = {
+                    "success": True, "action_prepared": True,
+                    "action_id": proposal["id"], "expires_at": proposal["expires_at"],
+                    "next_step": "Le déploiement Render est en attente. Il ne démarrera qu'après confirmation explicite dans ORIA.",
+                }
+            elif tool_name == "gmail_prepare_send":
                 connection = plugins._connection_row(self.user_id, "google")
                 scopes = set(str(item) for item in ((connection or {}).get("scopes") or []))
                 if "https://www.googleapis.com/auth/gmail.send" not in scopes:
@@ -1326,7 +1468,7 @@ class OriaPluginToolExecutor:
             )
             self._audit_finish(audit_id, status="reauth_required", error_code="reauth_required")
             return {"success": False, "error": "La connexion a expiré ; reconnectez ce service dans ORIA Plugins."}
-        except (plugins.PluginCredentialError, ValueError) as exc:
+        except (plugins.PluginCredentialError, plugin_actions.PluginActionExecutionError, ValueError) as exc:
             self._audit_finish(
                 audit_id, status="error",
                 error_code=type(exc).__name__[:80],

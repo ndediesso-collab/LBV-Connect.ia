@@ -712,3 +712,37 @@ def test_gmail_send_request_without_scope_exposes_no_google_tools(monkeypatch):
     )
     executor = OriaPluginToolExecutor("user-1")
     assert executor.tools_for_message("Envoie un e-mail via Gmail à client@example.com.") == []
+
+
+def test_plugin_write_intent_detector_matches_the_three_new_confirmed_connectors():
+    assert plugin_tools_requested("Crée une nouvelle branche sur GitHub.") is True
+    assert plugin_tools_requested("Ouvre une Pull Request sur GitHub.") is True
+    assert plugin_tools_requested("Ajoute une colonne à ma base Supabase.") is True
+    assert plugin_tools_requested("Déploie mon service Render.") is True
+    assert plugin_tools_requested("Comment déployer un service Render ?") is False
+
+
+def test_write_action_tools_are_exposed_only_for_direct_provider_write_intent(monkeypatch):
+    monkeypatch.setattr(
+        plugins, "list_connections",
+        lambda user_id: [
+            {"provider": "github", "status": "connected", "scopes": []},
+            {"provider": "supabase", "status": "connected", "scopes": []},
+            {"provider": "render", "status": "connected", "scopes": []},
+        ],
+    )
+    executor = OriaPluginToolExecutor("user-1")
+    scenarios = [
+        ("Crée une nouvelle branche sur GitHub.", "github_prepare_branch_changes"),
+        ("Ouvre une Pull Request sur GitHub.", "github_prepare_pull_request"),
+        ("Ajoute une colonne à ma base Supabase.", "supabase_prepare_ddl"),
+        ("Déploie mon service Render.", "render_prepare_deploy"),
+    ]
+    for message, expected_tool in scenarios:
+        names = {tool["name"] for tool in executor.tools_for_message(message)}
+        assert expected_tool in names
+
+    educational = {tool["name"] for tool in executor.tools_for_message(
+        "Comment déployer un service Render ?"
+    )}
+    assert "render_prepare_deploy" not in educational

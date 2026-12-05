@@ -5,7 +5,7 @@ create table if not exists public.oria_plugin_pending_actions (
     id uuid primary key default gen_random_uuid(),
     user_id uuid not null references auth.users(id) on delete cascade,
     provider text not null check (provider in ('google', 'github', 'supabase', 'render')),
-    action_name text not null check (action_name = 'gmail.send_email'),
+    action_name text not null check (action_name in ('gmail.send_email', 'github.push_branch_changes', 'github.create_pull_request', 'supabase.execute_ddl', 'render.deploy_service')),
     payload_ciphertext text not null,
     status text not null default 'pending' check (
         status in ('pending', 'approved', 'executing', 'succeeded',
@@ -94,7 +94,7 @@ alter table public.oria_plugin_pending_actions
     drop constraint if exists oria_plugin_pending_actions_action_name_check;
 alter table public.oria_plugin_pending_actions
     add constraint oria_plugin_pending_actions_action_name_check
-    check (action_name = 'gmail.send_email');
+    check (action_name in ('gmail.send_email', 'github.push_branch_changes', 'github.create_pull_request', 'supabase.execute_ddl', 'render.deploy_service'));
 
 
 -- A single atomic transition both records explicit consent and claims execution.

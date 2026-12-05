@@ -37,6 +37,8 @@ const API_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ||
   "https://lbv-connect-api.onrender.com";
 const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
+const GITHUB_WRITE_SCOPE = "public_repo";
+const SUPABASE_DATABASE_WRITE_SCOPE = "database:write";
 
 const PROVIDERS: Array<{
   id: Provider;
@@ -58,7 +60,7 @@ const PROVIDERS: Array<{
     title: "GitHub",
     subtitle: "Développement",
     description:
-      "Connectez votre compte GitHub. L'accès aux dépôts privés sera accordé séparément, dépôt par dépôt, avec une GitHub App.",
+      "Connectez GitHub en lecture seule. Vous pouvez autoriser séparément l'écriture sur les dépôts publics ; chaque commit et chaque Pull Request nécessitent une confirmation.",
     icon: GitBranch,
   },
   {
@@ -66,7 +68,7 @@ const PROVIDERS: Array<{
     title: "Supabase",
     subtitle: "Base de données",
     description:
-      "Autorisez ORIA à consulter les projets Supabase inclus dans les permissions de votre application OAuth.",
+      "Autorisez ORIA à consulter les projets Supabase. Database: Write peut être activé séparément pour des changements de structure SQL non destructifs, toujours confirmés.",
     icon: ShieldCheck,
   },
   {
@@ -74,7 +76,7 @@ const PROVIDERS: Array<{
     title: "Render",
     subtitle: "Hébergement",
     description:
-      "Ajoutez une clé API Render limitée à votre espace de travail. La première version utilise uniquement les accès de consultation.",
+      "Ajoutez une clé API Render limitée à votre workspace. Les déploiements manuels peuvent être activés séparément avec le droit Deploys: Write et restent soumis à confirmation.",
     icon: PlugZap,
   },
 ];
@@ -91,6 +93,7 @@ export default function OriaPluginsSettingsPage() {
   const [loading, setLoading] = useState(true);
   const [busyProvider, setBusyProvider] = useState<Provider | null>(null);
   const [renderKey, setRenderKey] = useState("");
+  const [renderDeployEnabled, setRenderDeployEnabled] = useState(false);
   const [showRenderForm, setShowRenderForm] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -271,6 +274,38 @@ export default function OriaPluginsSettingsPage() {
     }
   }
 
+  async function upgradeGithubWrite() {
+    setBusyProvider("github");
+    setError("");
+    setSuccess("");
+    try {
+      const result = await request<ApiResponse<{ authorization_url: string }>>(
+        "/github/write-scope/start",
+        { method: "POST" },
+      );
+      window.location.assign(result.authorization_url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.connectFailed);
+      setBusyProvider(null);
+    }
+  }
+
+  async function upgradeSupabaseWrite() {
+    setBusyProvider("supabase");
+    setError("");
+    setSuccess("");
+    try {
+      const result = await request<ApiResponse<{ authorization_url: string }>>(
+        "/supabase/write-scope/start",
+        { method: "POST" },
+      );
+      window.location.assign(result.authorization_url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.connectFailed);
+      setBusyProvider(null);
+    }
+  }
+
   async function saveRenderKey() {
     if (!renderKey.trim()) return;
     setBusyProvider("render");
@@ -280,7 +315,7 @@ export default function OriaPluginsSettingsPage() {
         "/render/connect",
         {
           method: "POST",
-          body: JSON.stringify({ api_key: renderKey.trim() }),
+          body: JSON.stringify({ api_key: renderKey.trim(), allow_deploys: renderDeployEnabled }),
         },
       );
       setRenderKey("");
@@ -393,6 +428,12 @@ export default function OriaPluginsSettingsPage() {
               const busy = busyProvider === provider.id;
               const gmailSendAllowed = connection?.provider === "google" &&
                 connection.scopes?.includes(GMAIL_SEND_SCOPE) === true;
+              const githubWriteAllowed = connection?.provider === "github" &&
+                connection.scopes?.includes(GITHUB_WRITE_SCOPE) === true;
+              const supabaseWriteAllowed = connection?.provider === "supabase" &&
+                connection.scopes?.includes(SUPABASE_DATABASE_WRITE_SCOPE) === true;
+              const renderDeployAllowed = connection?.provider === "render" &&
+                connection.scopes?.includes("deploys:run") === true;
               const Icon = provider.icon;
 
               return (
@@ -431,6 +472,19 @@ export default function OriaPluginsSettingsPage() {
                           {gmailSendAllowed ? t.sendAllowed : t.sendPermissionInfo}
                         </p>
                       ) : null}
+                      {provider.id === "github" && connected ? (
+                        <p className="mt-2 text-xs leading-5 text-muted">
+                          {githubWriteAllowed ? t.githubWriteAllowed : t.githubWriteInfo}
+                        </p>
+                      ) : null}
+                      {provider.id === "supabase" && connected ? (
+                        <p className="mt-2 text-xs leading-5 text-muted">
+                          {supabaseWriteAllowed ? t.supabaseWriteAllowed : t.supabaseWriteInfo}
+                        </p>
+                      ) : null}
+                      {provider.id === "render" && connected && renderDeployAllowed ? (
+                        <p className="mt-2 text-xs leading-5 text-muted">{t.renderDeployAllowed}</p>
+                      ) : null}
                     </div>
                   </div>
 
@@ -448,6 +502,18 @@ export default function OriaPluginsSettingsPage() {
                         placeholder={t.keyPlaceholder}
                         className="h-11 w-full rounded-xl border border-border bg-background px-3.5 text-sm outline-none focus:border-border-strong"
                       />
+                      <label className="mt-3 flex items-start gap-2 text-xs leading-5 text-muted-strong">
+                        <input
+                          type="checkbox"
+                          checked={renderDeployEnabled}
+                          onChange={(event) => setRenderDeployEnabled(event.target.checked)}
+                          className="mt-1"
+                        />
+                        <span>
+                          <span className="block font-medium text-foreground">{t.renderDeploy}</span>
+                          <span>{t.renderDeployInfo}</span>
+                        </span>
+                      </label>
                       <div className="mt-3 flex flex-wrap gap-2">
                         <button
                           type="button"
@@ -499,6 +565,28 @@ export default function OriaPluginsSettingsPage() {
                             {t.authorizeSend}
                           </button>
                         ) : null}
+                        {provider.id === "github" && !githubWriteAllowed ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void upgradeGithubWrite()}
+                            className="inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-40"
+                          >
+                            {busy ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />}
+                            {t.authorizeGithubWrite}
+                          </button>
+                        ) : null}
+                        {provider.id === "supabase" && !supabaseWriteAllowed ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void upgradeSupabaseWrite()}
+                            className="inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-40"
+                          >
+                            {busy ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />}
+                            {t.authorizeSupabaseWrite}
+                          </button>
+                        ) : null}
                         <button
                           type="button"
                           disabled={busy}
@@ -509,7 +597,10 @@ export default function OriaPluginsSettingsPage() {
                           {busy ? t.testing : t.test}
                         </button>
                         {provider.id === "render" ? (
-                          <button type="button" onClick={() => setShowRenderForm(true)} className="rounded-xl border border-border px-4 py-2.5 text-xs">
+                          <button type="button" onClick={() => {
+                            setRenderDeployEnabled(renderDeployAllowed);
+                            setShowRenderForm(true);
+                          }} className="rounded-xl border border-border px-4 py-2.5 text-xs">
                             {t.reconnect}
                           </button>
                         ) : null}

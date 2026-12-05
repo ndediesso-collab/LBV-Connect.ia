@@ -46,9 +46,18 @@ const PROVIDERS: Record<Provider, { fr: string; en: string; icon: typeof Mail }>
 
 const ACTION_LABELS: Record<string, { fr: string; en: string }> = {
   "gmail.send_email": { fr: "Envoyer un e-mail", en: "Send an email" },
-  "github.create_issue": { fr: "Créer une issue", en: "Create an issue" },
-  "supabase.write_query": { fr: "Modifier des données", en: "Write database data" },
-  "render.deploy": { fr: "Lancer un déploiement", en: "Start a deployment" },
+  "github.push_branch_changes": { fr: "Publier des modifications GitHub", en: "Publish GitHub changes" },
+  "github.create_pull_request": { fr: "Ouvrir une Pull Request", en: "Open a pull request" },
+  "supabase.execute_ddl": { fr: "Modifier la structure Supabase", en: "Change Supabase schema" },
+  "render.deploy_service": { fr: "Déployer un service Render", en: "Deploy a Render service" },
+};
+
+const ACTION_CONFIRM_LABELS: Record<string, { fr: string; en: string }> = {
+  "gmail.send_email": { fr: "Confirmer et envoyer", en: "Confirm and send" },
+  "github.push_branch_changes": { fr: "Confirmer et publier", en: "Confirm and publish" },
+  "github.create_pull_request": { fr: "Confirmer et ouvrir la Pull Request", en: "Confirm and open pull request" },
+  "supabase.execute_ddl": { fr: "Confirmer l'exécution SQL", en: "Confirm SQL execution" },
+  "render.deploy_service": { fr: "Confirmer le déploiement", en: "Confirm deployment" },
 };
 
 const FIELD_LABELS: Record<string, { fr: string; en: string }> = {
@@ -65,9 +74,19 @@ const FIELD_LABELS: Record<string, { fr: string; en: string }> = {
   project: { fr: "Projet", en: "Project" },
   project_ref: { fr: "Référence du projet", en: "Project reference" },
   service: { fr: "Service", en: "Service" },
+  service_id: { fr: "Identifiant du service", en: "Service ID" },
   environment: { fr: "Environnement", en: "Environment" },
   branch: { fr: "Branche", en: "Branch" },
-  query: { fr: "Requête", en: "Query" },
+  base_branch: { fr: "Branche cible", en: "Base branch" },
+  new_branch: { fr: "Nouvelle branche", en: "New branch" },
+  head_branch: { fr: "Branche source", en: "Head branch" },
+  commit_id: { fr: "Commit à déployer", en: "Commit to deploy" },
+  commit_sha: { fr: "Commit", en: "Commit" },
+  commit_message: { fr: "Message du commit", en: "Commit message" },
+  pull_request_title: { fr: "Titre de la Pull Request", en: "Pull request title" },
+  operation: { fr: "Opération", en: "Operation" },
+  files: { fr: "Fichiers et contenus", en: "Files and contents" },
+  query: { fr: "Requête SQL", en: "SQL query" },
   description: { fr: "Description", en: "Description" },
 };
 
@@ -193,16 +212,36 @@ export default function OriaPluginActionApprovals({
       const result = await request<ApiPayload<{
         action: PendingAction;
         execution: string;
-        result?: { provider_message_id?: string };
+        result?: {
+          provider_message_id?: string;
+          branch?: string;
+          commit_sha?: string;
+          files_count?: number;
+          pull_request_number?: number;
+          url?: string;
+          project_ref?: string;
+          operation?: string;
+          service_id?: string;
+          deploy_id?: string;
+          status?: string;
+        };
       }>>(
         `/plugins/actions/${encodeURIComponent(action.id)}/confirm`,
         { method: "POST" },
       );
       setActions((current) => current.filter((item) => item.id !== action.id));
-      const providerMessageId = result.result?.provider_message_id;
-      setNotice(language === "fr"
-        ? `E-mail envoyé via Gmail.${providerMessageId ? ` Référence : ${providerMessageId}` : ""}`
-        : `Email sent through Gmail.${providerMessageId ? ` Reference: ${providerMessageId}` : ""}`);
+      const execution = result.result || {};
+      const reference = execution.url || execution.commit_sha || execution.deploy_id || "";
+      const noticeByAction: Record<string, { fr: string; en: string }> = {
+        "gmail.send_email": { fr: "E-mail envoyé via Gmail.", en: "Email sent through Gmail." },
+        "github.push_branch_changes": { fr: `Branche GitHub ${execution.branch || ""} créée avec ${execution.files_count || 0} fichier(s).`, en: `GitHub branch ${execution.branch || ""} created with ${execution.files_count || 0} file(s).` },
+        "github.create_pull_request": { fr: `Pull Request #${execution.pull_request_number || ""} ouverte.`, en: `Pull request #${execution.pull_request_number || ""} opened.` },
+        "supabase.execute_ddl": { fr: "Modification de structure Supabase exécutée.", en: "Supabase schema change executed." },
+        "render.deploy_service": { fr: `Déploiement Render lancé : ${execution.deploy_id || ""}.`, en: `Render deployment started: ${execution.deploy_id || ""}.` },
+      };
+      const defaultNotice = language === "fr" ? "Action exécutée." : "Action executed.";
+      const actionNotice = noticeByAction[action.action_name]?.[language] || defaultNotice;
+      setNotice(reference ? `${actionNotice} ${reference}` : actionNotice);
     } catch (error) {
       setFault(error instanceof Error ? error.message : (language === "fr" ? "Confirmation impossible." : "Unable to confirm."));
       await loadActions(true);
@@ -244,7 +283,7 @@ export default function OriaPluginActionApprovals({
         executing: "Envoi en cours",
         uncertain: "Résultat à vérifier",
         expires: "Expire le",
-        confirm: "Confirmer et envoyer",
+        confirm: "Confirmer",
         cancel: "Annuler",
         refresh: "Actualiser",
         secureNote: "Vérifie chaque détail. L’envoi ne se déclenche qu’après ton clic sur « Confirmer et envoyer ».",
@@ -260,7 +299,7 @@ export default function OriaPluginActionApprovals({
         executing: "Sending",
         uncertain: "Outcome needs review",
         expires: "Expires",
-        confirm: "Confirm and send",
+        confirm: "Confirm",
         cancel: "Cancel",
         refresh: "Refresh",
         secureNote: "Review every detail. Sending starts only after you click “Confirm and send”.",
@@ -386,7 +425,7 @@ export default function OriaPluginActionApprovals({
                         className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-xs font-semibold text-accent-foreground transition hover:opacity-90 disabled:opacity-50"
                       >
                         {busy ? <RefreshCw size={14} className="animate-spin" /> : <Check size={14} />}
-                        {copy.confirm}
+                        {ACTION_CONFIRM_LABELS[action.action_name]?.[language] || copy.confirm}
                       </button>
                       <button
                         type="button"

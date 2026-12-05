@@ -38,6 +38,7 @@ OAuthProvider = Literal["google", "github", "supabase"]
 
 class RenderConnectionPayload(BaseModel):
     api_key: str = Field(min_length=20, max_length=4096)
+    allow_deploys: bool = False
 
 
 def _user_id(
@@ -64,6 +65,38 @@ def _raise_plugin_error(exc: Exception) -> None:
         status_code=503,
         detail="Le service de connexion ORIA Plugins est momentanément indisponible.",
     ) from exc
+
+
+@router.post("/github/write-scope/start")
+def start_github_write_scope_upgrade(
+    user_id: str | None = Header(default=None, alias="user-id"),
+    authorization: str | None = Header(default=None, alias="authorization"),
+):
+    uid = _user_id(user_id, authorization)
+    try:
+        authorization_url = create_oauth_authorization_url(
+            user_id=uid, provider="github",
+            purpose="github_public_repo_write_upgrade",
+        )
+        return {"success": True, "authorization_url": authorization_url}
+    except Exception as exc:
+        _raise_plugin_error(exc)
+
+
+@router.post("/supabase/write-scope/start")
+def start_supabase_database_write_scope_upgrade(
+    user_id: str | None = Header(default=None, alias="user-id"),
+    authorization: str | None = Header(default=None, alias="authorization"),
+):
+    uid = _user_id(user_id, authorization)
+    try:
+        authorization_url = create_oauth_authorization_url(
+            user_id=uid, provider="supabase",
+            purpose="supabase_database_write_upgrade",
+        )
+        return {"success": True, "authorization_url": authorization_url}
+    except Exception as exc:
+        _raise_plugin_error(exc)
 
 
 @router.post("/google/send-scope/start")
@@ -175,7 +208,7 @@ def connect_render_plugin(
 ):
     uid = _user_id(user_id, authorization)
     try:
-        connect_render(user_id=uid, api_key=payload.api_key)
+        connect_render(user_id=uid, api_key=payload.api_key, allow_deploys=payload.allow_deploys)
         return {
             "success": True,
             "connection": {

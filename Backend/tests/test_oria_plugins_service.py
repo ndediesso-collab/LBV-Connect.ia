@@ -425,3 +425,156 @@ def test_google_callback_rejects_send_upgrade_when_user_did_not_grant_scope(monk
 
     with pytest.raises(service.PluginCredentialError, match="n'a pas été accordée"):
         service.complete_oauth_callback(provider="google", code="oauth-code", state="oauth-state")
+
+
+def test_github_write_scope_upgrade_requests_public_repo_not_private_repo(monkeypatch):
+    from urllib.parse import parse_qs, urlparse
+    from app.services import oria_plugins_service as service
+
+    monkeypatch.setattr(
+        service, "_provider_config",
+        lambda provider: {
+            "client_id": "client-id",
+            "client_secret": "client-secret",
+            "redirect_uri": "https://api.example.com/plugins/oauth/github/callback",
+        },
+    )
+    captured = {}
+    monkeypatch.setattr(
+        service, "_oauth_state_insert",
+        lambda **kwargs: captured.update(kwargs),
+    )
+    monkeypatch.setattr(
+        service, "_connection_row",
+        lambda user_id, provider: {"status": "connected", "scopes": ["read:user", "user:email"]},
+    )
+
+    url = service.create_oauth_authorization_url(
+        user_id="user-1",
+        provider="github",
+        purpose="github_public_repo_write_upgrade",
+    )
+    scopes = parse_qs(urlparse(url).query)["scope"][0].split()
+
+    assert "public_repo" in scopes
+    assert "repo" not in scopes
+    assert captured["purpose"] == "github_public_repo_write_upgrade"
+
+
+def test_supabase_database_write_upgrade_requires_existing_connection_and_uses_pkce(monkeypatch):
+    from urllib.parse import parse_qs, urlparse
+    from app.services import oria_plugins_service as service
+
+    monkeypatch.setattr(
+        service, "_provider_config",
+        lambda provider: {
+            "client_id": "client-id",
+            "client_secret": "client-secret",
+            "redirect_uri": "https://api.example.com/plugins/oauth/supabase/callback",
+        },
+    )
+    captured = {}
+    monkeypatch.setattr(
+        service, "_oauth_state_insert",
+        lambda **kwargs: captured.update(kwargs),
+    )
+    monkeypatch.setattr(
+        service, "_connection_row",
+        lambda user_id, provider: {"status": "connected", "scopes": ["database:read"]},
+    )
+
+    url = service.create_oauth_authorization_url(
+        user_id="user-1",
+        provider="supabase",
+        purpose="supabase_database_write_upgrade",
+    )
+    params = parse_qs(urlparse(url).query)
+
+    assert url.startswith("https://api.supabase.com/v1/oauth/authorize?")
+    assert params["code_challenge_method"] == ["S256"]
+    assert captured["purpose"] == "supabase_database_write_upgrade"
+
+
+def test_supabase_callback_records_explicit_database_write_opt_in_without_scope_field(monkeypatch):
+    from app.services import oria_plugins_service as service
+
+    monkeypatch.setattr(
+        service, "_consume_oauth_state",
+        lambda **kwargs: ("user-1", {
+            "purpose": "supabase_database_write_upgrade",
+            "code_verifier": "verifier",
+        }),
+    )
+    monkeypatch.setattr(
+        service, "_connection_row",
+        lambda user_id, provider: {
+            "id": "connection-1", "user_id": user_id, "provider": provider,
+            "status": "connected", "scopes": ["database:read"],
+            "credential_ciphertext": "ciphertext",
+        },
+    )
+    monkeypatch.setattr(service, "_decrypt_json", lambda *args, **kwargs: {"refresh_token": "refresh"})
+    monkeypatch.setattr(
+        service, "_post_oauth_token",
+        lambda *args, **kwargs: {"access_token": "access", "expires_in": 3600},
+    )
+    monkeypatch.setattr(
+        service, "_provider_identity",
+        lambda *args, **kwargs: (
+            "supabase-platform", "Compte Supabase", [],
+            {"project_count": 1, "project_refs": ["abcdefghijklmnopqrst"]},
+        ),
+    )
+    saved = {}
+    monkeypatch.setattr(service, "_save_connection", lambda **kwargs: saved.update(kwargs))
+
+    result = service.complete_oauth_callback(
+        provider="supabase", code="oauth-code", state="oauth-state"
+    )
+
+    assert result == "user-1"
+    assert "database:write" in saved["scopes"]
+    assert saved["metadata"]["project_refs"] == ["abcdefghijklmnopqrst"]
+    assert saved["metadata"]["project_access"] == "selected"
+
+
+def test_github_callback_persists_incremental_public_repo_scope(monkeypatch):
+    from app.services import oria_plugins_service as service
+
+    monkeypatch.setattr(
+        service, "_consume_oauth_state",
+        lambda **kwargs: ("user-1", {
+            "purpose": "github_public_repo_write_upgrade",
+        }),
+    )
+    monkeypatch.setattr(
+        service, "_connection_row",
+        lambda user_id, provider: {
+            "id": "connection-1", "user_id": user_id, "provider": provider,
+            "status": "connected", "scopes": ["read:user", "user:email"],
+            "credential_ciphertext": "ciphertext",
+        },
+    )
+    monkeypatch.setattr(service, "_decrypt_json", lambda *args, **kwargs: {"access_token": "old"})
+    monkeypatch.setattr(
+        service, "_post_oauth_token",
+        lambda *args, **kwargs: {
+            "access_token": "new",
+            "scope": "read:user, user:email, public_repo",
+        },
+    )
+    monkeypatch.setattr(
+        service, "_provider_identity",
+        lambda *args, **kwargs: (
+            "123", "github-user", ["read:user", "user:email"], {"login": "github-user"}
+        ),
+    )
+    saved = {}
+    monkeypatch.setattr(service, "_save_connection", lambda **kwargs: saved.update(kwargs))
+
+    service.complete_oauth_callback(
+        provider="github", code="oauth-code", state="oauth-state"
+    )
+
+    assert "public_repo" in saved["scopes"]
+    assert "repo" not in saved["scopes"]

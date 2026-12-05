@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -216,14 +217,25 @@ def create_oauth_authorization_url(
 ) -> str:
     if provider not in OAUTH_PROVIDERS:
         raise ValueError("Fournisseur OAuth non pris en charge.")
-    if purpose not in {None, "gmail_send_scope_upgrade"}:
+    allowed_purposes = {
+        None,
+        "gmail_send_scope_upgrade",
+        "github_public_repo_write_upgrade",
+        "supabase_database_write_upgrade",
+    }
+    if purpose not in allowed_purposes:
         raise ValueError("Finalité d'autorisation ORIA Plugins non prise en charge.")
-    if purpose is not None and provider != "google":
-        raise ValueError("Cette autorisation complémentaire est réservée à Gmail.")
-    if purpose == "gmail_send_scope_upgrade":
-        connection = _connection_row(str(user_id), "google")
+    expected_provider = {
+        "gmail_send_scope_upgrade": "google",
+        "github_public_repo_write_upgrade": "github",
+        "supabase_database_write_upgrade": "supabase",
+    }.get(purpose)
+    if expected_provider and provider != expected_provider:
+        raise ValueError("Cette autorisation complémentaire ne correspond pas au fournisseur.")
+    if purpose:
+        connection = _connection_row(str(user_id), provider)
         if not connection or connection.get("status") != "connected":
-            raise PluginCredentialError("Connecte d'abord Gmail avant d'activer l'envoi.")
+            raise PluginCredentialError("Connecte d'abord ce fournisseur avant d'étendre ses permissions.")
 
     config = _provider_config(provider)
     state = secrets.token_urlsafe(32)
@@ -258,10 +270,15 @@ def create_oauth_authorization_url(
         return "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params)
 
     if provider == "github":
+        requested_scopes = ["read:user", "user:email"]
+        if purpose == "github_public_repo_write_upgrade":
+            # Separate opt-in: public_repo grants write access to public repos only.
+            # Private repositories still require a narrowly installed GitHub App.
+            requested_scopes.append("public_repo")
         params = {
             "client_id": config["client_id"],
             "redirect_uri": config["redirect_uri"],
-            "scope": "read:user user:email",
+            "scope": " ".join(requested_scopes),
             "state": state,
         }
         return "https://github.com/login/oauth/authorize?" + urlencode(params)
@@ -441,7 +458,8 @@ def _provider_identity(
         )
         project_list = projects if isinstance(projects, list) else []
         return "supabase-platform", "Compte Supabase", [], {
-            "project_count": len(project_list)
+            "project_count": len(project_list),
+            "project_refs": [str(item.get("id") or item.get("ref")) for item in project_list if isinstance(item, dict) and re.fullmatch(r"[a-z0-9]{10,30}", str(item.get("id") or item.get("ref") or ""))]
         }
 
     raise ValueError("Fournisseur non pris en charge.")
@@ -524,9 +542,14 @@ def complete_oauth_callback(
         user_id, state_payload = _consume_oauth_state(state=state, provider=provider)
 
         purpose = state_payload.get("purpose")
-        if purpose not in {None, "gmail_send_scope_upgrade"}:
+        purpose_provider = {
+            "gmail_send_scope_upgrade": "google",
+            "github_public_repo_write_upgrade": "github",
+            "supabase_database_write_upgrade": "supabase",
+        }
+        if purpose not in {None, *purpose_provider.keys()}:
             raise PluginCredentialError("Finalité d'autorisation invalide.")
-        if purpose == "gmail_send_scope_upgrade" and provider != "google":
+        if purpose and purpose_provider[purpose] != provider:
             raise PluginCredentialError("Finalité d'autorisation incohérente.")
 
         stage = "validate_pkce"
@@ -536,10 +559,8 @@ def complete_oauth_callback(
 
         stage = "read_existing_connection"
         previous = _connection_row(user_id, provider)
-        if purpose == "gmail_send_scope_upgrade" and (
-            not previous or previous.get("status") != "connected"
-        ):
-            raise PluginCredentialError("La connexion Gmail doit être rétablie avant l'extension.")
+        if purpose and (not previous or previous.get("status") != "connected"):
+            raise PluginCredentialError("La connexion doit être rétablie avant l'extension des permissions.")
 
         previous_credentials: dict[str, Any] = {}
         if previous:
@@ -561,17 +582,50 @@ def complete_oauth_callback(
             provider, str(token["access_token"])
         )
         if provider == "google":
-            granted_scopes = set(str(token.get("scope") or "").split())
+            granted_scopes = {item for item in re.split(r"[,\s]+", str(token.get("scope") or "")) if item}
             if not granted_scopes:
                 granted_scopes = set(scopes) | set((previous or {}).get("scopes") or [])
             if purpose == "gmail_send_scope_upgrade":
                 if "https://www.googleapis.com/auth/gmail.send" not in granted_scopes:
                     raise PluginCredentialError("L'autorisation Gmail d'envoi n'a pas été accordée.")
-            # Keep the user's existing grants and add only scopes actually
-            # returned by Google for this new token. The requested send scope
-            # is verified above before it can be persisted.
-            granted_scopes |= set((previous or {}).get("scopes") or [])
+            # Preserve previously granted Google scopes only if the token response
+            # does not expose a scope field; otherwise trust the provider response.
+            if not token.get("scope"):
+                granted_scopes |= set((previous or {}).get("scopes") or [])
             scopes = sorted(granted_scopes)
+
+        elif provider == "github":
+            granted_scopes = {item for item in re.split(r"[,\s]+", str(token.get("scope") or "")) if item}
+            if purpose == "github_public_repo_write_upgrade" and "public_repo" not in granted_scopes:
+                raise PluginCredentialError("GitHub n'a pas accordé la permission public_repo.")
+            scopes = sorted(granted_scopes or set(scopes))
+
+        elif provider == "supabase":
+            # Supabase OAuth token exchange does not expose a scope field.
+            # This record comes from the user-initiated permission upgrade; the
+            # Management API enforces Database: Write when the SQL action runs.
+            granted_scopes = set((previous or {}).get("scopes") or [])
+            if token.get("scope"):
+                granted_scopes.update(str(token.get("scope") or "").split())
+            if purpose == "supabase_database_write_upgrade":
+                granted_scopes.add("database:write")
+            scopes = sorted(granted_scopes)
+            project_refs = token.get("project_refs")
+            if project_refs is None and isinstance(metadata.get("project_refs"), list):
+                project_refs = metadata["project_refs"]
+            if project_refs is not None:
+                if not isinstance(project_refs, list) or any(
+                    not isinstance(item, str) or re.fullmatch(r"[a-z0-9]{10,30}", item) is None
+                    for item in project_refs
+                ):
+                    raise PluginCredentialError("La liste des projets Supabase autorisés est invalide.")
+                metadata = {
+                    **metadata,
+                    "project_refs": sorted(set(project_refs)),
+                    "project_access": "selected",
+                }
+            else:
+                metadata = {**metadata, "project_refs": None, "project_access": "all"}
 
         stage = "persist_encrypted_connection"
         credentials = {
@@ -690,7 +744,7 @@ def list_connections(*, user_id: str) -> list[dict[str, Any]]:
                 "created_at": row.get("created_at"),
                 "metadata": {
                     key: metadata[key]
-                    for key in ("email", "login", "project_count")
+                    for key in ("email", "login", "project_count", "project_refs", "project_access")
                     if key in metadata
                 },
             }
@@ -734,7 +788,7 @@ def _probe_provider(provider: str, credentials: dict[str, Any]) -> dict[str, Any
     }
 
 
-def connect_render(*, user_id: str, api_key: str) -> None:
+def connect_render(*, user_id: str, api_key: str, allow_deploys: bool = False) -> None:
     key = api_key.strip()
     if len(key) < 20 or len(key) > 4096:
         raise PluginCredentialError("La clé API Render semble invalide.")
@@ -745,8 +799,8 @@ def connect_render(*, user_id: str, api_key: str) -> None:
         provider_account_id="render-api-key",
         account_label=str(probe["account_label"]),
         credentials={"access_token": key, "expires_at": None},
-        scopes=["workspace:read"],
-        metadata=probe["metadata"],
+        scopes=["workspace:read", *(["deploys:run"] if allow_deploys else [])],
+        metadata={**probe["metadata"], "deploys_enabled": bool(allow_deploys)},
     )
 
 
@@ -763,9 +817,9 @@ def test_connection(*, user_id: str, provider: str) -> dict[str, Any]:
 
     if provider != "render":
         verified_scopes = set(probe.get("scopes") or [])
-        if provider == "google":
-            # Identity probing confirms the base profile, not every incremental
-            # Gmail grant. Preserve stored grants; the send API verifies them at use.
+        if provider in {"google", "github", "supabase"}:
+            # Identity probes do not report every previously granted scope. Preserve
+            # the explicit grant record; each write endpoint enforces it again at use.
             verified_scopes |= set(row.get("scopes") or [])
         _save_connection(
             user_id=user_id,

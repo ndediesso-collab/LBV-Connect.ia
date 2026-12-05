@@ -17,9 +17,11 @@ on:
       - "Backend/app/route/oria_plugins.py"
       - "Backend/app/services/oria_plugin_actions_service.py"
       - "Backend/tests/test_oria_plugin_action_approvals.py"
+      - "Backend/tests/test_oria_plugin_write_actions.py"
       - "Backend/oria_plugin_action_approvals_v1.sql"
       - "Backend/app/main.py"
       - "Backend/tests/test_oria_plugins_service.py"
+      - "Backend/tests/test_oria_plugin_write_actions.py"
       - "Backend/requirements.txt"
       - "Backend/oria_plugins_v1.sql"
       - "Frontend/app/settings/page.tsx"
@@ -74,7 +76,7 @@ jobs:
       - name: Compile plugin backend
         run: python -m py_compile app/services/oria_plugins_service.py app/services/oria_plugin_actions_service.py app/services/oria_plugin_tools.py app/services/openai_service.py app/services/openrouter_chat_service.py app/route/oria_plugins.py app/route/ai.py app/main.py
       - name: Test encrypted credential and OAuth policies
-        run: python -m pytest -q tests/test_oria_plugins_service.py tests/test_oria_plugin_tools.py tests/test_oria_plugin_openrouter.py tests/test_oria_plugin_action_approvals.py
+        run: python -m pytest -q tests/test_oria_plugins_service.py tests/test_oria_plugin_tools.py tests/test_oria_plugin_openrouter.py tests/test_oria_plugin_action_approvals.py tests/test_oria_plugin_write_actions.py
 
   frontend:
     runs-on: ubuntu-latest

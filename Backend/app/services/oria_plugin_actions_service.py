@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import formataddr, getaddresses
 from typing import Any
+from urllib.parse import quote as url_quote
 from uuid import UUID, uuid4
 
 import httpx
@@ -29,6 +30,10 @@ _EMAIL_ADDRESS = re.compile(r"^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$")
 
 ACTION_PROVIDER_ALLOWLIST = {
     "gmail.send_email": "google",
+    "github.push_branch_changes": "github",
+    "github.create_pull_request": "github",
+    "supabase.execute_ddl": "supabase",
+    "render.deploy_service": "render",
 }
 
 
@@ -183,8 +188,627 @@ def _send_action_audit_finish(audit_id: str, *, status: str, error_code: str | N
         pass
 
 
+
+
+GITHUB_API = "https://api.github.com"
+SUPABASE_API = "https://api.supabase.com/v1"
+RENDER_API = "https://api.render.com/v1"
+GITHUB_WRITE_SCOPE = "public_repo"
+SUPABASE_DATABASE_WRITE_SCOPE = "database:write"
+RENDER_DEPLOY_WRITE_SCOPE = "deploys:run"
+
+
+def _connected_action_token(
+    *, user_id: str, provider: str, required_scope: str | None = None
+) -> tuple[dict[str, Any], str]:
+    connection = credentials._connection_row(str(user_id), provider)
+    if not connection or connection.get("status") != "connected":
+        raise PluginActionExecutionError(
+            f"La connexion {provider} doit être rétablie avant cette action."
+        )
+    scopes = {str(item) for item in (connection.get("scopes") or [])}
+    if required_scope and required_scope not in scopes:
+        raise PluginActionExecutionError(
+            f"La permission {required_scope} n'est pas activée dans Paramètres > Plugins."
+        )
+    saved = credentials._decode_connection(connection)
+    saved = credentials._refresh_if_needed(connection, saved)
+    token = str(saved.get("access_token") or "")
+    if not token:
+        raise PluginActionExecutionError("La connexion doit être renouvelée.")
+    return connection, token
+
+
+def _validate_repo(value: Any) -> tuple[str, str, str]:
+    if not isinstance(value, str) or len(value) > 120:
+        raise ValueError("Le dépôt GitHub doit être au format propriétaire/nom.")
+    parts = value.strip().split("/")
+    if len(parts) != 2 or any(
+        re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", part) is None for part in parts
+    ):
+        raise ValueError("Le dépôt GitHub doit être au format propriétaire/nom.")
+    return parts[0], parts[1], f"{parts[0]}/{parts[1]}"
+
+
+def _validate_git_branch(value: Any, *, new_branch: bool = False) -> str:
+    if (
+        not isinstance(value, str)
+        or len(value) > 180
+        or not value
+        or value.startswith("/")
+        or value.endswith("/")
+        or "//" in value
+        or ".." in value
+        or "@{" in value
+        or any(char.isspace() or ord(char) < 32 for char in value)
+        or re.fullmatch(r"[A-Za-z0-9._/-]+", value) is None
+    ):
+        raise ValueError("Le nom de branche GitHub est invalide.")
+    if new_branch and (
+        value.lower() in {"main", "master", "production", "prod"}
+        or not value.startswith("oria/")
+    ):
+        raise ValueError("Les modifications doivent être publiées sur une branche dédiée commençant par oria/ ; main et production sont interdits.")
+    return value
+
+
+def _safe_github_file_path(value: Any) -> str:
+    if (
+        not isinstance(value, str)
+        or not value
+        or len(value) > 500
+        or value.startswith("/")
+        or "\\" in value
+        or any(part in {"", ".", ".."} for part in value.split("/"))
+        or re.fullmatch(r"[A-Za-z0-9_.@+-]+(?:/[A-Za-z0-9_.@+-]+)*", value) is None
+    ):
+        raise ValueError("Un chemin de fichier GitHub est invalide.")
+    blocked = {
+        ".env", ".env.local", ".env.production", ".env.development",
+        "id_rsa", "id_ed25519", "credentials.json", "service-account.json",
+        ".npmrc", ".pypirc", "known_hosts",
+    }
+    parts = [part.lower() for part in value.split("/")]
+    if any(
+        part in blocked or part.startswith(".env.")
+        or part.endswith((".pem", ".key", ".p12", ".pfx", ".jks"))
+        for part in parts
+    ):
+        raise ValueError("Les fichiers contenant des secrets ou des clés ne peuvent pas être modifiés via ORIA Plugins.")
+    return value
+
+
+def prepare_github_branch_changes_action(
+    *, user_id: str, arguments: dict[str, Any]
+) -> dict[str, Any]:
+    if not isinstance(arguments, dict):
+        raise ValueError("Les modifications GitHub sont invalides.")
+    _connected_action_token(
+        user_id=user_id, provider="github", required_scope=GITHUB_WRITE_SCOPE
+    )
+    owner, repo, full_name = _validate_repo(arguments.get("repository"))
+    base_branch = _validate_git_branch(arguments.get("base_branch"))
+    branch = _validate_git_branch(arguments.get("new_branch"), new_branch=True)
+    message = arguments.get("commit_message")
+    if not isinstance(message, str) or not message.strip() or len(message) > 200:
+        raise ValueError("Le message de commit doit contenir entre 1 et 200 caractères.")
+    files = arguments.get("files")
+    if not isinstance(files, list) or not 1 <= len(files) <= 15:
+        raise ValueError("Une action GitHub doit contenir entre 1 et 15 fichiers.")
+    normalized_files = []
+    seen_paths = set()
+    total_bytes = 0
+    for item in files:
+        if not isinstance(item, dict):
+            raise ValueError("Chaque fichier doit contenir un chemin et un contenu.")
+        path = _safe_github_file_path(item.get("path"))
+        content = item.get("content")
+        if not isinstance(content, str) or "\x00" in content:
+            raise ValueError(f"Le contenu du fichier {path} est invalide.")
+        encoded_size = len(content.encode("utf-8"))
+        total_bytes += encoded_size
+        if encoded_size > 12_000 or total_bytes > 20_000:
+            raise ValueError("La modification dépasse la limite de 20 Ko de contenu total.")
+        if path in seen_paths:
+            raise ValueError("Un même fichier ne peut pas apparaître deux fois dans une modification.")
+        seen_paths.add(path)
+        normalized_files.append({"path": path, "content": content})
+    normalized = {
+        "repository": full_name,
+        "base_branch": base_branch,
+        "new_branch": branch,
+        "commit_message": message.strip(),
+        "files": normalized_files,
+    }
+    preview = {
+        "title": "Créer une branche et publier un commit GitHub",
+        "repository": full_name,
+        "base_branch": base_branch,
+        "new_branch": branch,
+        "commit_message": message.strip(),
+        "files": normalized_files,
+    }
+    return create_pending_action(
+        user_id=user_id, provider="github", action_name="github.push_branch_changes",
+        arguments=normalized, preview=preview, ttl_seconds=600,
+    )
+
+
+def prepare_github_pull_request_action(
+    *, user_id: str, arguments: dict[str, Any]
+) -> dict[str, Any]:
+    if not isinstance(arguments, dict):
+        raise ValueError("La Pull Request GitHub est invalide.")
+    _connected_action_token(
+        user_id=user_id, provider="github", required_scope=GITHUB_WRITE_SCOPE
+    )
+    _, _, full_name = _validate_repo(arguments.get("repository"))
+    head = _validate_git_branch(arguments.get("head_branch"))
+    base = _validate_git_branch(arguments.get("base_branch"))
+    if head == base:
+        raise ValueError("La branche source et la branche cible doivent être différentes.")
+    title = arguments.get("title")
+    body = arguments.get("body")
+    if not isinstance(title, str) or not title.strip() or len(title) > 250:
+        raise ValueError("Le titre de la Pull Request est invalide.")
+    if not isinstance(body, str) or len(body) > 12_000:
+        raise ValueError("La description de la Pull Request est invalide.")
+    normalized = {
+        "repository": full_name, "head_branch": head, "base_branch": base,
+        "title": title.strip(), "body": body,
+    }
+    preview = {
+        "title": "Créer une Pull Request GitHub",
+        "repository": full_name, "head_branch": head, "base_branch": base,
+        "pull_request_title": title.strip(), "body": body,
+        "note": "Cette action ouvre une Pull Request. Elle ne fusionne jamais les branches.",
+    }
+    return create_pending_action(
+        user_id=user_id, provider="github", action_name="github.create_pull_request",
+        arguments=normalized, preview=preview, ttl_seconds=600,
+    )
+
+
+def _validate_safe_ddl(project_ref: Any, query: Any) -> tuple[str, str]:
+    if not isinstance(project_ref, str) or re.fullmatch(r"[a-z0-9]{10,30}", project_ref) is None:
+        raise ValueError("La référence du projet Supabase est invalide.")
+    if not isinstance(query, str) or not query.strip() or len(query) > 8_000:
+        raise ValueError("La requête SQL est vide ou dépasse 8 Ko.")
+    statement = query.strip()
+    if statement.endswith(";"):
+        statement = statement[:-1].rstrip()
+    if (
+        not statement
+        or ";" in statement
+        or "--" in statement
+        or "/*" in statement
+        or "*/" in statement
+        or "\x00" in statement
+        or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", statement)
+    ):
+        raise ValueError("Une seule instruction SQL sans commentaire est autorisée.")
+    allowed = (
+        re.match(
+            r"(?is)^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?public\.[a-z_][a-z0-9_]*\s*\(",
+            statement,
+        )
+        or re.match(
+            r"(?is)^ALTER\s+TABLE\s+(?:ONLY\s+)?public\.[a-z_][a-z0-9_]*\s+ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?[a-z_][a-z0-9_]*\s+",
+            statement,
+        )
+        or re.match(
+            r"(?is)^CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?[a-z_][a-z0-9_]*\s+ON\s+public\.[a-z_][a-z0-9_]*\b",
+            statement,
+        )
+    )
+    forbidden = (
+        r"(?i)\b(DROP|TRUNCATE|DELETE|INSERT|UPDATE|MERGE|COPY|GRANT|REVOKE|"
+        r"VACUUM|ANALYZE|REFRESH|DO|CALL|EXECUTE|SECURITY\s+DEFINER|"
+        r"RENAME|CASCADE|DISABLE\s+TRIGGER|ENABLE\s+TRIGGER|SET\s+SCHEMA)\b"
+    )
+    if not allowed or re.search(forbidden, statement):
+        raise ValueError(
+            "ORIA accepte uniquement CREATE TABLE, ALTER TABLE ... ADD COLUMN et CREATE INDEX sur le schéma public. Les opérations destructrices ou sur les données sont bloquées."
+        )
+    return project_ref, statement
+
+
+def prepare_supabase_ddl_action(
+    *, user_id: str, arguments: dict[str, Any]
+) -> dict[str, Any]:
+    if not isinstance(arguments, dict):
+        raise ValueError("La modification Supabase est invalide.")
+    connection, _ = _connected_action_token(
+        user_id=user_id, provider="supabase",
+        required_scope=SUPABASE_DATABASE_WRITE_SCOPE,
+    )
+    project_ref, statement = _validate_safe_ddl(
+        arguments.get("project_ref"), arguments.get("query")
+    )
+    metadata = connection.get("metadata") if isinstance(connection.get("metadata"), dict) else {}
+    project_refs = metadata.get("project_refs")
+    if isinstance(project_refs, list) and project_ref not in project_refs:
+        raise PluginActionExecutionError(
+            "Ce projet n'est pas inclus dans l'autorisation Supabase. Réautorise l'application en sélectionnant ce projet."
+        )
+    normalized = {"project_ref": project_ref, "query": statement}
+    preview = {
+        "title": "Exécuter une modification de structure Supabase",
+        "project_ref": project_ref,
+        "operation": "DDL non destructif",
+        "query": statement,
+        "note": "L'exécution est limitée à CREATE TABLE, ADD COLUMN et CREATE INDEX dans public.",
+    }
+    return create_pending_action(
+        user_id=user_id, provider="supabase", action_name="supabase.execute_ddl",
+        arguments=normalized, preview=preview, ttl_seconds=600,
+    )
+
+
+def prepare_render_deploy_action(
+    *, user_id: str, arguments: dict[str, Any]
+) -> dict[str, Any]:
+    if not isinstance(arguments, dict):
+        raise ValueError("La demande de déploiement Render est invalide.")
+    _connected_action_token(
+        user_id=user_id, provider="render",
+        required_scope=RENDER_DEPLOY_WRITE_SCOPE,
+    )
+    service_id = arguments.get("service_id")
+    if not isinstance(service_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{5,128}", service_id) is None:
+        raise ValueError("L'identifiant du service Render est invalide.")
+    commit_id = arguments.get("commit_id")
+    if commit_id is not None and (
+        not isinstance(commit_id, str)
+        or re.fullmatch(r"[0-9a-fA-F]{7,64}", commit_id) is None
+    ):
+        raise ValueError("Le SHA de commit Render doit contenir de 7 à 64 caractères hexadécimaux.")
+    normalized = {"service_id": service_id, "commit_id": commit_id}
+    preview = {
+        "title": "Lancer un déploiement Render",
+        "service_id": service_id,
+        "commit_id": commit_id or "Dernier commit de la branche liée au service",
+        "build_cache": "Conservé",
+        "note": "Aucune variable d'environnement ni configuration du service ne sera modifiée.",
+    }
+    return create_pending_action(
+        user_id=user_id, provider="render", action_name="render.deploy_service",
+        arguments=normalized, preview=preview, ttl_seconds=600,
+    )
+
+
+def _external_audit_start(*, user_id: str, provider: str, tool_name: str) -> str:
+    audit_id = str(uuid4())
+    try:
+        supabase.table("oria_plugin_action_logs").insert({
+            "id": audit_id, "user_id": str(user_id), "provider": provider,
+            "tool_name": tool_name, "status": "started",
+        }).execute()
+    except Exception as exc:
+        raise PluginActionConfigurationError(
+            "La journalisation ORIA Plugins est indisponible ; action annulée."
+        ) from exc
+    return audit_id
+
+
+def _external_audit_finish(
+    audit_id: str, *, status: str, error_code: str | None = None
+) -> None:
+    try:
+        supabase.table("oria_plugin_action_logs").update({
+            "status": status,
+            "resource_count": 1 if status == "success" else 0,
+            "error_code": error_code,
+        }).eq("id", audit_id).execute()
+    except Exception:
+        pass
+
+
+def _provider_json_request(
+    client: httpx.Client, method: str, url: str, *,
+    headers: dict[str, str], json_body: dict[str, Any] | None = None,
+    provider: str,
+    user_id: str,
+) -> Any:
+    try:
+        response = client.request(
+            method, url, headers=headers, json=json_body
+        )
+    except httpx.RequestError as exc:
+        raise PluginActionExecutionUncertain(
+            f"{provider} n'a pas confirmé le résultat. Vérifie le service avant de préparer une nouvelle action."
+        ) from exc
+    if response.status_code == 401:
+        credentials.mark_connection_status(
+            user_id=str(user_id), provider=provider, status="reauth_required"
+        )
+        raise PluginActionExecutionError(
+            f"La connexion {provider} a expiré. Reconnecte le fournisseur."
+        )
+    if response.status_code == 429 or response.status_code >= 500:
+        raise PluginActionExecutionUncertain(
+            f"{provider} n'a pas confirmé le résultat. Vérifie l'historique du fournisseur avant de recommencer."
+        )
+    if response.status_code >= 400:
+        if response.status_code == 403:
+            raise PluginActionExecutionError(
+                f"{provider} a refusé cette opération : vérifie les permissions accordées au connecteur et l'accès à la ressource."
+            )
+        raise PluginActionExecutionError(
+            f"{provider} a refusé l'opération (HTTP {response.status_code}). Vérifie la ressource et les autorisations."
+        )
+    if not response.content:
+        return {}
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise PluginActionExecutionUncertain(
+            f"{provider} a répondu sans résultat vérifiable. Vérifie l'état de l'action avant de recommencer."
+        ) from exc
+
+
+def _execute_github_branch_changes(
+    *, client: httpx.Client, token: str, arguments: dict[str, Any], user_id: str
+) -> dict[str, Any]:
+    owner, repo, full_name = _validate_repo(arguments.get("repository"))
+    base_branch = _validate_git_branch(arguments.get("base_branch"))
+    branch = _validate_git_branch(arguments.get("new_branch"), new_branch=True)
+    message = str(arguments.get("commit_message") or "")
+    files = arguments.get("files")
+    if not isinstance(files, list) or not files:
+        raise PluginActionExecutionError("La liste des fichiers GitHub est vide.")
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    root = f"{GITHUB_API}/repos/{owner}/{repo}"
+    repository = _provider_json_request(
+        client, "GET", root, headers=headers, provider="github", user_id=user_id
+    )
+    if not isinstance(repository, dict) or repository.get("private") is True:
+        raise PluginActionExecutionError("ORIA autorise les écritures uniquement sur des dépôts publics.")
+    if repository.get("archived") is True:
+        raise PluginActionExecutionError("Ce dépôt GitHub est archivé et ne peut pas être modifié.")
+    permissions = repository.get("permissions") if isinstance(repository.get("permissions"), dict) else {}
+    if permissions.get("push") is not True:
+        raise PluginActionExecutionError("Le compte GitHub connecté ne dispose pas du droit push sur ce dépôt.")
+    base_ref = _provider_json_request(
+        client, "GET", f"{root}/git/ref/heads/{url_quote(base_branch, safe='')}",
+        headers=headers, provider="github", user_id=user_id,
+    )
+    base_object = base_ref.get("object") if isinstance(base_ref, dict) else {}
+    base_sha = str((base_object or {}).get("sha") or "")
+    if not re.fullmatch(r"[0-9a-fA-F]{40}", base_sha):
+        raise PluginActionExecutionError("Impossible de résoudre le commit de base GitHub.")
+    base_commit = _provider_json_request(
+        client, "GET", f"{root}/git/commits/{base_sha}",
+        headers=headers, provider="github", user_id=user_id,
+    )
+    base_tree = base_commit.get("tree") if isinstance(base_commit, dict) else {}
+    base_tree_sha = str((base_tree or {}).get("sha") or "")
+    if not re.fullmatch(r"[0-9a-fA-F]{40}", base_tree_sha):
+        raise PluginActionExecutionError("Impossible de résoudre l'arborescence de base GitHub.")
+    entries = []
+    for item in files:
+        path = _safe_github_file_path(item.get("path"))
+        content = item.get("content")
+        if not isinstance(content, str) or "\x00" in content:
+            raise PluginActionExecutionError(f"Le contenu du fichier {path} est invalide.")
+        blob = _provider_json_request(
+            client, "POST", f"{root}/git/blobs", headers=headers,
+            json_body={"content": content, "encoding": "utf-8"},
+            provider="github", user_id=user_id,
+        )
+        blob_sha = str(blob.get("sha") or "") if isinstance(blob, dict) else ""
+        if not re.fullmatch(r"[0-9a-fA-F]{40}", blob_sha):
+            raise PluginActionExecutionUncertain("GitHub n'a pas confirmé la création du contenu de fichier.")
+        entries.append({"path": path, "mode": "100644", "type": "blob", "sha": blob_sha})
+    tree = _provider_json_request(
+        client, "POST", f"{root}/git/trees", headers=headers,
+        json_body={"base_tree": base_tree_sha, "tree": entries},
+        provider="github", user_id=user_id,
+    )
+    tree_sha = str(tree.get("sha") or "") if isinstance(tree, dict) else ""
+    if not re.fullmatch(r"[0-9a-fA-F]{40}", tree_sha):
+        raise PluginActionExecutionUncertain("GitHub n'a pas confirmé la nouvelle arborescence.")
+    commit = _provider_json_request(
+        client, "POST", f"{root}/git/commits", headers=headers,
+        json_body={"message": message, "tree": tree_sha, "parents": [base_sha]},
+        provider="github", user_id=user_id,
+    )
+    commit_sha = str(commit.get("sha") or "") if isinstance(commit, dict) else ""
+    if not re.fullmatch(r"[0-9a-fA-F]{40}", commit_sha):
+        raise PluginActionExecutionUncertain("GitHub n'a pas confirmé le commit.")
+    created_ref = _provider_json_request(
+        client, "POST", f"{root}/git/refs", headers=headers,
+        json_body={"ref": f"refs/heads/{branch}", "sha": commit_sha},
+        provider="github", user_id=user_id,
+    )
+    object_data = created_ref.get("object") if isinstance(created_ref, dict) else {}
+    if not isinstance(object_data, dict) or str(object_data.get("sha") or "") != commit_sha:
+        raise PluginActionExecutionUncertain("La branche a peut-être été créée, mais GitHub n'a pas fourni de confirmation vérifiable.")
+    return {
+        "repository": full_name, "branch": branch, "base_branch": base_branch,
+        "commit_sha": commit_sha, "files_count": len(entries),
+        "url": f"https://github.com/{owner}/{repo}/tree/{url_quote(branch, safe='')}",
+    }
+
+
+def _execute_github_pull_request(
+    *, client: httpx.Client, token: str, arguments: dict[str, Any], user_id: str
+) -> dict[str, Any]:
+    owner, repo, full_name = _validate_repo(arguments.get("repository"))
+    head = _validate_git_branch(arguments.get("head_branch"))
+    base = _validate_git_branch(arguments.get("base_branch"))
+    if head == base:
+        raise PluginActionExecutionError("La branche source et la branche cible doivent être différentes.")
+    headers = {
+        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    response = _provider_json_request(
+        client, "POST", f"{GITHUB_API}/repos/{owner}/{repo}/pulls",
+        headers=headers,
+        json_body={
+            "title": str(arguments.get("title") or ""),
+            "head": head,
+            "base": base,
+            "body": str(arguments.get("body") or ""),
+        },
+        provider="github", user_id=user_id,
+    )
+    if not isinstance(response, dict) or not response.get("number") or not response.get("html_url"):
+        raise PluginActionExecutionUncertain("GitHub a répondu sans confirmer la Pull Request.")
+    return {
+        "repository": full_name, "pull_request_number": int(response["number"]),
+        "url": str(response["html_url"])[:500], "state": str(response.get("state") or "open"),
+        "merged": False,
+    }
+
+
+def _execute_supabase_ddl(
+    *, client: httpx.Client, token: str, arguments: dict[str, Any], user_id: str
+) -> dict[str, Any]:
+    project_ref, statement = _validate_safe_ddl(
+        arguments.get("project_ref"), arguments.get("query")
+    )
+    connection = credentials._connection_row(str(user_id), "supabase") or {}
+    metadata = connection.get("metadata") if isinstance(connection.get("metadata"), dict) else {}
+    project_refs = metadata.get("project_refs")
+    if isinstance(project_refs, list) and project_ref not in project_refs:
+        raise PluginActionExecutionError("Ce projet n'est plus inclus dans l'autorisation Supabase.")
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    response = _provider_json_request(
+        client, "POST", f"{SUPABASE_API}/projects/{project_ref}/database/query",
+        headers=headers, json_body={"query": statement, "read_only": False},
+        provider="supabase", user_id=user_id,
+    )
+    return {
+        "project_ref": project_ref, "operation": "ddl_executed",
+        "result_received": isinstance(response, (dict, list)),
+    }
+
+
+def _execute_render_deploy(
+    *, client: httpx.Client, token: str, arguments: dict[str, Any], user_id: str
+) -> dict[str, Any]:
+    service_id = arguments.get("service_id")
+    if not isinstance(service_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{5,128}", service_id) is None:
+        raise PluginActionExecutionError("L'identifiant du service Render est invalide.")
+    commit_id = arguments.get("commit_id")
+    if commit_id is not None and (
+        not isinstance(commit_id, str) or re.fullmatch(r"[0-9a-fA-F]{7,64}", commit_id) is None
+    ):
+        raise PluginActionExecutionError("Le SHA de commit Render est invalide.")
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    payload: dict[str, Any] = {"clearCache": "do_not_clear"}
+    if commit_id:
+        payload["commitId"] = commit_id
+    response = _provider_json_request(
+        client, "POST", f"{RENDER_API}/services/{service_id}/deploys",
+        headers=headers, json_body=payload, provider="render", user_id=user_id,
+    )
+    deploy_id = str(response.get("id") or "") if isinstance(response, dict) else ""
+    if not deploy_id:
+        raise PluginActionExecutionUncertain("Render a peut-être démarré le déploiement, mais n'a pas retourné d'identifiant vérifiable.")
+    return {
+        "service_id": service_id, "deploy_id": deploy_id,
+        "status": str(response.get("status") or "created"),
+        "commit_id": str((response.get("commit") or {}).get("id") or commit_id or ""),
+    }
+
+
+def _execute_external_claimed_action(
+    *, action: dict[str, Any], user_id: str
+) -> dict[str, Any]:
+    action_name = str(action.get("action_name") or "")
+    provider = ACTION_PROVIDER_ALLOWLIST.get(action_name)
+    arguments = action.get("_arguments")
+    action_id = str(action.get("id") or "")
+    if not provider or not isinstance(arguments, dict):
+        raise PluginActionNotAvailable("Cette action ORIA Plugins n'est pas autorisée.")
+    required_scopes = {
+        "github.push_branch_changes": GITHUB_WRITE_SCOPE,
+        "github.create_pull_request": GITHUB_WRITE_SCOPE,
+        "supabase.execute_ddl": SUPABASE_DATABASE_WRITE_SCOPE,
+        "render.deploy_service": RENDER_DEPLOY_WRITE_SCOPE,
+    }
+    tool_name = action_name.replace(".", "_")
+    audit_id = _external_audit_start(
+        user_id=user_id, provider=provider, tool_name=tool_name
+    )
+    finalized = False
+
+    def finish(*, succeeded: bool, uncertain: bool = False, summary: dict[str, Any] | None = None) -> None:
+        nonlocal finalized
+        finish_claimed_action(
+            action_id=action_id, user_id=user_id, succeeded=succeeded,
+            uncertain=uncertain, result_summary=summary or {},
+        )
+        finalized = True
+
+    try:
+        _, token = _connected_action_token(
+            user_id=user_id, provider=provider,
+            required_scope=required_scopes.get(action_name),
+        )
+        with httpx.Client(timeout=25.0, follow_redirects=False) as client:
+            if action_name == "github.push_branch_changes":
+                summary = _execute_github_branch_changes(
+                    client=client, token=token, arguments=arguments, user_id=user_id
+                )
+            elif action_name == "github.create_pull_request":
+                summary = _execute_github_pull_request(
+                    client=client, token=token, arguments=arguments, user_id=user_id
+                )
+            elif action_name == "supabase.execute_ddl":
+                summary = _execute_supabase_ddl(
+                    client=client, token=token, arguments=arguments, user_id=user_id
+                )
+            elif action_name == "render.deploy_service":
+                summary = _execute_render_deploy(
+                    client=client, token=token, arguments=arguments, user_id=user_id
+                )
+            else:
+                raise PluginActionNotAvailable("Cette action ORIA Plugins n'est pas prise en charge.")
+        try:
+            finish(succeeded=True, summary=summary)
+        except Exception as exc:
+            _external_audit_finish(audit_id, status="error", error_code="local_finalization_failed")
+            raise PluginActionExecutionUncertain(
+                "Le fournisseur a peut-être exécuté l'action, mais ORIA n'a pas pu enregistrer le résultat. Vérifie l'historique du fournisseur avant de recommencer."
+            ) from exc
+        _external_audit_finish(audit_id, status="success")
+        return summary
+    except PluginActionExecutionUncertain as exc:
+        if not finalized:
+            try:
+                finish(succeeded=False, uncertain=True, summary={"error_code": "provider_outcome_uncertain"})
+            except Exception:
+                pass
+        _external_audit_finish(audit_id, status="error", error_code="provider_outcome_uncertain")
+        raise
+    except Exception as exc:
+        if not finalized:
+            try:
+                finish(succeeded=False, summary={"error_code": type(exc).__name__[:80]})
+            except Exception:
+                pass
+        _external_audit_finish(audit_id, status="error", error_code=type(exc).__name__[:80])
+        if isinstance(exc, PluginActionApprovalError):
+            raise
+        raise PluginActionExecutionError(
+            "L'action externe n'a pas pu être exécutée."
+        ) from exc
+
+
 def execute_claimed_action(*, action: dict[str, Any], user_id: str) -> dict[str, Any]:
     """Execute one atomically claimed action. Uncertain outcomes are never retried."""
+    if action.get("status") != "executing":
+        raise PluginActionNotAvailable("Cette action ne peut pas être exécutée.")
+    if action.get("action_name") != "gmail.send_email":
+        return _execute_external_claimed_action(action=action, user_id=user_id)
     if action.get("action_name") != "gmail.send_email" or action.get("status") != "executing":
         raise PluginActionNotAvailable("Cette action ne peut pas être exécutée.")
     arguments = action.get("_arguments")
