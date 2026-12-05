@@ -338,6 +338,7 @@ def test_finish_claimed_action_can_mark_provider_outcome_uncertain(monkeypatch):
 def test_execute_claimed_gmail_action_sends_only_after_claim_and_records_success(monkeypatch):
     import base64
     from email import message_from_bytes
+    from email.header import decode_header, make_header
 
     user_id = "00000000-0000-0000-0000-000000000010"
     action_id = "00000000-0000-0000-0000-000000000001"
@@ -402,7 +403,7 @@ def test_execute_claimed_gmail_action_sends_only_after_claim_and_records_success
     assert message["To"] == "Client Example <client@example.com>"
     assert message["Cc"] == "copy@example.com"
     assert message["Bcc"] == "hidden@example.com"
-    assert message["Subject"] == "Facture de décembre"
+    assert str(make_header(decode_header(message["Subject"]))) == "Facture de décembre"
     assert result["provider_message_id"] == "gmail-message-123"
     assert settled["succeeded"] is True
     assert settled["uncertain"] is False
