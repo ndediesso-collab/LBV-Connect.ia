@@ -331,3 +331,37 @@ def test_render_executor_triggers_manual_deploy_without_clearing_cache(monkeypat
         "https://api.render.com/v1/services/srv_123456/deploys",
         {"clearCache": "do_not_clear", "commitId": "f" * 40},
     )]
+
+def test_external_action_audit_failure_closes_claim_without_calling_provider(monkeypatch):
+    finished = {}
+
+    def fail_audit_start(**kwargs):
+        raise actions.PluginActionConfigurationError("audit unavailable")
+
+    monkeypatch.setattr(actions, "_external_audit_start", fail_audit_start)
+    monkeypatch.setattr(
+        actions,
+        "finish_claimed_action",
+        lambda **kwargs: finished.update(kwargs),
+    )
+    monkeypatch.setattr(
+        actions,
+        "_connected_action_token",
+        lambda **kwargs: pytest.fail("Provider credentials must not be read when audit start fails"),
+    )
+
+    with pytest.raises(actions.PluginActionConfigurationError, match="audit unavailable"):
+        actions._execute_external_claimed_action(
+            action={
+                "id": "pending-audit-failure",
+                "status": "executing",
+                "action_name": "github.create_pull_request",
+                "_arguments": {"repository": "owner/repo"},
+            },
+            user_id=USER_ID,
+        )
+
+    assert finished["action_id"] == "pending-audit-failure"
+    assert finished["succeeded"] is False
+    assert finished["uncertain"] is False
+    assert finished["result_summary"] == {"error_code": "PluginActionConfigurationError"}
