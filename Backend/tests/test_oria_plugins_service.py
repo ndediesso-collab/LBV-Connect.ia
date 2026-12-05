@@ -152,3 +152,112 @@ def test_frontend_redirect_requires_https(monkeypatch):
 
     with pytest.raises(plugins.PluginConfigurationError):
         plugins.frontend_plugins_url(status="connected")
+
+
+def test_supabase_platform_token_exchange_uses_basic_auth_and_pkce(monkeypatch):
+    monkeypatch.setenv("ORIA_PLUGIN_SUPABASE_CLIENT_ID", "supabase-client")
+    monkeypatch.setenv("ORIA_PLUGIN_SUPABASE_CLIENT_SECRET", "supabase-secret")
+    monkeypatch.setenv(
+        "ORIA_PLUGIN_SUPABASE_REDIRECT_URI",
+        "https://api.example.com/plugins/oauth/supabase/callback",
+    )
+    captured = {}
+
+    def fake_http_json(method, url, *, headers=None, data=None, params=None):
+        captured.update({
+            "method": method,
+            "url": url,
+            "headers": headers or {},
+            "data": data or {},
+        })
+        return {
+            "access_token": "platform-access-token",
+            "refresh_token": "platform-refresh-token",
+            "expires_in": 3600,
+            "token_type": "Bearer",
+        }
+
+    monkeypatch.setattr(plugins, "_http_json", fake_http_json)
+
+    token = plugins._post_oauth_token(
+        "supabase",
+        grant_type="authorization_code",
+        code="one-time-auth-code",
+        verifier="pkce-code-verifier",
+    )
+
+    expected_basic = base64.b64encode(
+        b"supabase-client:supabase-secret"
+    ).decode("ascii")
+    assert captured["method"] == "POST"
+    assert captured["url"] == "https://api.supabase.com/v1/oauth/token"
+    assert captured["headers"]["Authorization"] == f"Basic {expected_basic}"
+    assert captured["data"] == {
+        "grant_type": "authorization_code",
+        "code": "one-time-auth-code",
+        "redirect_uri": "https://api.example.com/plugins/oauth/supabase/callback",
+        "code_verifier": "pkce-code-verifier",
+    }
+    assert token["access_token"] == "platform-access-token"
+
+
+def test_supabase_oauth_callback_persists_connection_after_identity_check(monkeypatch):
+    calls = {}
+    token_response = {
+        "access_token": "platform-access-token",
+        "refresh_token": "platform-refresh-token",
+        "expires_in": 3600,
+        "token_type": "Bearer",
+    }
+
+    monkeypatch.setattr(
+        plugins,
+        "_consume_oauth_state",
+        lambda **kwargs: ("user-123", {"code_verifier": "stored-pkce-verifier"}),
+    )
+
+    def fake_exchange(provider, *, grant_type, code=None, verifier=None, refresh_token=None):
+        calls["exchange"] = {
+            "provider": provider,
+            "grant_type": grant_type,
+            "code": code,
+            "verifier": verifier,
+        }
+        return token_response
+
+    monkeypatch.setattr(plugins, "_post_oauth_token", fake_exchange)
+    monkeypatch.setattr(
+        plugins,
+        "_provider_identity",
+        lambda provider, access_token: (
+            "supabase-platform",
+            "Compte Supabase",
+            [],
+            {"project_count": 2},
+        ),
+    )
+
+    def fake_save(**kwargs):
+        calls["save"] = kwargs
+
+    monkeypatch.setattr(plugins, "_save_connection", fake_save)
+
+    user_id = plugins.complete_oauth_callback(
+        provider="supabase",
+        code="one-time-auth-code",
+        state="signed-state-value",
+    )
+
+    assert user_id == "user-123"
+    assert calls["exchange"] == {
+        "provider": "supabase",
+        "grant_type": "authorization_code",
+        "code": "one-time-auth-code",
+        "verifier": "stored-pkce-verifier",
+    }
+    assert calls["save"]["user_id"] == "user-123"
+    assert calls["save"]["provider"] == "supabase"
+    assert calls["save"]["provider_account_id"] == "supabase-platform"
+    assert calls["save"]["credentials"]["access_token"] == "platform-access-token"
+    assert calls["save"]["credentials"]["refresh_token"] == "platform-refresh-token"
+    assert calls["save"]["metadata"] == {"project_count": 2}
