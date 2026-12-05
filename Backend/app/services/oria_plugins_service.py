@@ -440,7 +440,11 @@ def _connection_row(user_id: str, provider: str) -> dict[str, Any] | None:
             .maybe_single()
             .execute()
         )
-        return response.data if isinstance(response.data, dict) else None
+        # On an empty maybe_single() result some PostgREST client versions
+        # return None instead of an APIResponse(data=None). That is the normal
+        # case for a user's first connection, not a vault failure.
+        response_data = getattr(response, "data", None) if response is not None else None
+        return response_data if isinstance(response_data, dict) else None
     except Exception as exc:
         raise PluginConfigurationError(
             "Impossible de lire le coffre ORIA Plugins."
