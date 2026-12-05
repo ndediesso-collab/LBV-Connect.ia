@@ -17,6 +17,7 @@ from app.services.oria_commerce_service import (
 from app.services.oria_commerce_activity_analytics_service import (
     get_owner_activity_summary,
 )
+from app.services.oria_commerce_service import OriaCommerceService
 from app.services.oria_assistant_commercial_service import (
     generate_owner_commercial_report,
     get_owner_commercial_model_options,
@@ -77,8 +78,8 @@ def activity_commercial_models(
     business_id: UUID,
     user_id: str = Depends(authenticated_user),
 ):
-    # Membership is validated before exposing the owner's pack/model catalogue.
-    _run(get_owner_activity_summary, user_id, str(business_id), date.today(), date.today(), compare=False)
+    # Membership is validated without loading a full analytics snapshot.
+    _run(OriaCommerceService(supabase).get_context, user_id, str(business_id))
     return get_owner_commercial_model_options(user_id)
 
 
