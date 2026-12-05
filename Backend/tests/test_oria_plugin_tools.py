@@ -248,3 +248,9 @@ def test_plugin_request_detector_requires_a_read_action_and_matches_only_support
     assert plugin_tools_requested("Consulte mes mails Gmail.") is True
     assert plugin_tools_requested("Liste mes services Render.") is True
     assert plugin_tools_requested("Vérifie mes déploiements sur Render.") is False
+    # Natural short commands used in the main ORIA chat must activate the tool path.
+    assert plugin_tools_requested("Essaies Supabase.") is True
+    assert plugin_tools_requested("Teste Supabase.") is True
+    assert plugin_tools_requested("Ouvre Git.") is True
+    assert plugin_tools_requested("Essaie GitHub.") is True
+    assert plugin_tools_requested("Parle-moi de Git.") is False
