@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import os
 import secrets
 import uuid
@@ -19,6 +20,8 @@ from app.core.supabase import supabase
 
 PROVIDERS = {"google", "github", "supabase", "render"}
 OAUTH_PROVIDERS = {"google", "github", "supabase"}
+logger = logging.getLogger(__name__)
+
 STATE_TTL_SECONDS = 600
 HTTP_TIMEOUT_SECONDS = 20.0
 
@@ -593,6 +596,9 @@ def list_connections(*, user_id: str) -> list[dict[str, Any]]:
         )
         rows = response.data or []
     except Exception as exc:
+        # Preserve the generic client-facing message while logging the real
+        # PostgREST/Supabase failure for production diagnosis. Never log tokens.
+        logger.exception("ORIA Plugins vault read failed")
         raise PluginConfigurationError(
             "Impossible de charger les connexions ORIA Plugins."
         ) from exc
