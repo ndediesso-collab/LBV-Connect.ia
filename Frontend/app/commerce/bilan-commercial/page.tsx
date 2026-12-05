@@ -188,6 +188,7 @@ type CommercialReport = {
   id: string;
   assistant_id?: string | null;
   business_id?: string | null;
+  source?: "assistant" | "activity";
   period_start: string;
   period_end: string;
   generated_at?: string | null;
@@ -425,8 +426,20 @@ export default function AssistantCommercialDashboardPage() {
     if (assistantEligible) {
       const params = new URLSearchParams({ limit: "20", offset: "0" });
       if (selectedAssistant !== "all") params.set("assistant_id", selectedAssistant);
-      const payload = await api(`/assistant/commercial/reports?${params.toString()}`);
-      setReports(Array.isArray(payload.reports) ? payload.reports as CommercialReport[] : []);
+      const assistantRequest = api(`/assistant/commercial/reports?${params.toString()}`);
+      const activityRequest = businessId
+        ? api(`/commerce/businesses/${encodeURIComponent(businessId)}/commercial/reports?limit=20`)
+        : Promise.resolve({ reports: [] });
+      const [assistantPayload, activityPayload] = await Promise.all([assistantRequest, activityRequest]);
+      const assistantReports = Array.isArray(assistantPayload.reports)
+        ? (assistantPayload.reports as CommercialReport[]).map((item) => ({ ...item, source: "assistant" as const }))
+        : [];
+      const activityReports = Array.isArray(activityPayload.reports)
+        ? (activityPayload.reports as CommercialReport[]).map((item) => ({ ...item, source: "activity" as const }))
+        : [];
+      setReports([...assistantReports, ...activityReports]
+        .sort((a, b) => String(b.generated_at || "").localeCompare(String(a.generated_at || "")))
+        .slice(0, 30));
       return;
     }
     if (!businessId) {
@@ -434,7 +447,9 @@ export default function AssistantCommercialDashboardPage() {
       return;
     }
     const payload = await api(`/commerce/businesses/${encodeURIComponent(businessId)}/commercial/reports?limit=20`);
-    setReports(Array.isArray(payload.reports) ? payload.reports as CommercialReport[] : []);
+    setReports(Array.isArray(payload.reports)
+      ? (payload.reports as CommercialReport[]).map((item) => ({ ...item, source: "activity" }))
+      : []);
   }, [api, assistantEligible, selectedAssistant, businessId]);
 
   const loadBase = useCallback(async () => {
@@ -687,9 +702,9 @@ export default function AssistantCommercialDashboardPage() {
   const openReport = async (item: CommercialReport) => {
     setReportNotice("");
     try {
-      const payload = assistantEligible
-        ? await api(`/assistant/commercial/reports/${encodeURIComponent(item.id)}`)
-        : await api(`/commerce/businesses/${encodeURIComponent(businessId)}/commercial/reports/${encodeURIComponent(item.id)}`);
+      const payload = item.source === "activity"
+        ? await api(`/commerce/businesses/${encodeURIComponent(businessId)}/commercial/reports/${encodeURIComponent(item.id)}`)
+        : await api(`/assistant/commercial/reports/${encodeURIComponent(item.id)}`);
       setActiveReport(payload.report as CommercialReport);
     } catch (err) {
       setReportNotice(err instanceof Error ? err.message : "Impossible de charger ce bilan.");
@@ -1117,7 +1132,7 @@ export default function AssistantCommercialDashboardPage() {
 
         <section className="rounded-2xl border border-border bg-surface p-4 sm:p-5">
           <div className="flex items-center justify-between gap-3"><div><h2 className="text-sm font-semibold">Historique des bilans</h2><p className="mt-1 text-xs text-muted">Les rapports précédents conservent leur instantané de données.</p></div><FileText size={18} className="text-muted" /></div>
-          {reports.length === 0 ? <p className="mt-4 rounded-xl bg-surface-secondary p-4 text-xs text-muted">Aucun bilan enregistré pour ce périmètre.</p> : <div className="mt-4 divide-y divide-border rounded-xl border border-border">{reports.map((item) => <button type="button" key={item.id} onClick={() => void openReport(item)} className={`flex w-full flex-wrap items-center justify-between gap-3 p-3 text-left transition hover:bg-surface-secondary ${activeReport?.id === item.id ? "bg-surface-secondary" : ""}`}><span><span className="block text-xs font-semibold">{dateLabel(item.period_start)} — {dateLabel(item.period_end)}</span><span className="mt-1 block text-[10px] text-muted">Généré le {dateLabel(item.generated_at || null)} · {item.analysis_content?.model || "Modèle indisponible"}</span></span><span className="rounded-full border border-border px-2.5 py-1 text-[10px] text-muted">{item.analysis_content?.status || "Enregistré"}</span></button>)}</div>}
+          {reports.length === 0 ? <p className="mt-4 rounded-xl bg-surface-secondary p-4 text-xs text-muted">Aucun bilan enregistré pour ce périmètre.</p> : <div className="mt-4 divide-y divide-border rounded-xl border border-border">{reports.map((item) => <button type="button" key={item.id} onClick={() => void openReport(item)} className={`flex w-full flex-wrap items-center justify-between gap-3 p-3 text-left transition hover:bg-surface-secondary ${activeReport?.id === item.id ? "bg-surface-secondary" : ""}`}><span><span className="block text-xs font-semibold">{dateLabel(item.period_start)} — {dateLabel(item.period_end)}</span><span className="mt-1 block text-[10px] text-muted">{item.source === "activity" ? "ORIA Activité" : "ORIA Assistant"} · Généré le {dateLabel(item.generated_at || null)} · {item.analysis_content?.model || "Modèle indisponible"}</span></span><span className="rounded-full border border-border px-2.5 py-1 text-[10px] text-muted">{item.analysis_content?.status || "Enregistré"}</span></button>)}</div>}
         </section>
 
 
