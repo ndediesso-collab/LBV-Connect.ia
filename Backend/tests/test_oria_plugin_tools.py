@@ -42,6 +42,7 @@ def test_tool_list_is_limited_to_explicitly_requested_connected_provider(monkeyp
     assert [tool["name"] for tool in tools] == [
         "gmail_search_messages",
         "gmail_read_message",
+        "gmail_read_thread",
     ]
     assert all(tool["strict"] is True for tool in tools)
     assert all(tool["parameters"]["additionalProperties"] is False for tool in tools)
@@ -275,7 +276,7 @@ def test_github_read_repository_file_redacts_known_secrets(monkeypatch):
     )
 
     assert result["success"] is True
-    assert "[REDACTED_OPENAI_KEY]" in result["content"]
+    assert "[REDACTED]" in result["content"]
     assert "sk-proj-abcdefghijklmnopqrstuvwxyz" not in result["content"]
     assert 'print("hello")' in result["content"]
 
