@@ -5,12 +5,15 @@ on:
     branches:
       - main
       - chantier/oria-plugins-v1
+      - chantier/oria-plugins-engine-v2
     paths:
       - "Backend/app/services/oria_plugins_service.py"
       - "Backend/app/services/oria_plugin_tools.py"
+      - "Backend/app/services/openrouter_chat_service.py"
       - "Backend/app/services/openai_service.py"
       - "Backend/app/route/ai.py"
       - "Backend/tests/test_oria_plugin_tools.py"
+      - "Backend/tests/test_oria_plugin_openrouter.py"
       - "Backend/app/route/oria_plugins.py"
       - "Backend/app/main.py"
       - "Backend/tests/test_oria_plugins_service.py"
@@ -23,9 +26,11 @@ on:
     paths:
       - "Backend/app/services/oria_plugins_service.py"
       - "Backend/app/services/oria_plugin_tools.py"
+      - "Backend/app/services/openrouter_chat_service.py"
       - "Backend/app/services/openai_service.py"
       - "Backend/app/route/ai.py"
       - "Backend/tests/test_oria_plugin_tools.py"
+      - "Backend/tests/test_oria_plugin_openrouter.py"
       - "Backend/app/route/oria_plugins.py"
       - "Backend/app/main.py"
       - "Backend/tests/test_oria_plugins_service.py"

@@ -1,0 +1,180 @@
+import json
+import os
+from decimal import Decimal
+
+os.environ.setdefault("NEXT_PUBLIC_SUPABASE_URL", "https://example.supabase.co")
+os.environ.setdefault("OPENAI_KEY", "sk-test-only")
+os.environ.setdefault(
+    "SUPABASE_SERVICE_ROLE_KEY",
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJzZXJ2aWNlX3JvbGUiLCJyb2xlIjoic2VydmljZV9yb2xlIn0.signature",
+)
+
+from app.services.openrouter_chat_service import OpenRouterChatService
+
+
+class _Response:
+    def __init__(self, value):
+        self.value = json.dumps(value).encode("utf-8")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self, limit=-1):
+        return self.value[:limit]
+
+
+class _Executor:
+    MAX_CALLS_PER_TURN = 6
+
+    def __init__(self, user_id):
+        self.user_id = user_id
+        self.calls = []
+
+    def tools_for_message(self, message):
+        return [{
+            "type": "function",
+            "name": "github_list_public_repositories",
+            "description": "List public repositories.",
+            "strict": True,
+            "parameters": {
+                "type": "object",
+                "properties": {"username": {"type": ["string", "null"]}},
+                "required": ["username"],
+                "additionalProperties": False,
+            },
+        }]
+
+    def execute(self, name, arguments):
+        self.calls.append((name, arguments))
+        return {"success": True, "count": 1, "repositories": [{"name": "demo/repo"}]}
+
+
+def _usage(input_tokens, output_tokens, cost):
+    return {
+        "prompt_tokens": input_tokens,
+        "completion_tokens": output_tokens,
+        "total_tokens": input_tokens + output_tokens,
+        "prompt_tokens_details": {"cached_tokens": 0},
+        "completion_tokens_details": {"reasoning_tokens": 0},
+        "cost": cost,
+    }
+
+
+def _tool_call_response():
+    return {
+        "id": "or-tool-1",
+        "model": "openai/gpt-6-luna",
+        "choices": [{
+            "finish_reason": "tool_calls",
+            "message": {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [{
+                    "id": "call-1",
+                    "type": "function",
+                    "function": {
+                        "name": "github_list_public_repositories",
+                        "arguments": '{"username":"demo"}',
+                    },
+                }],
+            },
+        }],
+        "usage": _usage(10, 4, 0.001),
+    }
+
+
+def _final_response():
+    return {
+        "id": "or-final-2",
+        "model": "openai/gpt-6-luna",
+        "choices": [{
+            "finish_reason": "stop",
+            "message": {"role": "assistant", "content": "J'ai trouvé le dépôt demo/repo."},
+        }],
+        "usage": _usage(20, 8, 0.002),
+    }
+
+
+def test_openrouter_build_request_converts_plugin_schemas_and_combines_web_tools(monkeypatch):
+    monkeypatch.setattr("app.services.openrouter_chat_service.OriaPluginToolExecutor", _Executor)
+    service = OpenRouterChatService(
+        api_key="test",
+        capabilities_by_model={
+            "openai/gpt-6-luna": {
+                "reasoning_efforts": {"fast": None, "balanced": "medium", "deep": "high"},
+                "web_search": True, "images": True, "tool_calling": True,
+            }
+        },
+        prompt_builder=lambda **kwargs: kwargs["message"],
+    )
+    payload = service.build_request(
+        model="openai/gpt-6-luna", message="Analyse ce dépôt GitHub.",
+        web=True, plugin_user_id="user-1",
+    )
+    functions = [item for item in payload["tools"] if item.get("type") == "function"]
+    assert len(functions) == 1
+    assert functions[0]["function"]["name"] == "github_list_public_repositories"
+    assert functions[0]["function"]["strict"] is True
+    assert any(item.get("type") == "openrouter:web_search" for item in payload["tools"])
+    assert payload["max_tool_calls"] == 9
+    assert payload["messages"][0]["role"] == "system"
+
+
+def test_openrouter_executes_plugin_tool_calls_and_aggregates_each_paid_round(monkeypatch):
+    monkeypatch.setattr("app.services.openrouter_chat_service.OriaPluginToolExecutor", _Executor)
+    responses = [_tool_call_response(), _final_response()]
+    service = OpenRouterChatService(
+        api_key="test",
+        opener=lambda *args, **kwargs: _Response(responses.pop(0)),
+        capabilities_by_model={
+            "openai/gpt-6-luna": {
+                "reasoning_efforts": {"fast": None, "balanced": "medium", "deep": "high"},
+                "web_search": True, "images": True, "tool_calling": True,
+            }
+        },
+        prompt_builder=lambda **kwargs: kwargs["message"],
+    )
+    result = service.chat(
+        model="openai/gpt-6-luna", message="Analyse mon dépôt GitHub.",
+        plugin_user_id="user-1",
+    )
+    assert result["message"] == "J'ai trouvé le dépôt demo/repo."
+    assert result["plugin_tool_calls"] == 1
+    assert result["usage"]["input_tokens"] == 30
+    assert result["usage"]["output_tokens"] == 12
+    assert result["usage"]["total_tokens"] == 42
+    assert Decimal(result["provider_cost_usd"]) == Decimal("0.003")
+    assert result["provider_usage"]["request_id"] == "or-final-2"
+    assert result["citations"] == []
+
+
+def test_openrouter_plugin_request_without_connected_tool_never_claims_access(monkeypatch):
+    class _Disconnected:
+        MAX_CALLS_PER_TURN = 6
+
+        def __init__(self, user_id):
+            pass
+
+        def tools_for_message(self, message):
+            return []
+
+    monkeypatch.setattr("app.services.openrouter_chat_service.OriaPluginToolExecutor", _Disconnected)
+    service = OpenRouterChatService(
+        api_key="test",
+        capabilities_by_model={
+            "openai/gpt-6-luna": {
+                "reasoning_efforts": {"fast": None, "balanced": "medium", "deep": "high"},
+                "web_search": True, "images": True, "tool_calling": True,
+            }
+        },
+        prompt_builder=lambda **kwargs: kwargs["message"],
+    )
+    payload = service.build_request(
+        model="openai/gpt-6-luna", message="Ouvre mon dépôt GitHub.",
+        plugin_user_id="user-1",
+    )
+    assert not any(item.get("type") == "function" for item in payload.get("tools", []))
+    assert "aucun outil de lecture correspondant" in payload["messages"][0]["content"].lower()
