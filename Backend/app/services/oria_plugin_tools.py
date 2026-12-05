@@ -112,6 +112,32 @@ _TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
         },
         ["username"],
     ),
+    "github_get_repository": _tool_schema(
+        "github_get_repository",
+        "Inspecte les métadonnées d'un dépôt GitHub public. Lecture seule.",
+        {"repository": {"type": "string", "description": "Dépôt au format propriétaire/nom."}},
+        ["repository"],
+    ),
+    "github_list_repository_files": _tool_schema(
+        "github_list_repository_files",
+        "Explore l'arborescence des fichiers d'un dépôt GitHub public. Retourne au plus 100 entrées.",
+        {
+            "repository": {"type": "string", "description": "Dépôt au format propriétaire/nom."},
+            "ref": {"type": ["string", "null"], "description": "Branche, tag ou commit ; null utilise la branche par défaut."},
+            "path": {"type": ["string", "null"], "description": "Dossier à explorer ; null liste la racine."},
+        },
+        ["repository", "ref", "path"],
+    ),
+    "github_read_repository_file": _tool_schema(
+        "github_read_repository_file",
+        "Lit un fichier source d'un dépôt GitHub public. Les fichiers sensibles sont bloqués et les secrets connus expurgés.",
+        {
+            "repository": {"type": "string", "description": "Dépôt au format propriétaire/nom."},
+            "path": {"type": "string", "description": "Chemin du fichier dans le dépôt."},
+            "ref": {"type": ["string", "null"], "description": "Branche, tag ou commit ; null utilise la branche par défaut."},
+        },
+        ["repository", "path", "ref"],
+    ),
     "supabase_list_projects": _tool_schema(
         "supabase_list_projects",
         "Liste les projets Supabase auxquels le compte connecté a accès. "
@@ -119,6 +145,34 @@ _TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
         "demande de tester, vérifier ou lister Supabase, appelle cet outil avant de répondre.",
         {},
         [],
+    ),
+    "supabase_list_tables": _tool_schema(
+        "supabase_list_tables",
+        "Liste les tables et vues d'un schéma PostgreSQL Supabase au moyen du rôle read-only.",
+        {
+            "project_ref": {"type": "string", "description": "Référence du projet Supabase."},
+            "schema": {"type": ["string", "null"], "description": "Schéma PostgreSQL ; null utilise public."},
+        },
+        ["project_ref", "schema"],
+    ),
+    "supabase_inspect_table": _tool_schema(
+        "supabase_inspect_table",
+        "Inspecte les colonnes, types, clés, contraintes, état RLS et politiques d'une table. Lecture seule.",
+        {
+            "project_ref": {"type": "string", "description": "Référence du projet Supabase."},
+            "schema": {"type": "string", "description": "Schéma PostgreSQL."},
+            "table_name": {"type": "string", "description": "Nom de la table."},
+        },
+        ["project_ref", "schema", "table_name"],
+    ),
+    "supabase_readonly_query": _tool_schema(
+        "supabase_readonly_query",
+        "Exécute une requête SELECT ou WITH via l'endpoint Supabase read-only. Une seule instruction, 100 lignes maximum.",
+        {
+            "project_ref": {"type": "string", "description": "Référence du projet Supabase."},
+            "query": {"type": "string", "description": "Une seule requête SELECT ou WITH, tables qualifiées par schéma."},
+        },
+        ["project_ref", "query"],
     ),
     "render_list_services": _tool_schema(
         "render_list_services",
@@ -133,7 +187,13 @@ _TOOL_PROVIDER = {
     "gmail_search_messages": "google",
     "gmail_read_message": "google",
     "github_list_public_repositories": "github",
+    "github_get_repository": "github",
+    "github_list_repository_files": "github",
+    "github_read_repository_file": "github",
     "supabase_list_projects": "supabase",
+    "supabase_list_tables": "supabase",
+    "supabase_inspect_table": "supabase",
+    "supabase_readonly_query": "supabase",
     "render_list_services": "render",
 }
 
