@@ -4832,7 +4832,11 @@ async def _oria_openrouter_stream_route(*, selection, repository, wallet, uid: s
                 if usage_result is None or (not document_types and not full_response.strip()):
                     raise OpenRouterBillingUncertainError("Résultat OpenRouter incomplet.")
                 billing = OpenRouterTokenBillingService.calculate(usage_result)
-                if billing.credits > current_quote.reserved_credits:
+                reserved_total = (
+                    plugin_billing.total_reserved_credits
+                    if plugin_billing is not None else current_quote.reserved_credits
+                )
+                if billing.credits > reserved_total:
                     raise OpenRouterBillingUncertainError("Coût supérieur à la provision autorisée.")
                 result, remaining = _settle_chat_reservation(
                     repository=repository, wallet_before_reservation=current_wallet,
@@ -5321,12 +5325,21 @@ async def chat(
                 web=web,
                 document_types=document_types,
             )
+            if plugin_billing is not None and cost > plugin_billing.total_reserved_credits:
+                raise RuntimeError(
+                    "Le coût réel dépasse la réservation autorisée ; rapprochement requis."
+                )
         except RuntimeError as error:
             # L'appel fournisseur a déjà abouti. On ne libère pas aveuglément une
             # réservation si l'usage final est inexploitable : l'API a pu facturer.
             raise HTTPException(status_code=502, detail=str(error)) from error
 
         try:
+            if plugin_billing is not None and final_billing.credits > plugin_billing.total_reserved_credits:
+                raise RuntimeError(
+                    "Le coût réel dépasse la réservation autorisée ; rapprochement requis."
+                )
+
             result, trials_remaining = _settle_chat_reservation(
                 repository=repository,
                 wallet_before_reservation=wallet,
