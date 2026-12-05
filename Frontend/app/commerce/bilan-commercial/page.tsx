@@ -305,7 +305,6 @@ export default function OriaActivityCommercialDashboardPage() {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <Link href="/commerce/operations" className="hidden rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary sm:inline-flex">Opérations</Link>
             <select aria-label="Activité sélectionnée" value={businessId} onChange={event => setBusinessId(event.target.value)} className="max-w-[190px] rounded-xl border border-border bg-surface px-3 py-2 text-xs font-semibold">
               {businesses.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
             </select>
