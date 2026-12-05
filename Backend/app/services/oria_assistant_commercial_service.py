@@ -1040,12 +1040,22 @@ async def generate_owner_commercial_report(
         activity_summary = OriaCommerceCommercialService(supabase).get_summary(
             owner_user_id, business_id, start_date=start_date, end_date=end_date, compare=True,
         )
+        # Assistant-specific metrics are already calculated in the historic Assistant
+        # snapshot above. Keep only the independent Activity aggregates here.
+        activity_summary.pop("assistant", None)
         snapshot["oria_activity"] = activity_summary
     selection, wallet, action, repository = _resolve_billable_selection(owner_user_id, model)
     report_id = str(uuid4())
     prompt_data = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"))
     prompt = (
         "Voici les agrégats commerciaux calculés par ORIA. Ils sont la seule source de vérité. "
+        "Le bloc principal décrit les données historiques de ORIA Assistant ; le bloc oria_activity "
+        "complète ce même bilan avec les données indépendantes de ORIA Activité. "
+        "Ne remplace jamais le diagnostic Assistant par les données Activité. "
+        "Ne fusionne pas les compteurs de conversations, demandes ou billets des deux périmètres : "
+        "les événements liés à Assistant peuvent déjà être inclus dans la billetterie globale d'ORIA Activité. "
+        "Pour les finances, respecte les devises séparément et distingue les ventes déclarées Assistant "
+        "des encaissements du grand livre ORIA Activité. "
         "Fais le diagnostic sans inventer et respecte les devises séparément.\n\n" + prompt_data
     )
 
