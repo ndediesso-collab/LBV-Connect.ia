@@ -433,3 +433,77 @@ def test_gmail_read_thread_rejects_invalid_thread_id_before_provider_request(mon
 
     assert result["success"] is False
     assert called["value"] is False
+
+
+def test_render_deploys_returns_safe_deployment_metadata(monkeypatch):
+    executor = OriaPluginToolExecutor("user-1")
+    captured = {}
+    def fake_http(method, url, **kwargs):
+        captured.update({"method": method, "url": url, **kwargs})
+        return [{
+            "deploy": {
+                "id": "dep-123456",
+                "status": "live",
+                "trigger": "commit",
+                "commit": {"id": "abc123", "message": "Fix server startup"},
+                "startedAt": "2026-12-05T10:00:00Z",
+                "finishedAt": "2026-12-05T10:02:00Z",
+            }
+        }]
+    monkeypatch.setattr(plugins, "_http_json", fake_http)
+
+    result = executor._render_deploys(
+        "test-token", {"service_id": "srv-123456", "limit": 10}
+    )
+
+    assert result["success"] is True
+    assert result["deploys"][0]["status"] == "live"
+    assert result["deploys"][0]["commit_message"] == "Fix server startup"
+    assert captured["method"] == "GET"
+    assert captured["url"].endswith("/services/srv-123456/deploys")
+    assert captured["params"] == {"limit": 10}
+
+
+def test_render_logs_filters_by_owner_and_resource_array_and_redacts_secrets(monkeypatch):
+    executor = OriaPluginToolExecutor("user-1")
+    captured = {}
+    def fake_http(method, url, **kwargs):
+        captured.update({"method": method, "url": url, **kwargs})
+        return {
+            "hasMore": True,
+            "logs": [{
+                "id": "log-1",
+                "timestamp": "2026-12-05T10:00:00Z",
+                "message": 'API_KEY="sk-proj-abcdefghijklmnopqrstuvwxyz0123456789"',
+                "labels": [{"name": "level", "value": "error"}],
+            }],
+        }
+    monkeypatch.setattr(plugins, "_http_json", fake_http)
+
+    result = executor._render_logs(
+        "test-token",
+        {"owner_id": "owner-12345", "service_id": "srv-123456", "lookback_minutes": 30, "limit": 50},
+    )
+
+    assert result["success"] is True
+    assert result["has_more"] is True
+    assert "[REDACTED_OPENAI_KEY]" in result["logs"][0]["message"]
+    assert captured["params"]["ownerId"] == "owner-12345"
+    assert captured["params"]["resource"] == ["srv-123456"]
+    assert captured["params"]["limit"] == 50
+
+
+def test_render_logs_rejects_invalid_time_window_and_never_calls_api(monkeypatch):
+    executor = OriaPluginToolExecutor("user-1")
+    called = {"value": False}
+    def fake_http(*args, **kwargs):
+        called["value"] = True
+        return {}
+    monkeypatch.setattr(plugins, "_http_json", fake_http)
+
+    with pytest.raises(ValueError, match="période"):
+        executor._render_logs(
+            "test-token",
+            {"owner_id": "owner-12345", "service_id": "srv-123456", "lookback_minutes": 500, "limit": 50},
+        )
+    assert called["value"] is False

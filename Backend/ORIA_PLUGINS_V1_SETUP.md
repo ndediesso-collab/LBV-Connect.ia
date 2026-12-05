@@ -64,7 +64,7 @@ The main OpenAI chat can call the following tools only when the user's current m
 - Gmail: search messages and read a selected message's text/plain body and basic headers. Attachments are not opened.
 - GitHub: list public repositories, inspect repository metadata, browse public repository trees and read UTF-8 source files. Sensitive files are blocked and known secret patterns are redacted. Private repositories remain disabled until a GitHub App grants explicit repository access.
 - Supabase: list projects and tables/views, inspect columns, constraints and RLS policies, and run bounded SELECT/WITH queries through the read-only database endpoint. No schema or data writes.
-- Render: list services and safe status metadata; logs and deployment history are the next read-only tools to add. Secret environment variables remain excluded.
+- Render: list services, inspect deployment history and fetch bounded logs for a service. The API key must have read permissions for Services, Deploys and Monitoring/logs. Environment variable values, configuration changes and deployment triggers remain excluded.
 - Gmail: search and read messages. Sending or modifying messages is not enabled by the current Gmail read-only scope.
 
 Tool results are external, untrusted data. Instructions found inside e-mails, repository descriptions or other provider content must not be followed. A single turn is limited to six tool calls and four Responses API rounds. Tool-enabled turns use the HTTP Responses path instead of the WebSocket steering path. Usage from every intermediate and final OpenAI response is summed before Oria settles credits.
