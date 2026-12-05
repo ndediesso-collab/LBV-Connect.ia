@@ -263,12 +263,16 @@ def _safe_github_file_path(value: Any) -> str:
         or re.fullmatch(r"[A-Za-z0-9_.@+-]+(?:/[A-Za-z0-9_.@+-]+)*", value) is None
     ):
         raise ValueError("Un chemin de fichier GitHub est invalide.")
+    parts = [part.lower() for part in value.split("/")]
+    if len(parts) >= 2 and parts[0] == ".github" and parts[1] in {"workflows", "actions"}:
+        raise ValueError(
+            "Les workflows et actions GitHub ne peuvent pas être modifiés via ORIA Plugins."
+        )
     blocked = {
         ".env", ".env.local", ".env.production", ".env.development",
         "id_rsa", "id_ed25519", "credentials.json", "service-account.json",
         ".npmrc", ".pypirc", "known_hosts",
     }
-    parts = [part.lower() for part in value.split("/")]
     if any(
         part in blocked or part.startswith(".env.")
         or part.endswith((".pem", ".key", ".p12", ".pfx", ".jks"))

@@ -387,7 +387,7 @@ export default function OriaPluginActionApprovals({
                           <div key={key} className="min-w-0">
                             <dt className="text-[11px] font-semibold text-muted">{label}</dt>
                             {longText ? (
-                              <dd className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-surface-secondary/60 p-2.5 text-xs leading-5 text-foreground">{text.slice(0, 20_000)}</dd>
+                              <dd className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-surface-secondary/60 p-2.5 text-xs leading-5 text-foreground">{text.slice(0, 64_000)}</dd>
                             ) : (
                               <dd className="mt-0.5 break-words text-xs leading-5 text-foreground">{text.slice(0, 2_000)}</dd>
                             )}

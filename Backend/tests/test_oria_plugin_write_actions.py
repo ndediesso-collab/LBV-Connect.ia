@@ -182,3 +182,12 @@ def test_render_deploy_rejects_invalid_service_ids():
             user_id=USER_ID,
             arguments={"service_id": "x", "commit_id": None},
         )
+
+
+@pytest.mark.parametrize("path", [
+    ".github/workflows/publish.yml",
+    ".github/actions/deploy/action.yml",
+])
+def test_github_writes_block_automatically_executed_workflow_files(path):
+    with pytest.raises(ValueError, match="workflows et actions GitHub"):
+        actions._safe_github_file_path(path)
