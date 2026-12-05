@@ -161,6 +161,7 @@ export default function OriaActivityCommercialDashboardPage() {
     const rows = Array.isArray(payload.businesses) ? payload.businesses : [];
     setBusinesses(rows);
     setBusinessId(current => current && rows.some(row => row.id === current) ? current : (rows[0] ? rows[0].id : ""));
+    if (rows.length === 0) setLoading(false);
   }, [api]);
 
   const loadSummary = useCallback(async (id: string, start: string, end: string) => {
@@ -209,24 +210,20 @@ export default function OriaActivityCommercialDashboardPage() {
 
   useEffect(() => {
     let active = true;
+    // This async loader updates state only after the businesses request resolves.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadBusinesses().catch(err => {
-      if (active) setError(err instanceof Error ? err.message : "Impossible de charger les activités.");
-    }).finally(() => {
-      if (active) setLoading(false);
+      if (active) {
+        setError(err instanceof Error ? err.message : "Impossible de charger les activités.");
+        setLoading(false);
+      }
     });
     return () => { active = false; };
   }, [loadBusinesses]);
 
   useEffect(() => {
-    if (!businessId) {
-      setSummary(null);
-      setReports([]);
-      setLoading(false);
-      return;
-    }
+    if (!businessId) return;
     let active = true;
-    setLoading(true);
-    setError("");
     Promise.all([loadSummary(businessId, startDate, endDate), loadReports(businessId), loadModels(businessId)])
       .catch(err => { if (active) setError(err instanceof Error ? err.message : "Impossible de charger le bilan."); })
       .finally(() => { if (active) setLoading(false); });
@@ -293,7 +290,7 @@ export default function OriaActivityCommercialDashboardPage() {
           </div>
           <div className="flex items-center gap-2">
             <Link href="/commerce/operations" className="hidden rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary sm:inline-flex">Opérations</Link>
-            <select aria-label="Activité sélectionnée" value={businessId} onChange={event => setBusinessId(event.target.value)} className="max-w-[190px] rounded-xl border border-border bg-surface px-3 py-2 text-xs font-semibold">
+            <select aria-label="Activité sélectionnée" value={businessId} onChange={event => { setLoading(true); setError(""); setSummary(null); setReports([]); setActiveReport(null); setBusinessId(event.target.value); }} className="max-w-[190px] rounded-xl border border-border bg-surface px-3 py-2 text-xs font-semibold">
               {businesses.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
             </select>
           </div>
@@ -305,7 +302,7 @@ export default function OriaActivityCommercialDashboardPage() {
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-muted">{selectedBusiness ? selectedBusiness.name : "ACTIVITÉ"}</p>
             <h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">Bilan commercial</h1>
-            <p className="mt-1 max-w-2xl text-sm text-muted">Les chiffres de l'activité, calculés à partir des clients, opérations, paiements, catalogue et billetterie. L'Assistant reste facultatif.</p>
+            <p className="mt-1 max-w-2xl text-sm text-muted">Les chiffres de l&apos;activité, calculés à partir des clients, opérations, paiements, catalogue et billetterie. L&apos;Assistant reste facultatif.</p>
           </div>
           <button type="button" onClick={() => void refresh(businessId, startDate, endDate)} disabled={refreshing || !businessId} className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-xs font-semibold hover:bg-surface-secondary disabled:opacity-50">
             <RefreshCw size={14} className={refreshing ? "animate-spin" : ""} /> Actualiser
@@ -315,15 +312,15 @@ export default function OriaActivityCommercialDashboardPage() {
         <section className="mb-5 rounded-2xl border border-border bg-surface p-4">
           <div className="flex flex-wrap items-end gap-3">
             <label className="grid gap-1 text-xs font-medium text-muted">Du
-              <input type="date" value={startDate} max={endDate} onChange={event => setStartDate(event.target.value)} className="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground" />
+              <input type="date" value={startDate} max={endDate} onChange={event => { setLoading(true); setError(""); setStartDate(event.target.value); }} className="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground" />
             </label>
             <label className="grid gap-1 text-xs font-medium text-muted">Au
-              <input type="date" value={endDate} min={startDate} onChange={event => setEndDate(event.target.value)} className="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground" />
+              <input type="date" value={endDate} min={startDate} onChange={event => { setLoading(true); setError(""); setEndDate(event.target.value); }} className="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground" />
             </label>
             <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={() => { const range = rangeForDays(7); setStartDate(range.start); setEndDate(range.end); }} className="rounded-lg border border-border px-3 py-2 text-xs hover:bg-surface-secondary">7 jours</button>
-              <button type="button" onClick={() => { const range = rangeForDays(30); setStartDate(range.start); setEndDate(range.end); }} className="rounded-lg border border-border px-3 py-2 text-xs hover:bg-surface-secondary">30 jours</button>
-              <button type="button" onClick={() => { const now = new Date(); setStartDate(isoDate(new Date(now.getFullYear(), now.getMonth(), 1))); setEndDate(isoDate(now)); }} className="rounded-lg border border-border px-3 py-2 text-xs hover:bg-surface-secondary">Ce mois</button>
+              <button type="button" onClick={() => { const range = rangeForDays(7); setLoading(true); setError(""); setStartDate(range.start); setEndDate(range.end); }} className="rounded-lg border border-border px-3 py-2 text-xs hover:bg-surface-secondary">7 jours</button>
+              <button type="button" onClick={() => { const range = rangeForDays(30); setLoading(true); setError(""); setStartDate(range.start); setEndDate(range.end); }} className="rounded-lg border border-border px-3 py-2 text-xs hover:bg-surface-secondary">30 jours</button>
+              <button type="button" onClick={() => { const now = new Date(); setLoading(true); setError(""); setStartDate(isoDate(new Date(now.getFullYear(), now.getMonth(), 1))); setEndDate(isoDate(now)); }} className="rounded-lg border border-border px-3 py-2 text-xs hover:bg-surface-secondary">Ce mois</button>
             </div>
             <p className="ml-auto text-[11px] text-muted">Fuseau : {summary ? summary.period.timezone : (selectedBusiness?.timezone || "Africa/Libreville")}</p>
           </div>
@@ -337,7 +334,7 @@ export default function OriaActivityCommercialDashboardPage() {
         ) : !businessId ? (
           <div className="rounded-2xl border border-border bg-surface p-8 text-center">
             <h2 className="font-semibold">Aucune activité disponible</h2>
-            <p className="mt-2 text-sm text-muted">Crée une activité ou demande à son propriétaire de t'y donner accès.</p>
+            <p className="mt-2 text-sm text-muted">Crée une activité ou demande à son propriétaire de t&apos;y donner accès.</p>
             <Link href="/commerce" className="mt-4 inline-flex rounded-xl bg-foreground px-4 py-2.5 text-sm font-semibold text-background">Ouvrir ORIA Activité</Link>
           </div>
         ) : !summary ? (
@@ -429,7 +426,7 @@ export default function OriaActivityCommercialDashboardPage() {
 
             <section className="grid gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(320px,0.8fr)]">
               <div className="rounded-2xl border border-border bg-surface p-4 sm:p-5">
-                <div className="mb-4 flex items-center gap-2"><Sparkles size={18} className="text-muted" /><div><h2 className="text-sm font-semibold">Interprétation IA</h2><p className="text-xs text-muted">Analyse agrégée facturée avec les crédits du Chat principal. Aucune identité client n'est transmise.</p></div></div>
+                <div className="mb-4 flex items-center gap-2"><Sparkles size={18} className="text-muted" /><div><h2 className="text-sm font-semibold">Interprétation IA</h2><p className="text-xs text-muted">Analyse agrégée facturée avec les crédits du Chat principal. Aucune identité client n&apos;est transmise.</p></div></div>
                 {modelError && <p role="status" className="mb-3 rounded-xl bg-surface-secondary p-3 text-xs text-muted">{modelError}</p>}
                 <div className="flex flex-wrap items-end gap-3">
                   <label className="grid min-w-[220px] flex-1 gap-1 text-xs font-medium text-muted">Modèle IA
@@ -438,7 +435,7 @@ export default function OriaActivityCommercialDashboardPage() {
                     </select>
                   </label>
                   <button type="button" disabled={!models.length || reportBusy || refreshing} onClick={() => void generateReport()} className="inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-50">
-                    {reportBusy ? <LoaderCircle size={15} className="animate-spin" /> : <Sparkles size={15} />} Générer l'interprétation
+                    {reportBusy ? <LoaderCircle size={15} className="animate-spin" /> : <Sparkles size={15} />} Générer l&apos;interprétation
                   </button>
                 </div>
                 <p className="mt-3 text-[11px] text-muted">Fournisseur : {provider || "—"} · Pack : {packId || "—"} · Aucun rapport IA gratuit.</p>
