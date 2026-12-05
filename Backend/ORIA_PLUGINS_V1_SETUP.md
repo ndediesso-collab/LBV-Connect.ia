@@ -95,3 +95,17 @@ The ORIA "Disconnect" action deletes ORIA's encrypted credential copy. It does n
 ## Scope of this first delivery
 
 This first delivery covers connection, encrypted storage, connection checks and disconnection. It does not yet expose Gmail messages, GitHub repositories, Supabase SQL/data access or Render deployments to the main chat model. The next stage will introduce an explicit read-only action allowlist and route those results into the main chat. Sending messages, changing repositories/databases or deploying services must remain behind a separate explicit confirmation step.
+
+
+## Write-action confirmation foundation
+
+The additive migration `Backend/oria_plugin_action_approvals_v1.sql` creates a private pending-action store. Proposed arguments and the user-visible preview are encrypted with the same server-side AES-GCM vault key as connector credentials. The authenticated user can list, confirm or cancel only their own unexpired proposals.
+
+The lifecycle is atomic:
+1. `pending` -> `approved` only after an explicit authenticated confirmation.
+2. `approved` -> `executing` through a separate one-time server-side claim.
+3. `executing` -> `succeeded` or `failed` after the provider handler reports its result.
+
+Expired, cancelled, consumed or cross-user actions cannot be approved or claimed. The API confirmation endpoint only records approval and explicitly does not execute a provider write. No write tool is registered yet; Gmail send, GitHub issue creation, Supabase writes and Render deploy remain disabled until their provider scopes, dedicated handlers and frontend preview/confirmation flow are validated.
+
+Apply `Backend/oria_plugin_action_approvals_v1.sql` only after the existing `oria_plugins_v1.sql` migration. This source change does not apply migrations or change live provider permissions.
