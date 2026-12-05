@@ -936,9 +936,13 @@ def _requires_deep_analysis(message: str) -> bool:
     text = str(message or "").casefold()
     return any(term in text for term in (
         "analyse", "analyser", "audit", "diagnostic", "revue de code",
-        "revoir le code", "inspecte", "inspection", "évalue", "evaluer",
-        "évaluation", "evaluation", "examine", "examiner", "compare",
-        "comparaison", "review", "due diligence",
+        "revoir le code", "inspecte", "inspection", "inspecter", "évalue",
+        "evaluer", "évaluation", "evaluation", "examine", "examiner",
+        "compare", "comparaison", "review", "due diligence",
+        "vérifie", "verifie", "vérifier", "verifier", "contrôle",
+        "controle", "contrôler", "controler", "passe tout en revue",
+        "de bout en bout", "exhaustif", "exhaustive", "étudie", "etudie",
+        "faire le tour", "fais le tour",
     ))
 
 
@@ -949,7 +953,8 @@ def _requires_text_writing(message: str) -> bool:
         "rédige", "redige", "rédiger", "rediger", "écris", "ecris",
         "écrire", "ecrire", "réécris", "reecris", "reformule",
         "corrige", "corriger", "améliore", "ameliore", "prépare",
-        "prepare", "draft", "rewrite", "proofread", "polish",
+        "prepare", "reprends", "reprend", "raccourcis", "allonge",
+        "développe", "developpe", "draft", "rewrite", "proofread", "polish",
     )
     subjects = (
         "message", "mail", "email", "courriel", "lettre", "texte",
@@ -960,9 +965,15 @@ def _requires_text_writing(message: str) -> bool:
         "communique", "article", "newsletter", "slogan", "script",
         "document", "compte rendu", "contrat", "mémo", "memo",
     )
-    return any(action in text for action in actions) and any(
-        subject in text for subject in subjects
-    )
+    has_action = any(action in text for action in actions)
+    has_subject = any(subject in text for subject in subjects)
+    # Les demandes courtes de révision reprennent souvent un texte déjà
+    # visible dans l'historique ("reprends-le", "corrige ça", "raccourcis").
+    has_text_reference = any(reference in text for reference in (
+        "ça", "cela", "ceci", "le texte", "la version", "le message",
+        "la formulation", "ce passage", "le paragraphe",
+    ))
+    return has_action and (has_subject or has_text_reference)
 
 
 def _artifact_formats_for_prompt(artifact_types) -> tuple[str, ...]:
