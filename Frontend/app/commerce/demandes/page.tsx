@@ -75,7 +75,7 @@ function emailLabel(status?: string): string {
   return "Pas d'e-mail configuré";
 }
 
-function dateLabel(value?: string) {
+function dateLabel(value?: string | null) {
   if (!value) return "Date indisponible";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "Date indisponible";
