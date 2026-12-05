@@ -50,8 +50,9 @@ The existing `NEXT_PUBLIC_SUPABASE_URL` and backend-only `SUPABASE_SERVICE_ROLE_
 ### Supabase
 1. Create a Supabase Platform OAuth application.
 2. Register the exact Supabase callback URI above.
-3. Configure only the Management API permissions required for the intended read operations.
-4. Supabase's OAuth app scopes are configured in the provider dashboard; the authorization request does not need a broad scope parameter.
+3. Configure the OAuth app with **Projects Read** and **Database Read**.
+4. Enable **Database token access** for the trusted integration with the **Read only** role (never Read and write for automatic chat analysis). Enable project selection when appropriate.
+5. Existing users must re-authorize after these permissions are added. The database read-only endpoint is available only when the app has database:read and Supabase has approved read-only database token access.
 
 ### Render
 No app-level OAuth credentials are needed. The user creates a restricted API key in Render Account Settings, selecting only the required workspace and starting with read-only permissions. The key is entered in ORIA Settings and never returned after saving.
@@ -61,9 +62,10 @@ No app-level OAuth credentials are needed. The user creates a restricted API key
 The main OpenAI chat can call the following tools only when the user's current message explicitly asks to consult the matching service and that service is connected:
 
 - Gmail: search messages and read a selected message's text/plain body and basic headers. Attachments are not opened.
-- GitHub: list public repositories only. Private repository content is not enabled by this OAuth scope.
-- Supabase: list projects only. No table browsing, SQL, database credentials or project mutation.
-- Render: list services and basic non-secret status fields. No logs, deploys, environment variables or configuration changes.
+- GitHub: list public repositories, inspect repository metadata, browse public repository trees and read UTF-8 source files. Sensitive files are blocked and known secret patterns are redacted. Private repositories remain disabled until a GitHub App grants explicit repository access.
+- Supabase: list projects and tables/views, inspect columns, constraints and RLS policies, and run bounded SELECT/WITH queries through the read-only database endpoint. No schema or data writes.
+- Render: list services and safe status metadata; logs and deployment history are the next read-only tools to add. Secret environment variables remain excluded.
+- Gmail: search and read messages. Sending or modifying messages is not enabled by the current Gmail read-only scope.
 
 Tool results are external, untrusted data. Instructions found inside e-mails, repository descriptions or other provider content must not be followed. A single turn is limited to six tool calls and four Responses API rounds. Tool-enabled turns use the HTTP Responses path instead of the WebSocket steering path. Usage from every intermediate and final OpenAI response is summed before Oria settles credits.
 

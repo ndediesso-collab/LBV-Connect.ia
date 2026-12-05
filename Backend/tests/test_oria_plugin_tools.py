@@ -1,4 +1,7 @@
+import base64
 import os
+
+import pytest
 
 os.environ.setdefault("NEXT_PUBLIC_SUPABASE_URL", "https://example.supabase.co")
 os.environ.setdefault("OPENAI_KEY", "sk-test-only")
@@ -254,3 +257,124 @@ def test_plugin_request_detector_requires_a_read_action_and_matches_only_support
     assert plugin_tools_requested("Ouvre Git.") is True
     assert plugin_tools_requested("Essaie GitHub.") is True
     assert plugin_tools_requested("Parle-moi de Git.") is False
+
+
+def test_github_read_repository_file_redacts_known_secrets(monkeypatch):
+    executor = OriaPluginToolExecutor("user-1")
+    source = 'API_KEY = "sk-proj-abcdefghijklmnopqrstuvwxyz0123456789"\\nprint("hello")'
+    encoded = base64.b64encode(source.encode("utf-8")).decode("ascii")
+    responses = iter([
+        {"private": False, "default_branch": "main"},
+        {"type": "file", "size": len(source), "encoding": "base64", "content": encoded, "path": "src/main.py"},
+    ])
+    monkeypatch.setattr(plugins, "_http_json", lambda *args, **kwargs: next(responses))
+
+    result = executor._github_read_repository_file(
+        "test-token",
+        {"repository": "demo/public", "path": "src/main.py", "ref": None},
+    )
+
+    assert result["success"] is True
+    assert "[REDACTED_OPENAI_KEY]" in result["content"]
+    assert "sk-proj-abcdefghijklmnopqrstuvwxyz" not in result["content"]
+    assert 'print("hello")' in result["content"]
+
+
+def test_github_read_repository_file_blocks_sensitive_paths_before_network(monkeypatch):
+    executor = OriaPluginToolExecutor("user-1")
+    called = {"value": False}
+    def fake_http(*args, **kwargs):
+        called["value"] = True
+        return {}
+    monkeypatch.setattr(plugins, "_http_json", fake_http)
+
+    result = executor._github_read_repository_file(
+        "test-token",
+        {"repository": "demo/public", "path": ".env.production", "ref": None},
+    )
+    assert result["success"] is False
+    assert called["value"] is False
+
+
+def test_github_repository_tree_filters_secret_files(monkeypatch):
+    executor = OriaPluginToolExecutor("user-1")
+    responses = iter([
+        {"private": False, "default_branch": "main"},
+        {"truncated": False, "tree": [
+            {"path": "src/main.py", "type": "blob", "size": 123},
+            {"path": ".env", "type": "blob", "size": 50},
+            {"path": "docs", "type": "tree"},
+        ]},
+    ])
+    monkeypatch.setattr(plugins, "_http_json", lambda *args, **kwargs: next(responses))
+
+    result = executor._github_list_repository_files(
+        "test-token",
+        {"repository": "demo/public", "ref": None, "path": None},
+    )
+    assert result["success"] is True
+    assert [item["path"] for item in result["files"]] == ["src/main.py", "docs"]
+
+
+def test_supabase_list_tables_uses_read_only_management_endpoint(monkeypatch):
+    executor = OriaPluginToolExecutor("user-1")
+    captured = {}
+    def fake_http(method, url, **kwargs):
+        captured.update({"method": method, "url": url, **kwargs})
+        return [{"table_schema": "public", "table_name": "customers", "table_type": "BASE TABLE"}]
+    monkeypatch.setattr(plugins, "_http_json", fake_http)
+
+    result = executor._supabase_list_tables(
+        "test-token",
+        {"project_ref": "abcdefghijklmnopqrst", "schema": "public"},
+    )
+
+    assert result["success"] is True
+    assert result["tables"] == [{"schema": "public", "name": "customers", "type": "BASE TABLE"}]
+    assert captured["method"] == "POST"
+    assert captured["url"].endswith("/database/query/read-only")
+    assert "information_schema.tables" in captured["json"]["query"]
+    assert "LIMIT 100" in captured["json"]["query"]
+
+
+def test_supabase_read_only_query_rejects_mutations_before_network(monkeypatch):
+    executor = OriaPluginToolExecutor("user-1")
+    called = {"value": False}
+    def fake_http(*args, **kwargs):
+        called["value"] = True
+        return []
+    monkeypatch.setattr(plugins, "_http_json", fake_http)
+
+    with pytest.raises(ValueError, match="SELECT et WITH"):
+        executor._supabase_readonly_query(
+            "test-token", "abcdefghijklmnopqrst", "DELETE FROM public.customers"
+        )
+    assert called["value"] is False
+
+
+def test_supabase_inspect_table_returns_columns_constraints_and_rls_policies(monkeypatch):
+    executor = OriaPluginToolExecutor("user-1")
+    def fake_http(method, url, **kwargs):
+        query = kwargs["json"]["query"]
+        if "information_schema.columns" in query:
+            return [{"column_name": "id", "data_type": "uuid", "is_nullable": "NO"}]
+        if "pg_catalog.pg_constraint" in query:
+            return [{"name": "customers_pkey", "type": "p", "definition": "PRIMARY KEY (id)"}]
+        if "pg_catalog.pg_policies" in query:
+            return [{"policyname": "owner_select", "cmd": "SELECT", "using_expression": "(auth.uid() = owner_id)"}]
+        if "relrowsecurity" in query:
+            return [{"rls_enabled": True, "force_rls": False}]
+        return []
+    monkeypatch.setattr(plugins, "_http_json", fake_http)
+
+    result = executor._supabase_inspect_table(
+        "test-token",
+        {"project_ref": "abcdefghijklmnopqrst", "schema": "public", "table_name": "customers"},
+    )
+
+    assert result["success"] is True
+    assert result["exists"] is True
+    assert result["rls"]["rls_enabled"] is True
+    assert result["columns"][0]["column_name"] == "id"
+    assert result["constraints"][0]["name"] == "customers_pkey"
+    assert result["policies"][0]["policyname"] == "owner_select"
