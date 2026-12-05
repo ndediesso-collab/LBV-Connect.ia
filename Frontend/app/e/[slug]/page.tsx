@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useParams } from "next/navigation";
-import { CalendarDays, CheckCircle2, LoaderCircle, MapPin, Ticket } from "lucide-react";
+import { CalendarDays, CheckCircle2, LoaderCircle, MapPin, Ticket, Wallet } from "lucide-react";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
 
@@ -104,9 +104,12 @@ export default function PublicEventPurchasePage() {
         : null
     );
     if (savedToken && savedToken.length >= 32 && savedToken.length <= 256) {
-      setAccessToken(savedToken);
       window.sessionStorage.setItem(`oria-ticket-order:${slug}`, savedToken);
-      void loadOrder(savedToken).catch(() => {
+      void Promise.resolve().then(() => {
+        if (!active) return;
+        setAccessToken(savedToken);
+        return loadOrder(savedToken);
+      }).catch(() => {
         if (active) window.sessionStorage.removeItem(`oria-ticket-order:${slug}`);
       });
     }
@@ -260,7 +263,7 @@ export default function PublicEventPurchasePage() {
                   <label className="grid gap-1.5 text-xs font-semibold">Numéro du compte qui effectuera le paiement
                     <input required type="tel" minLength={9} maxLength={16} pattern="\\+[1-9][0-9]{7,14}" value={payerPhone} onChange={e => setPayerPhone(e.target.value)} placeholder="+24106000000" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
                   </label>
-                  <p className="text-[10px] leading-4 text-muted">Ces coordonnées seront enregistrées avec la réservation. Tu n'auras pas à les ressaisir après le transfert.</p>
+                  <p className="text-[10px] leading-4 text-muted">Ces coordonnées seront enregistrées avec la réservation. Tu n&apos;auras pas à les ressaisir après le transfert.</p>
                 </div>
                 <label className="grid gap-1.5 text-xs font-semibold">E-mail (facultatif)
                   <input type="email" maxLength={320} value={buyer.email} onChange={e => setBuyer(v => ({ ...v, email: e.target.value }))} placeholder="nom@exemple.com" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
@@ -335,7 +338,7 @@ export default function PublicEventPurchasePage() {
                       >
                         {saving ? "Envoi…" : "J'ai effectué le transfert"}
                       </button>
-                      <p className="text-[10px] leading-4 text-muted">En confirmant, tu indiques que le transfert a été effectué. Le billet reste en attente de la vérification par l'organisateur.</p>
+                      <p className="text-[10px] leading-4 text-muted">En confirmant, tu indiques que le transfert a été effectué. Le billet reste en attente de la vérification par l&apos;organisateur.</p>
                     </div>
                   )}
                   <button disabled={saving} onClick={() => void refreshStatus()} className="mt-3 w-full rounded-xl border border-border px-4 py-3 text-xs font-semibold disabled:opacity-40">Actualiser le statut</button>
