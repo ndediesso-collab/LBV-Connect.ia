@@ -1147,9 +1147,13 @@ export function PublicAssistantPage({ view = "chat" }: { view?: PublicAssistantV
           .oria-business-description { max-width: 190px; font-size: 11px; }
           .oria-status { padding: 7px 9px; font-size: 10px; }
           .oria-status-label { display: none; }
-          .oria-header-actions { gap: 6px; }
-          .oria-header-shop-link { min-height: 32px; padding: 6px 8px; font-size: 10px; }
-          .oria-icon-button { width: 34px; height: 34px; }
+          .oria-business-identity { flex: 1; min-width: 0; }
+          .oria-header-actions { gap: 4px; }
+          .oria-header-shop-link { width: 30px; min-width: 30px; min-height: 30px; padding: 0; }
+          .oria-header-shop-link span { display: none; }
+          .oria-header-actions select { max-width: 78px !important; }
+          .oria-status { gap: 0; padding: 7px; }
+          .oria-icon-button { width: 30px; height: 30px; }
           .oria-conversation { min-height: 0; padding: 24px 16px 18px; }
           .oria-welcome-block { margin-top: 8px; margin-bottom: 24px; }
           .oria-welcome-block h1 { font-size: 25px; }
