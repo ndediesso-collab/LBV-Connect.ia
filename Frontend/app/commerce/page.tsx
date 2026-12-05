@@ -580,8 +580,8 @@ export default function OriaCommercePage() {
       <header className="sticky top-0 z-30 border-b border-border bg-background/90 backdrop-blur-xl">
         <div className="mx-auto flex max-w-[1500px] items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
-            <Link href="/chat" aria-label="Retour au chat" className="grid size-9 shrink-0 place-items-center rounded-xl border border-border hover:bg-surface-secondary">
-              <ArrowLeft size={17} />
+            <Link href="/chat" aria-label="Retour au chat" className="inline-flex shrink-0 items-center gap-2 rounded-xl border border-border px-3 py-2 text-xs font-semibold text-muted transition hover:bg-surface-secondary hover:text-foreground">
+              <ArrowLeft size={15} /> Retour au Chat
             </Link>
           </div>
           <div className="flex items-center gap-2">
