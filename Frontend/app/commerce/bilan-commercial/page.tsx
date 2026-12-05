@@ -224,6 +224,8 @@ export default function OriaActivityCommercialDashboardPage() {
   useEffect(() => {
     if (!businessId) return;
     let active = true;
+    // These loaders update React state only after their API requests resolve.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     Promise.all([loadSummary(businessId, startDate, endDate), loadReports(businessId), loadModels(businessId)])
       .catch(err => { if (active) setError(err instanceof Error ? err.message : "Impossible de charger le bilan."); })
       .finally(() => { if (active) setLoading(false); });
