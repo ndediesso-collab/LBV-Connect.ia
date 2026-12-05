@@ -318,7 +318,7 @@ export default function OriaActivityCommercialDashboardPage() {
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-muted">{selectedBusiness ? selectedBusiness.name : "ACTIVITÉ"}</p>
             <h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">Bilan commercial</h1>
-            <p className="mt-1 max-w-2xl text-sm text-muted">Les chiffres de l&apos;activité, calculés à partir des clients, opérations, paiements, catalogue et billetterie. L'Assistant reste facultatif.</p>
+            <p className="mt-1 max-w-2xl text-sm text-muted">Les chiffres de l&apos;activité, calculés à partir des clients, opérations, paiements, catalogue et billetterie. L&apos;Assistant reste facultatif.</p>
           </div>
           <button type="button" onClick={() => void refresh(businessId, startDate, endDate)} disabled={refreshing || !businessId} className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-xs font-semibold hover:bg-surface-secondary disabled:opacity-50">
             <RefreshCw size={14} className={refreshing ? "animate-spin" : ""} /> Actualiser

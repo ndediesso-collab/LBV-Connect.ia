@@ -145,9 +145,14 @@ export default function OriaActivityOperationsPage() {
   useEffect(() => {
     if (!businessId) return;
     let active = true;
-    Promise.all([loadCustomers(businessId), loadOperations(businessId, filter)])
-      .catch(err => { if (active) setError(err instanceof Error ? err.message : "Impossible de charger les opérations."); })
-      .finally(() => { if (active) setLoading(false); });
+    Promise.resolve().then(() => Promise.all([
+      loadCustomers(businessId),
+      loadOperations(businessId, filter),
+    ])).catch(err => {
+      if (active) setError(err instanceof Error ? err.message : "Impossible de charger les opérations.");
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
     return () => { active = false; };
   }, [businessId, filter, loadCustomers, loadOperations]);
 
