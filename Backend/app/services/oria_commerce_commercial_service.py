@@ -12,7 +12,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import HTTPException
 
-from app.core.supabase import supabase
 from app.services.oria_commerce_service import CommerceError, OriaCommerceService
 
 logger = logging.getLogger("oria.commerce.commercial")
