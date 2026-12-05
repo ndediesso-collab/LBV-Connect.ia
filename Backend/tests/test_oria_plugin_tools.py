@@ -601,3 +601,16 @@ def test_supabase_list_triggers_returns_action_and_timing(monkeypatch):
     assert result["success"] is True
     assert result["triggers"][0]["table"] == "customers"
     assert result["triggers"][0]["timing"] == "BEFORE"
+
+
+def test_plugin_tool_results_are_bounded_before_returning_to_the_model():
+    result = OriaPluginToolExecutor._limit_model_result({
+        "success": True,
+        "count": 1,
+        "body_text": "x" * 50_000,
+    })
+
+    assert result["success"] is True
+    assert result["truncated"] is True
+    assert len(result["preview"]) < OriaPluginToolExecutor.MAX_MODEL_RESULT_CHARS
+    assert "partielle" in result["note"]

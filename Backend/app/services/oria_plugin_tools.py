@@ -319,6 +319,7 @@ class OriaPluginToolExecutor:
     """Exécuteur serveur des outils externes V1, limités à la lecture."""
 
     MAX_CALLS_PER_TURN = 6
+    MAX_MODEL_RESULT_CHARS = 24_000
 
     def __init__(self, user_id: str):
         self.user_id = str(user_id)
@@ -393,6 +394,23 @@ class OriaPluginToolExecutor:
             # La tentative reste au statut "started", ce qui signale un
             # rapprochement nécessaire sans masquer le résultat utilisateur.
             logger.exception("ORIA_PLUGIN_AUDIT_UPDATE_FAILED tool_audit_id=%s", audit_id)
+
+    @classmethod
+    def _limit_model_result(cls, result: dict[str, Any]) -> dict[str, Any]:
+        serialized = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+        if len(serialized) <= cls.MAX_MODEL_RESULT_CHARS:
+            return result
+        return {
+            "success": bool(result.get("success")),
+            "truncated": True,
+            "original_characters": len(serialized),
+            "preview": serialized[: cls.MAX_MODEL_RESULT_CHARS - 500],
+            "note": (
+                "Le résultat complet dépassait la limite de sécurité du contexte. "
+                "Cette prévisualisation est partielle ; réduisez le périmètre de la demande "
+                "pour analyser un sous-ensemble."
+            ),
+        }
 
     @staticmethod
     def _headers(provider: str, token: str) -> dict[str, str]:
@@ -1235,7 +1253,7 @@ class OriaPluginToolExecutor:
 
             count = int(result.get("count") or 1)
             self._audit_finish(audit_id, status="success", resource_count=count)
-            return result
+            return self._limit_model_result(result)
         except plugins.PluginReauthenticationRequired as exc:
             plugins.mark_connection_status(
                 user_id=self.user_id, provider=provider, status="reauth_required"
