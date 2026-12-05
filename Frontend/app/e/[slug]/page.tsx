@@ -88,7 +88,7 @@ export default function PublicEventPurchasePage() {
       .then(payload => {
         if (!active) return;
         setEvent(payload.event);
-        setSelectedType(payload.event.ticket_types?.[0]?.id || "");
+        setSelectedType(payload.event.ticket_types?.find(item => item.available > 0)?.id || payload.event.ticket_types?.[0]?.id || "");
         if (!payload.event.airtel_money_number && payload.event.moov_money_number) {
           setPaymentMethod("moov_money");
         }
@@ -419,7 +419,7 @@ export default function PublicEventPurchasePage() {
                 {saving ? <LoaderCircle size={17} className="animate-spin" /> : <Ticket size={17} />}
                 {saving ? "Création de la réservation…" : "Réserver mes billets"}
               </button>
-              <p className="mt-3 flex items-center justify-center gap-1.5 text-center text-[10px] leading-4 text-muted"><LockKeyholeIcon /> Le billet QR sera émis après vérification du paiement par l&apos;organisateur.</p>
+              <p className="mt-3 flex items-center justify-center gap-1.5 text-center text-[10px] leading-4 text-muted"><ShieldCheck size={12} /> Le billet QR sera émis après vérification du paiement par l&apos;organisateur.</p>
             </form>
           ) : (
             <div>
@@ -448,9 +448,9 @@ export default function PublicEventPurchasePage() {
                     </p>
                     <div className="mt-3 rounded-xl border border-amber-200 bg-white p-3">
                       <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-amber-800/70">Numéro destinataire</p>
-                      <p className="mt-1 text-xl font-black tracking-tight">{orderPaymentNumber || "Numéro non configuré — contacte l&apos;organisateur."}</p>
+                      <p className="mt-1 text-xl font-black tracking-tight">{orderPaymentNumber || "Numéro non configuré — contacte l'organisateur."}</p>
                     </div>
-                    {order.payment_instructions && <p className="mt-3 whitespace-pre-wrap text-xs leading-5">{order.payment_instructions}</p>}
+                    {event.payment_instructions && <p className="mt-3 whitespace-pre-wrap text-xs leading-5">{order.payment_instructions}</p>}
                   </div>
 
                   {order.order.payer_name && order.order.payer_phone && (
@@ -464,7 +464,7 @@ export default function PublicEventPurchasePage() {
                   {order.order.payment_status !== "payment_submitted" && (
                     <button type="button" disabled={saving || !order.order.payer_name || !order.order.payer_phone} onClick={() => void submitPayment()} className="mt-4 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-neutral-950 px-4 py-3 text-sm font-bold text-white transition hover:bg-neutral-800 disabled:opacity-40">
                       {saving ? <LoaderCircle size={16} className="animate-spin" /> : <CheckCircle2 size={17} />}
-                      {saving ? "Transmission…" : "J&apos;ai effectué le transfert"}
+                      {saving ? "Transmission…" : "J'ai effectué le transfert"}
                     </button>
                   )}
 
