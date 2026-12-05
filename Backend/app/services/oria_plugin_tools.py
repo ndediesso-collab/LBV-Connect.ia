@@ -21,16 +21,18 @@ _PROVIDER_INTENTS = {
         re.IGNORECASE,
     ),
     "github": re.compile(
-        r"\b(github|git|d[eé]p[oô]ts?|repos?(?:itory)?s?|pull\s*requests?|"
-        r"commits?|branches?)\b",
+        r"\b(github|git|d[eé]p[oô]ts?|d[eé]p[oô]t|repos?(?:itory)?s?|pull\s*requests?|"
+        r"commits?|branches?|fichiers?|code|arborescences?)\b",
         re.IGNORECASE,
     ),
     "supabase": re.compile(
-        r"\b(supabase|projets?\s+supabase|mes\s+projets?\s+backend)\b",
+        r"\b(supabase|projets?\s+supabase|mes\s+projets?\s+backend|"
+        r"bases?\s+de\s+donn[eé]es|tables?|politiques?\s+rls|requ[eê]tes?\s+sql)\b",
         re.IGNORECASE,
     ),
     "render": re.compile(
-        r"\b(render|services?\s+render|instances?\s+render|serveurs?\s+render)\b",
+        r"\b(render|services?\s+render|instances?\s+render|serveurs?\s+render|"
+        r"journaux?|logs?|d[eé]ploiements?|deployments?|h[eé]bergement)\b",
         re.IGNORECASE,
     ),
 }
@@ -39,18 +41,16 @@ _PROVIDER_INTENTS = {
 _READ_ACTION_INTENT = re.compile(
     r"\b(consult\w*|recherch\w*|cherch\w*|retrouv\w*|lis\w*|lire|"
     r"ouvr\w*|essaie\w*|essaye\w*|test\w*|utilis\w*|montre\w*|"
-    r"affich\w*|list\w*|v[eé]rif\w*|regard\w*|analys\w*|"
-    r"check|search|read|open|show|list|review|look\s+up)\b",
+    r"affich\w*|list\w*|v[eé]rif\w*|regard\w*|analys\w*|explor\w*|"
+    r"inspect\w*|examin\w*|diagnostiqu\w*|d[eé]bogu\w*|"
+    r"check|search|read|open|show|list|review|look\s+up|debug)\b",
     re.IGNORECASE,
 )
 
 
 def plugin_tools_requested(message: str) -> bool:
     text = str(message or "")
-    # Le connecteur Render V1 ne lit pas les événements de déploiement.
-    # Ne pas déclencher la liste des services pour une demande différente.
-    if re.search(r"\b(d[eé]ploiements?|deployments?)\b", text, re.IGNORECASE):
-        return False
+    # Les actions de déploiement seront ajoutées à l'allowlist Render ; aucune écriture ici.
     return bool(_READ_ACTION_INTENT.search(text)) and any(
         pattern.search(text) for pattern in _PROVIDER_INTENTS.values()
     )
