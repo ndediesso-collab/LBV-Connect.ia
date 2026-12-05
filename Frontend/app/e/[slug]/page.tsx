@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useParams } from "next/navigation";
-import { CalendarDays, CheckCircle2, LoaderCircle, MapPin, Ticket, Wallet } from "lucide-react";
+import { ArrowLeft, CalendarDays, CheckCircle2, Clock3, LoaderCircle, MapPin, Minus, Plus, ShieldCheck, Ticket, Wallet } from "lucide-react";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
 
@@ -121,6 +121,10 @@ export default function PublicEventPurchasePage() {
   const paymentNumber = paymentMethod === "airtel_money"
     ? event?.airtel_money_number
     : event?.moov_money_number;
+  const maxQuantity = Math.min(8, chosenType?.available || 0);
+  const orderPaymentNumber = order
+    ? (order.order.payment_method === "airtel_money" ? event?.airtel_money_number : event?.moov_money_number)
+    : paymentNumber;
 
   async function createOrder(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
@@ -208,160 +212,294 @@ export default function PublicEventPurchasePage() {
   }
 
   return (
-    <main className="min-h-screen bg-background px-4 py-8 text-foreground sm:px-6">
-      <div className="mx-auto grid max-w-5xl gap-5 lg:grid-cols-[1fr_420px]">
-        <section className="rounded-3xl border border-border bg-surface p-6 sm:p-8">
-          <div className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-1.5 text-[11px] font-semibold text-muted"><Ticket size={14} /> Billetterie sécurisée ORIA</div>
-          <h1 className="mt-5 text-3xl font-semibold tracking-tight sm:text-4xl">{event.title}</h1>
-          <div className="mt-4 grid gap-2 text-sm text-muted">
-            <p className="flex items-center gap-2"><CalendarDays size={16} /> {dateLabel(event.starts_at)}</p>
-            <p className="flex items-center gap-2"><MapPin size={16} /> {event.venue}</p>
-          </div>
-          {event.description && <p className="mt-5 whitespace-pre-wrap text-sm leading-7 text-muted">{event.description}</p>}
-          <div className="mt-7 border-t border-border pt-5">
-            <h2 className="font-semibold">Informations importantes</h2>
-            <p className="mt-2 text-sm leading-6 text-muted">
-              Choisis tes billets, indique ton numéro de téléphone et règle ton achat avec Airtel Money ou Moov Money. Le billet QR est émis après vérification du paiement par l&apos;organisateur.
-            </p>
-          </div>
-        </section>
+    <main className="min-h-screen bg-background px-4 py-7 text-foreground sm:px-6 sm:py-10">
+      <div className="mx-auto grid max-w-6xl items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(420px,0.92fr)] lg:gap-7">
+        <div className="grid gap-4">
+          <section className="relative isolate self-start overflow-hidden rounded-[2rem] bg-gradient-to-br from-neutral-950 via-neutral-900 to-amber-950 p-6 text-white shadow-xl sm:p-9">
+            <div aria-hidden="true" className="pointer-events-none absolute -right-7 -top-8 -z-10 rotate-[-16deg] text-white/[0.07]">
+              <Ticket size={230} strokeWidth={1.1} />
+            </div>
+            <div aria-hidden="true" className="pointer-events-none absolute -bottom-24 -left-16 -z-10 size-64 rounded-full bg-amber-400/10 blur-3xl" />
+            <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-white/80">
+              <Ticket size={13} /> Billetterie officielle ORIA
+            </div>
+            <p className="mt-8 text-[10px] font-bold uppercase tracking-[0.24em] text-amber-300">Réservation en ligne</p>
+            <h1 className="mt-3 max-w-xl text-3xl font-black leading-[1.08] tracking-tight sm:text-5xl">{event.title}</h1>
+            {event.description && (
+              <p className="mt-4 max-w-xl whitespace-pre-wrap text-sm leading-6 text-white/70 sm:text-base">{event.description}</p>
+            )}
+            <div className="mt-7 grid gap-2 sm:grid-cols-2">
+              <div className="flex items-start gap-3 rounded-2xl border border-white/10 bg-white/[0.07] p-3.5">
+                <CalendarDays size={18} className="mt-0.5 shrink-0 text-amber-300" />
+                <div className="min-w-0">
+                  <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-white/45">Date et heure</p>
+                  <p className="mt-1 text-xs font-semibold leading-5 text-white sm:text-sm">{dateLabel(event.starts_at)}</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-3 rounded-2xl border border-white/10 bg-white/[0.07] p-3.5">
+                <MapPin size={18} className="mt-0.5 shrink-0 text-amber-300" />
+                <div className="min-w-0">
+                  <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-white/45">Lieu</p>
+                  <p className="mt-1 text-xs font-semibold leading-5 text-white sm:text-sm">{event.venue}</p>
+                </div>
+              </div>
+            </div>
+            <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-white/10 pt-5 text-[11px] text-white/65">
+              <span className="inline-flex items-center gap-1.5"><ShieldCheck size={14} className="text-amber-300" /> Réservation sans compte ORIA</span>
+              <span className="hidden text-white/25 sm:inline">•</span>
+              <span>Billet QR après validation du paiement</span>
+            </div>
+          </section>
 
-        <section className="rounded-3xl border border-border bg-surface p-5 sm:p-6">
-          {error && <div role="alert" className="mb-4 rounded-xl border border-red-300 bg-red-50 px-3 py-2.5 text-xs text-red-800">{error}</div>}
-          {notice && <div className="mb-4 rounded-xl border border-border bg-surface-secondary px-3 py-2.5 text-xs">{notice}</div>}
+          <section className="rounded-3xl border border-border bg-surface p-5 sm:p-6">
+            <h2 className="text-sm font-bold">Comment ça marche ?</h2>
+            <div className="mt-4 grid gap-4 sm:grid-cols-3">
+              <div className="flex gap-3 sm:block">
+                <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-surface-secondary text-xs font-black">01</span>
+                <div className="sm:mt-3">
+                  <p className="text-xs font-bold">Choisis tes places</p>
+                  <p className="mt-1 text-[11px] leading-5 text-muted">Sélectionne la catégorie et le nombre de billets souhaités.</p>
+                </div>
+              </div>
+              <div className="flex gap-3 sm:block">
+                <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-surface-secondary text-xs font-black">02</span>
+                <div className="sm:mt-3">
+                  <p className="text-xs font-bold">Effectue le transfert</p>
+                  <p className="mt-1 text-[11px] leading-5 text-muted">Paie avec Airtel Money ou Moov Money sur le numéro indiqué.</p>
+                </div>
+              </div>
+              <div className="flex gap-3 sm:block">
+                <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-surface-secondary text-xs font-black">03</span>
+                <div className="sm:mt-3">
+                  <p className="text-xs font-bold">Reçois tes billets</p>
+                  <p className="mt-1 text-[11px] leading-5 text-muted">Après contrôle du paiement, télécharge tes billets et leurs QR codes.</p>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <section className="min-w-0 rounded-[2rem] border border-border bg-surface p-5 shadow-sm sm:p-7">
+          {error && <div role="alert" className="mb-5 rounded-2xl border border-red-300 bg-red-50 px-4 py-3 text-xs leading-5 text-red-800">{error}</div>}
+          {notice && <div role="status" className="mb-5 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs leading-5 text-emerald-900">{notice}</div>}
 
           {!order ? (
             <form onSubmit={createOrder}>
-              <h2 className="text-xl font-semibold">Réserver mes billets</h2>
-              <p className="mt-1 text-xs text-muted">Aucun compte ORIA n&apos;est nécessaire.</p>
-              <div className="mt-5 grid gap-3">
-                <label className="grid gap-1.5 text-xs font-semibold">Type de billet
-                  <select value={selectedType} onChange={e => setSelectedType(e.target.value)} required className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal">
-                    {event.ticket_types.map(type => <option key={type.id} value={type.id} disabled={type.available < 1}>{type.name} — {money(type.unit_price, event.currency)} ({type.available} restant)</option>)}
-                  </select>
-                </label>
-                <label className="grid gap-1.5 text-xs font-semibold">Nombre de billets
-                  <select value={quantity} onChange={e => setQuantity(Number(e.target.value))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal">
-                    {Array.from({ length: Math.min(8, chosenType?.available || 0) }, (_, i) => i + 1).map(n => <option key={n} value={n}>{n}</option>)}
-                  </select>
-                </label>
-                <label className="grid gap-1.5 text-xs font-semibold">Nom complet
-                  <input required minLength={2} maxLength={160} value={buyer.name} onChange={e => setBuyer(v => ({ ...v, name: e.target.value }))} placeholder="Nom et prénom" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
-                </label>
-                <label className="grid gap-1.5 text-xs font-semibold">Téléphone du client
-                  <input required type="tel" minLength={9} maxLength={16} value={buyer.phone} onChange={e => {
-                    const value = e.target.value;
-                    setBuyer(v => ({ ...v, phone: value }));
-                    setPayerPhone(current => current.trim() ? current : value);
-                  }} placeholder="+24106000000" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
-                </label>
-                <div className="grid gap-3 rounded-xl border border-border bg-surface-secondary p-3 sm:col-span-2">
-                  <p className="text-xs font-semibold">Compte Mobile Money utilisé pour le paiement</p>
-                  <label className="grid gap-1.5 text-xs font-semibold">Nom exact du titulaire du compte
-                    <input required minLength={2} maxLength={160} value={payerName} onChange={e => setPayerName(e.target.value)} autoComplete="name" placeholder="Nom affiché sur le compte Airtel Money / Moov Money" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
-                  </label>
-                  <label className="grid gap-1.5 text-xs font-semibold">Numéro du compte qui effectuera le paiement
-                    <input required type="tel" minLength={9} maxLength={16} pattern="\\+[1-9][0-9]{7,14}" value={payerPhone} onChange={e => setPayerPhone(e.target.value)} placeholder="+24106000000" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
-                  </label>
-                  <p className="text-[10px] leading-4 text-muted">Ces coordonnées seront enregistrées avec la réservation. Tu n&apos;auras pas à les ressaisir après le transfert.</p>
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted">Votre réservation</p>
+                  <h2 className="mt-1 text-2xl font-black tracking-tight">Réserver mes billets</h2>
+                  <p className="mt-1.5 text-xs leading-5 text-muted">Quelques informations suffisent. Aucun compte ORIA n&apos;est nécessaire.</p>
                 </div>
-                <label className="grid gap-1.5 text-xs font-semibold">E-mail (facultatif)
-                  <input type="email" maxLength={320} value={buyer.email} onChange={e => setBuyer(v => ({ ...v, email: e.target.value }))} placeholder="nom@exemple.com" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
-                </label>
+                <span className="shrink-0 rounded-full bg-surface-secondary px-3 py-1.5 text-[10px] font-bold text-muted">Étape 1 / 2</span>
               </div>
-              <div className="mt-5 rounded-2xl bg-surface-secondary p-4">
-                <div className="flex items-center justify-between text-sm"><span className="text-muted">Total à payer</span><strong className="text-lg">{money(total, event.currency)}</strong></div>
+
+              <div className="mt-7 border-t border-border pt-5">
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <h3 className="text-sm font-bold">1. Choisis ta catégorie</h3>
+                  <span className="text-[10px] text-muted">{event.ticket_types.reduce((sum, item) => sum + item.available, 0)} place(s) disponible(s)</span>
+                </div>
+                {event.ticket_types.length > 0 ? (
+                  <div className="grid gap-2">
+                    {event.ticket_types.map(type => {
+                      const active = type.id === selectedType;
+                      return (
+                        <button
+                          key={type.id}
+                          type="button"
+                          disabled={type.available < 1}
+                          aria-pressed={active}
+                          onClick={() => { setSelectedType(type.id); setQuantity(1); }}
+                          className={`flex w-full items-center justify-between gap-3 rounded-2xl border p-4 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-45 ${active ? "border-neutral-950 bg-neutral-950 text-white shadow-md" : "border-border bg-background hover:border-foreground/40"}`}
+                        >
+                          <span className="min-w-0">
+                            <span className="block text-sm font-bold">{type.name}</span>
+                            {type.description && <span className={`mt-1 block text-[11px] leading-4 ${active ? "text-white/65" : "text-muted"}`}>{type.description}</span>}
+                            <span className={`mt-2 inline-flex text-[10px] font-semibold ${active ? "text-amber-300" : "text-muted"}`}>{type.available > 0 ? `${type.available} restant(s)` : "Épuisé"}</span>
+                          </span>
+                          <span className="shrink-0 text-right">
+                            <span className="block text-base font-black">{money(type.unit_price, event.currency)}</span>
+                            <span className={`mt-0.5 block text-[9px] ${active ? "text-white/55" : "text-muted"}`}>par billet</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-dashed border-border bg-surface-secondary p-4 text-xs leading-5 text-muted">
+                    Aucun billet n&apos;est actuellement disponible à la réservation.
+                  </div>
+                )}
               </div>
-              <div className="mt-5">
-                <p className="mb-2 text-xs font-semibold">Moyen de paiement</p>
-                <div className="grid gap-2">
+
+              <div className="mt-6 flex items-center justify-between gap-4 border-t border-border pt-5">
+                <div>
+                  <h3 className="text-sm font-bold">2. Nombre de billets</h3>
+                  <p className="mt-1 text-[10px] text-muted">Maximum 8 billets par commande</p>
+                </div>
+                <div className="flex items-center gap-3 rounded-2xl border border-border bg-background p-1.5">
+                  <button type="button" onClick={() => setQuantity(value => Math.max(1, value - 1))} disabled={quantity <= 1} aria-label="Retirer un billet" className="grid size-9 place-items-center rounded-xl text-foreground transition hover:bg-surface-secondary disabled:opacity-30"><Minus size={16} /></button>
+                  <span aria-live="polite" className="min-w-5 text-center text-sm font-black tabular-nums">{quantity}</span>
+                  <button type="button" onClick={() => setQuantity(value => Math.min(maxQuantity, value + 1))} disabled={!chosenType || quantity >= maxQuantity} aria-label="Ajouter un billet" className="grid size-9 place-items-center rounded-xl text-foreground transition hover:bg-surface-secondary disabled:opacity-30"><Plus size={16} /></button>
+                </div>
+              </div>
+
+              <div className="mt-6 border-t border-border pt-5">
+                <h3 className="text-sm font-bold">3. Tes coordonnées</h3>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <label className="grid gap-1.5 text-[11px] font-bold sm:col-span-2">
+                    Nom complet
+                    <input required minLength={2} maxLength={160} autoComplete="name" value={buyer.name} onChange={e => setBuyer(v => ({ ...v, name: e.target.value }))} placeholder="Nom et prénom" className="h-12 w-full rounded-xl border border-border bg-background px-3.5 text-sm font-normal outline-none transition placeholder:text-muted/65 focus:border-foreground focus:ring-2 focus:ring-foreground/10" />
+                  </label>
+                  <label className="grid gap-1.5 text-[11px] font-bold">
+                    Téléphone
+                    <input required type="tel" minLength={9} maxLength={16} autoComplete="tel" value={buyer.phone} onChange={e => {
+                      const value = e.target.value;
+                      setBuyer(v => ({ ...v, phone: value }));
+                      setPayerPhone(current => current.trim() ? current : value);
+                    }} placeholder="+241 06 00 00 00" className="h-12 w-full rounded-xl border border-border bg-background px-3.5 text-sm font-normal outline-none transition placeholder:text-muted/65 focus:border-foreground focus:ring-2 focus:ring-foreground/10" />
+                  </label>
+                  <label className="grid gap-1.5 text-[11px] font-bold">
+                    E-mail <span className="font-normal text-muted">(facultatif)</span>
+                    <input type="email" maxLength={320} autoComplete="email" value={buyer.email} onChange={e => setBuyer(v => ({ ...v, email: e.target.value }))} placeholder="nom@exemple.com" className="h-12 w-full rounded-xl border border-border bg-background px-3.5 text-sm font-normal outline-none transition placeholder:text-muted/65 focus:border-foreground focus:ring-2 focus:ring-foreground/10" />
+                  </label>
+                </div>
+              </div>
+
+              <div className="mt-6 border-t border-border pt-5">
+                <h3 className="text-sm font-bold">4. Choisis ton moyen de paiement</h3>
+                <div className="mt-3 grid gap-2 sm:grid-cols-2">
                   {event.airtel_money_number && (
-                    <button type="button" onClick={() => setPaymentMethod("airtel_money")} className={`rounded-xl border px-3 py-3 text-xs font-semibold ${paymentMethod === "airtel_money" ? "border-foreground bg-surface-secondary" : "border-border"}`}>Airtel Money</button>
+                    <button type="button" onClick={() => setPaymentMethod("airtel_money")} aria-pressed={paymentMethod === "airtel_money"} className={`flex min-h-14 items-center gap-3 rounded-2xl border px-4 py-3 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 focus-visible:ring-offset-2 ${paymentMethod === "airtel_money" ? "border-neutral-950 bg-neutral-950 text-white shadow-md" : "border-border bg-background hover:border-foreground/40"}`}>
+                      <span className={`grid size-9 place-items-center rounded-xl text-sm font-black ${paymentMethod === "airtel_money" ? "bg-white text-neutral-950" : "bg-red-50 text-red-700"}`}>A</span>
+                      <span><span className="block text-xs font-bold">Airtel Money</span><span className={`mt-0.5 block text-[9px] ${paymentMethod === "airtel_money" ? "text-white/60" : "text-muted"}`}>Paiement mobile</span></span>
+                      {paymentMethod === "airtel_money" && <CheckCircle2 size={17} className="ml-auto text-amber-300" />}
+                    </button>
                   )}
                   {event.moov_money_number && (
-                    <button type="button" onClick={() => setPaymentMethod("moov_money")} className={`rounded-xl border px-3 py-3 text-xs font-semibold ${paymentMethod === "moov_money" ? "border-foreground bg-surface-secondary" : "border-border"}`}>Moov Money</button>
+                    <button type="button" onClick={() => setPaymentMethod("moov_money")} aria-pressed={paymentMethod === "moov_money"} className={`flex min-h-14 items-center gap-3 rounded-2xl border px-4 py-3 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 focus-visible:ring-offset-2 ${paymentMethod === "moov_money" ? "border-neutral-950 bg-neutral-950 text-white shadow-md" : "border-border bg-background hover:border-foreground/40"}`}>
+                      <span className={`grid size-9 place-items-center rounded-xl text-sm font-black ${paymentMethod === "moov_money" ? "bg-white text-neutral-950" : "bg-blue-50 text-blue-700"}`}>M</span>
+                      <span><span className="block text-xs font-bold">Moov Money</span><span className={`mt-0.5 block text-[9px] ${paymentMethod === "moov_money" ? "text-white/60" : "text-muted"}`}>Paiement mobile</span></span>
+                      {paymentMethod === "moov_money" && <CheckCircle2 size={17} className="ml-auto text-amber-300" />}
+                    </button>
                   )}
                 </div>
+                {!event.airtel_money_number && !event.moov_money_number && (
+                  <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">Le moyen de paiement de cet événement n&apos;est pas encore configuré. Contacte l&apos;organisateur.</p>
+                )}
               </div>
-              <button disabled={saving || !chosenType || chosenType.available < 1 || payerName.trim().length < 2 || !/^\\+[1-9][0-9]{7,14}$/.test(payerPhone.trim())} className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-foreground px-4 py-3.5 text-sm font-semibold text-background disabled:opacity-40">
-                {saving ? <LoaderCircle size={16} className="animate-spin" /> : <Ticket size={16} />} Continuer vers le paiement
+
+              <div className="mt-6 rounded-2xl border border-border bg-surface-secondary p-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-muted">Montant à régler</p>
+                    <p className="mt-1 text-[10px] text-muted">{chosenType ? `${chosenType.name} × ${quantity}` : "Aucun billet sélectionné"}</p>
+                  </div>
+                  <strong className="text-xl font-black tracking-tight">{money(total, event.currency)}</strong>
+                </div>
+              </div>
+
+              <div className="mt-5 rounded-2xl border border-border p-4">
+                <h3 className="flex items-center gap-2 text-xs font-bold"><Wallet size={15} /> Coordonnées du compte qui paiera</h3>
+                <p className="mt-1 text-[10px] leading-4 text-muted">Le titulaire et le numéro doivent correspondre au compte Airtel Money ou Moov Money qui effectuera réellement le transfert.</p>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <label className="grid gap-1.5 text-[11px] font-bold">
+                    Nom exact du titulaire
+                    <input required minLength={2} maxLength={160} autoComplete="name" value={payerName} onChange={e => setPayerName(e.target.value)} placeholder="Nom affiché sur le compte" className="h-12 w-full rounded-xl border border-border bg-background px-3.5 text-sm font-normal outline-none transition placeholder:text-muted/65 focus:border-foreground focus:ring-2 focus:ring-foreground/10" />
+                  </label>
+                  <label className="grid gap-1.5 text-[11px] font-bold">
+                    Numéro du compte payeur
+                    <input required type="tel" minLength={9} maxLength={16} pattern="\\+[1-9][0-9]{7,14}" autoComplete="tel" value={payerPhone} onChange={e => setPayerPhone(e.target.value)} placeholder="+241 06 00 00 00" className="h-12 w-full rounded-xl border border-border bg-background px-3.5 text-sm font-normal outline-none transition placeholder:text-muted/65 focus:border-foreground focus:ring-2 focus:ring-foreground/10" />
+                  </label>
+                </div>
+                <p className="mt-2 text-[10px] leading-4 text-muted">Tu n&apos;auras pas à ressaisir ces informations après le transfert.</p>
+              </div>
+
+              <button disabled={saving || !chosenType || chosenType.available < 1 || !paymentNumber || !buyer.name.trim() || !buyer.phone.trim() || payerName.trim().length < 2 || !/^\\+[1-9][0-9]{7,14}$/.test(payerPhone.trim())} className="mt-5 inline-flex min-h-13 w-full items-center justify-center gap-2 rounded-2xl bg-neutral-950 px-5 py-4 text-sm font-bold text-white shadow-lg shadow-neutral-950/10 transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40">
+                {saving ? <LoaderCircle size={17} className="animate-spin" /> : <Ticket size={17} />}
+                {saving ? "Création de la réservation…" : "Réserver mes billets"}
               </button>
-              <p className="mt-3 text-center text-[10px] leading-5 text-muted">Le billet n&apos;est pas émis tant que le paiement n&apos;a pas été vérifié.</p>
+              <p className="mt-3 flex items-center justify-center gap-1.5 text-center text-[10px] leading-4 text-muted"><LockKeyholeIcon /> Le billet QR sera émis après vérification du paiement par l&apos;organisateur.</p>
             </form>
           ) : (
             <div>
-              <div className="flex items-center gap-2"><CheckCircle2 size={18} className="text-emerald-600" /><h2 className="text-xl font-semibold">Commande {order.order.reference}</h2></div>
-              <div className="mt-4 rounded-xl border border-border p-3 text-sm">
-                <div className="flex justify-between gap-3"><span className="text-muted">Billets</span><strong>{order.ticket_type.name} × {order.order.quantity}</strong></div>
-                <div className="mt-2 flex justify-between gap-3"><span className="text-muted">Total</span><strong>{money(order.order.total_amount, order.order.currency)}</strong></div>
-                <div className="mt-2 flex justify-between gap-3"><span className="text-muted">Statut</span><strong>{paymentStatus[order.order.payment_status] || order.order.payment_status}</strong></div>
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted">Réservation enregistrée</p>
+                  <h2 className="mt-1 text-2xl font-black tracking-tight">Commande {order.order.reference}</h2>
+                </div>
+                <span className={`shrink-0 rounded-full px-3 py-1.5 text-[10px] font-bold ${paid ? "bg-emerald-100 text-emerald-800" : order.order.payment_status === "payment_submitted" ? "bg-amber-100 text-amber-900" : order.order.payment_status === "rejected" ? "bg-red-100 text-red-800" : "bg-surface-secondary text-muted"}`}>
+                  {paymentStatus[order.order.payment_status] || order.order.payment_status}
+                </span>
+              </div>
+
+              <div className="mt-5 rounded-2xl border border-border bg-background p-4">
+                <div className="flex items-center justify-between gap-3 text-xs"><span className="text-muted">Catégorie</span><strong>{order.ticket_type.name} × {order.order.quantity}</strong></div>
+                <div className="mt-3 flex items-center justify-between gap-3 text-xs"><span className="text-muted">Total</span><strong className="text-lg">{money(order.order.total_amount, order.order.currency)}</strong></div>
+                <div className="mt-3 flex items-center justify-between gap-3 text-xs"><span className="text-muted">Acheteur</span><strong className="text-right">{order.order.buyer_name}</strong></div>
               </div>
 
               {!paid && (
                 <>
-                  <div className="mt-5 rounded-xl bg-surface-secondary p-4">
-                    <h3 className="flex items-center gap-2 text-sm font-semibold"><Wallet size={16} /> Effectue ton transfert</h3>
-                    <p className="mt-2 text-xs leading-5 text-muted">
-                      {order.order.payment_method === "airtel_money" ? "Airtel Money" : "Moov Money"} · Montant exact : <strong>{money(order.order.total_amount, order.order.currency)}</strong>
+                  <div className="mt-5 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-950">
+                    <h3 className="flex items-center gap-2 text-sm font-bold"><Wallet size={17} /> {order.order.payment_status === "payment_submitted" ? "Paiement à vérifier" : "Effectue ton transfert"}</h3>
+                    <p className="mt-2 text-xs leading-5">
+                      Transfère le montant exact de <strong>{money(order.order.total_amount, order.order.currency)}</strong> via {order.order.payment_method === "airtel_money" ? "Airtel Money" : "Moov Money"} vers le numéro ci-dessous.
                     </p>
-                    <div className="mt-3 rounded-lg border border-border bg-background p-3">
-                      <p className="text-[10px] uppercase tracking-wide text-muted">Numéro destinataire</p>
-                      <p className="mt-1 text-lg font-semibold">{paymentNumber || "Le numéro de paiement n'est pas configuré. Contacte l'organisateur."}</p>
+                    <div className="mt-3 rounded-xl border border-amber-200 bg-white p-3">
+                      <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-amber-800/70">Numéro destinataire</p>
+                      <p className="mt-1 text-xl font-black tracking-tight">{orderPaymentNumber || "Numéro non configuré — contacte l&apos;organisateur."}</p>
                     </div>
-                    {event.payment_instructions && <p className="mt-3 whitespace-pre-wrap text-xs leading-5 text-muted">{event.payment_instructions}</p>}
+                    {order.payment_instructions && <p className="mt-3 whitespace-pre-wrap text-xs leading-5">{order.payment_instructions}</p>}
                   </div>
-                  {order.order.payment_status !== "payment_submitted" && (
-                    <div className="mt-5 grid gap-3">
-                      {order.order.payer_name && order.order.payer_phone ? (
-                        <div className="rounded-xl border border-border p-3">
-                          <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">Compte payeur enregistré à la réservation</p>
-                          <p className="mt-2 text-sm font-semibold">{order.order.payer_name}</p>
-                          <p className="mt-0.5 text-xs text-muted">{order.order.payer_phone}</p>
-                        </div>
-                      ) : (
-                        <form onSubmit={submitPayment} className="grid gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3">
-                          <p className="text-xs leading-5 text-amber-900">Cette ancienne réservation ne contient pas encore les coordonnées du payeur. Complète-les pour continuer.</p>
-                          <label className="grid gap-1.5 text-xs font-semibold">Nom exact du titulaire
-                            <input required minLength={2} maxLength={160} value={payerName} onChange={e => setPayerName(e.target.value)} autoComplete="name" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
-                          </label>
-                          <label className="grid gap-1.5 text-xs font-semibold">Numéro du compte payeur
-                            <input required type="tel" minLength={9} maxLength={16} pattern="\\+[1-9][0-9]{7,14}" value={payerPhone} onChange={e => setPayerPhone(e.target.value)} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
-                          </label>
-                          <button disabled={saving || payerName.trim().length < 2 || !/^\\+[1-9][0-9]{7,14}$/.test(payerPhone.trim())} className="rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background disabled:opacity-40">Enregistrer les coordonnées</button>
-                        </form>
-                      )}
-                      <button
-                        type="button"
-                        disabled={saving || !order.order.payer_name || !order.order.payer_phone}
-                        onClick={() => void submitPayment()}
-                        className="rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background disabled:opacity-40"
-                      >
-                        {saving ? "Envoi…" : "J'ai effectué le transfert"}
-                      </button>
-                      <p className="text-[10px] leading-4 text-muted">En confirmant, tu indiques que le transfert a été effectué. Le billet reste en attente de la vérification par l&apos;organisateur.</p>
+
+                  {order.order.payer_name && order.order.payer_phone && (
+                    <div className="mt-4 rounded-2xl border border-border p-4">
+                      <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-muted">Compte payeur déclaré</p>
+                      <p className="mt-2 text-sm font-bold">{order.order.payer_name}</p>
+                      <p className="mt-1 text-xs text-muted">{order.order.payer_phone}</p>
                     </div>
                   )}
-                  <button disabled={saving} onClick={() => void refreshStatus()} className="mt-3 w-full rounded-xl border border-border px-4 py-3 text-xs font-semibold disabled:opacity-40">Actualiser le statut</button>
+
+                  {order.order.payment_status !== "payment_submitted" && (
+                    <button type="button" disabled={saving || !order.order.payer_name || !order.order.payer_phone} onClick={() => void submitPayment()} className="mt-4 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-neutral-950 px-4 py-3 text-sm font-bold text-white transition hover:bg-neutral-800 disabled:opacity-40">
+                      {saving ? <LoaderCircle size={16} className="animate-spin" /> : <CheckCircle2 size={17} />}
+                      {saving ? "Transmission…" : "J&apos;ai effectué le transfert"}
+                    </button>
+                  )}
+
+                  <div className="mt-4 rounded-xl bg-surface-secondary p-3 text-[10px] leading-5 text-muted">
+                    <p className="flex items-center gap-2 font-bold text-foreground"><Clock3 size={13} /> {order.order.payment_status === "payment_submitted" ? "Vérification par l'organisateur" : "Après ton transfert"}</p>
+                    <p className="mt-1">{order.order.payment_status === "payment_submitted" ? "Ta déclaration a été transmise. L'organisateur doit vérifier l'encaissement réel avant d'émettre les billets." : "Une fois le transfert effectué, confirme-le ci-dessus. L'organisateur vérifiera son compte avant de valider tes billets."}</p>
+                  </div>
+                  <button disabled={saving} onClick={() => void refreshStatus()} className="mt-3 w-full rounded-xl border border-border px-4 py-3 text-xs font-bold transition hover:bg-surface-secondary disabled:opacity-40">
+                    {saving ? "Actualisation…" : "Actualiser le statut"}
+                  </button>
                 </>
               )}
 
               {paid && (
-                <div className="mt-5 rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-emerald-900">
-                  <h3 className="font-semibold">Paiement confirmé !</h3>
-                  <p className="mt-1 text-xs leading-5">Tes billets électroniques sont prêts. Télécharge le PDF et présente le QR code à l&apos;entrée.</p>
-                  <a href={`${API_URL}/public/commerce/orders/${encodeURIComponent(accessToken)}/tickets.pdf`} className="mt-4 inline-flex w-full items-center justify-center rounded-xl bg-emerald-800 px-4 py-3 text-sm font-semibold text-white">Télécharger mes billets PDF</a>
-                  <a href={`${API_URL}/public/commerce/orders/${encodeURIComponent(accessToken)}/receipt.pdf`} className="mt-2 inline-flex w-full items-center justify-center rounded-xl border border-emerald-300 bg-white px-4 py-3 text-sm font-semibold text-emerald-900">Télécharger mon reçu de paiement</a>
+                <div className="mt-5 rounded-2xl border border-emerald-300 bg-emerald-50 p-4 text-emerald-950">
+                  <div className="flex items-center gap-2"><CheckCircle2 size={19} /><h3 className="font-bold">Paiement confirmé !</h3></div>
+                  <p className="mt-2 text-xs leading-5">Tes billets électroniques sont prêts. Télécharge le PDF et présente les QR codes à l&apos;entrée.</p>
+                  <a href={`${API_URL}/public/commerce/orders/${encodeURIComponent(accessToken)}/tickets.pdf`} className="mt-4 inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-emerald-800 px-4 py-3 text-sm font-bold text-white transition hover:bg-emerald-900">Télécharger mes billets PDF</a>
+                  <a href={`${API_URL}/public/commerce/orders/${encodeURIComponent(accessToken)}/receipt.pdf`} className="mt-2 inline-flex min-h-12 w-full items-center justify-center rounded-xl border border-emerald-300 bg-white px-4 py-3 text-sm font-bold text-emerald-900">Télécharger mon reçu de paiement</a>
                   <div className="mt-3 space-y-2">
-                    {order.tickets.map(ticket => <div key={ticket.id} className="rounded-lg border border-emerald-200 bg-white px-3 py-2 text-xs"><strong>{ticket.ticket_code}</strong> · {ticket.holder_name}</div>)}
+                    {order.tickets.map(ticket => <div key={ticket.id} className="rounded-xl border border-emerald-200 bg-white px-3 py-2.5 text-xs"><strong>{ticket.ticket_code}</strong> · {ticket.holder_name}</div>)}
                   </div>
                 </div>
               )}
-              <button onClick={resetOrder} className="mt-5 w-full text-xs text-muted underline">Terminer / nouvelle commande</button>
+
+              <button type="button" onClick={resetOrder} className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-border px-4 py-3 text-xs font-bold text-muted transition hover:bg-surface-secondary">
+                <ArrowLeft size={14} /> Terminer / nouvelle commande
+              </button>
             </div>
           )}
         </section>
       </div>
-      <footer className="mx-auto mt-8 max-w-5xl text-center text-[10px] text-muted">Billetterie propulsée par ORIA Commerce.</footer>
+      <footer className="mx-auto mt-8 max-w-6xl text-center text-[10px] text-muted">
+        Billetterie sécurisée propulsée par <strong>ORIA Commerce</strong> · Paiement vérifié par l&apos;organisateur
+      </footer>
     </main>
   );
 }
