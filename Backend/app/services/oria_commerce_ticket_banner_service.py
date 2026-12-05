@@ -6,16 +6,29 @@ from uuid import UUID, uuid4
 from typing import Any
 
 from app.services.oria_assistant_banner_service import (
-    MAX_BANNER_BYTES,
     AssistantBannerError,
     OriaAssistantBannerService,
-    public_banner_url,
 )
 from app.services.oria_commerce_service import CommerceError
 from app.services.oria_commerce_ticketing_service import OriaCommerceTicketingService
 
 logger = logging.getLogger("oria.commerce.ticketing.banner")
 BUCKET = "oria-commerce-ticket-banners"
+
+
+def _ticket_banner_url(client: Any, storage_path: str | None) -> str | None:
+    path = str(storage_path or "").strip()
+    if not path:
+        return None
+    try:
+        value = client.storage.from_(BUCKET).get_public_url(path)
+    except Exception:
+        logger.exception("ORIA Commerce ticket banner public URL generation failed")
+        return None
+    if isinstance(value, dict):
+        nested = value.get("data") if isinstance(value.get("data"), dict) else {}
+        value = value.get("publicUrl") or value.get("public_url") or nested.get("publicUrl")
+    return str(value) if value else None
 
 
 class OriaCommerceTicketBannerService:
@@ -65,7 +78,7 @@ class OriaCommerceTicketBannerService:
 
         try:
             updated = self.ticketing.set_event_banner_path(owner_uuid, event_uuid, new_path)
-            banner_url = updated.get("banner_url") or public_banner_url(self.client, new_path)
+            banner_url = updated.get("banner_url") or _ticket_banner_url(self.client, new_path)
             if not banner_url:
                 raise AssistantBannerError(503, "La bannière est enregistrée, mais son URL publique est indisponible.")
         except Exception:
