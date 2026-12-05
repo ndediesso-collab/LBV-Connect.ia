@@ -149,6 +149,43 @@ _TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
         },
         ["repository", "path", "ref"],
     ),
+    "github_list_branches": _tool_schema(
+        "github_list_branches",
+        "Liste les branches d'un dépôt GitHub public, avec le commit de tête et la protection de branche. Lecture seule.",
+        {"repository": {"type": "string", "description": "Dépôt au format propriétaire/nom."}},
+        ["repository"],
+    ),
+    "github_list_commits": _tool_schema(
+        "github_list_commits",
+        "Liste les commits récents d'un dépôt public, éventuellement filtrés par branche ou chemin.",
+        {
+            "repository": {"type": "string", "description": "Dépôt au format propriétaire/nom."},
+            "ref": {"type": ["string", "null"], "description": "Branche ou commit ; null utilise la branche par défaut."},
+            "path": {"type": ["string", "null"], "description": "Chemin à filtrer ; null retourne le dépôt entier."},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 20, "description": "Nombre maximal de commits, de 1 à 20."},
+        },
+        ["repository", "ref", "path", "limit"],
+    ),
+    "github_list_pull_requests": _tool_schema(
+        "github_list_pull_requests",
+        "Liste les Pull Requests d'un dépôt public, ouvertes, fermées ou toutes, et leurs branches source/cible. Lecture seule.",
+        {
+            "repository": {"type": "string", "description": "Dépôt au format propriétaire/nom."},
+            "state": {"type": "string", "enum": ["open", "closed", "all"], "description": "État des Pull Requests."},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 20, "description": "Nombre maximal de Pull Requests, de 1 à 20."},
+        },
+        ["repository", "state", "limit"],
+    ),
+    "github_list_workflow_runs": _tool_schema(
+        "github_list_workflow_runs",
+        "Liste les exécutions GitHub Actions récentes d'un dépôt public, avec leur workflow, branche, statut et résultat. Lecture seule.",
+        {
+            "repository": {"type": "string", "description": "Dépôt au format propriétaire/nom."},
+            "branch": {"type": ["string", "null"], "description": "Filtre optionnel par branche."},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 20, "description": "Nombre maximal d'exécutions, de 1 à 20."},
+        },
+        ["repository", "branch", "limit"],
+    ),
     "supabase_list_projects": _tool_schema(
         "supabase_list_projects",
         "Liste les projets Supabase auxquels le compte connecté a accès. "
@@ -222,6 +259,10 @@ _TOOL_PROVIDER = {
     "github_get_repository": "github",
     "github_list_repository_files": "github",
     "github_read_repository_file": "github",
+    "github_list_branches": "github",
+    "github_list_commits": "github",
+    "github_list_pull_requests": "github",
+    "github_list_workflow_runs": "github",
     "supabase_list_projects": "supabase",
     "supabase_list_tables": "supabase",
     "supabase_inspect_table": "supabase",
@@ -617,6 +658,133 @@ class OriaPluginToolExecutor:
             "content": safe_content, "truncated": len(decoded) > len(safe_content),
         }
 
+    def _github_list_branches(self, token: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        owner, name = self._github_repository_parts(arguments.get("repository"))
+        rows = plugins._http_json(
+            "GET", f"https://api.github.com/repos/{owner}/{name}/branches",
+            headers=self._headers("github", token),
+            params={"per_page": 100},
+        )
+        branches = []
+        for row in (rows if isinstance(rows, list) else [])[:100]:
+            if not isinstance(row, dict):
+                continue
+            commit = row.get("commit") if isinstance(row.get("commit"), dict) else {}
+            branches.append({
+                "name": str(row.get("name") or "")[:200],
+                "commit_sha": str(commit.get("sha") or "")[:100],
+                "protected": row.get("protected") is True,
+            })
+        return {"success": True, "repository": f"{owner}/{name}", "count": len(branches), "branches": branches}
+
+    def _github_list_commits(self, token: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        owner, name = self._github_repository_parts(arguments.get("repository"))
+        ref = arguments.get("ref")
+        path = arguments.get("path")
+        limit = arguments.get("limit")
+        if ref is not None and (not isinstance(ref, str) or len(ref) > 200 or re.search(r"[\x00-\x20]", ref)):
+            raise ValueError("La référence GitHub est invalide.")
+        if path is not None and (not isinstance(path, str) or len(path) > 500 or path.startswith("/") or ".." in path.split("/")):
+            raise ValueError("Le chemin de commit GitHub est invalide.")
+        if type(limit) is not int or not 1 <= limit <= 20:
+            raise ValueError("La limite des commits doit être comprise entre 1 et 20.")
+        params: dict[str, Any] = {"per_page": limit}
+        if ref:
+            params["sha"] = ref
+        if path:
+            params["path"] = path
+        rows = plugins._http_json(
+            "GET", f"https://api.github.com/repos/{owner}/{name}/commits",
+            headers=self._headers("github", token), params=params,
+        )
+        commits = []
+        for row in (rows if isinstance(rows, list) else [])[:20]:
+            if not isinstance(row, dict):
+                continue
+            commit = row.get("commit") if isinstance(row.get("commit"), dict) else {}
+            author = commit.get("author") if isinstance(commit.get("author"), dict) else {}
+            commits.append({
+                "sha": str(row.get("sha") or "")[:100],
+                "short_sha": str(row.get("sha") or "")[:12],
+                "message": str(commit.get("message") or "")[:1000],
+                "author": str(author.get("name") or "")[:200],
+                "date": author.get("date"),
+                "url": str(row.get("html_url") or "")[:500],
+            })
+        return {
+            "success": True, "repository": f"{owner}/{name}",
+            "ref": ref, "path": path, "count": len(commits), "commits": commits,
+        }
+
+    def _github_list_pull_requests(self, token: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        owner, name = self._github_repository_parts(arguments.get("repository"))
+        state = arguments.get("state")
+        limit = arguments.get("limit")
+        if state not in {"open", "closed", "all"}:
+            raise ValueError("L'état des Pull Requests doit être open, closed ou all.")
+        if type(limit) is not int or not 1 <= limit <= 20:
+            raise ValueError("La limite des Pull Requests doit être comprise entre 1 et 20.")
+        rows = plugins._http_json(
+            "GET", f"https://api.github.com/repos/{owner}/{name}/pulls",
+            headers=self._headers("github", token),
+            params={"state": state, "sort": "updated", "direction": "desc", "per_page": limit},
+        )
+        pull_requests = []
+        for row in (rows if isinstance(rows, list) else [])[:20]:
+            if not isinstance(row, dict):
+                continue
+            head = row.get("head") if isinstance(row.get("head"), dict) else {}
+            base = row.get("base") if isinstance(row.get("base"), dict) else {}
+            user = row.get("user") if isinstance(row.get("user"), dict) else {}
+            pull_requests.append({
+                "number": row.get("number"),
+                "title": str(row.get("title") or "")[:500],
+                "state": str(row.get("state") or "")[:40],
+                "draft": row.get("draft") is True,
+                "author": str(user.get("login") or "")[:100],
+                "head_branch": str(head.get("ref") or "")[:200],
+                "base_branch": str(base.get("ref") or "")[:200],
+                "updated_at": row.get("updated_at"),
+                "url": str(row.get("html_url") or "")[:500],
+            })
+        return {"success": True, "repository": f"{owner}/{name}", "state": state, "count": len(pull_requests), "pull_requests": pull_requests}
+
+    def _github_list_workflow_runs(self, token: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        owner, name = self._github_repository_parts(arguments.get("repository"))
+        branch = arguments.get("branch")
+        limit = arguments.get("limit")
+        if branch is not None and (not isinstance(branch, str) or len(branch) > 200 or re.search(r"[\x00-\x20]", branch)):
+            raise ValueError("La branche GitHub est invalide.")
+        if type(limit) is not int or not 1 <= limit <= 20:
+            raise ValueError("La limite des exécutions doit être comprise entre 1 et 20.")
+        params: dict[str, Any] = {"per_page": limit}
+        if branch:
+            params["branch"] = branch
+        result = plugins._http_json(
+            "GET", f"https://api.github.com/repos/{owner}/{name}/actions/runs",
+            headers=self._headers("github", token), params=params,
+        )
+        rows = result.get("workflow_runs", []) if isinstance(result, dict) else []
+        runs = []
+        for row in (rows if isinstance(rows, list) else [])[:20]:
+            if not isinstance(row, dict):
+                continue
+            runs.append({
+                "id": row.get("id"),
+                "name": str(row.get("name") or "")[:200],
+                "workflow_id": row.get("workflow_id"),
+                "status": str(row.get("status") or "")[:80],
+                "conclusion": str(row.get("conclusion") or "")[:80],
+                "event": str(row.get("event") or "")[:80],
+                "branch": str(row.get("head_branch") or "")[:200],
+                "run_number": row.get("run_number"),
+                "head_sha": str(row.get("head_sha") or "")[:100],
+                "created_at": row.get("created_at"),
+                "updated_at": row.get("updated_at"),
+                "url": str(row.get("html_url") or "")[:500],
+            })
+        return {"success": True, "repository": f"{owner}/{name}", "count": len(runs), "workflow_runs": runs}
+
     def _supabase_projects(self, token: str) -> dict[str, Any]:
         result = plugins._http_json(
             "GET", "https://api.supabase.com/v1/projects",
@@ -882,6 +1050,14 @@ class OriaPluginToolExecutor:
                 result = self._github_list_repository_files(token, arguments)
             elif tool_name == "github_read_repository_file":
                 result = self._github_read_repository_file(token, arguments)
+            elif tool_name == "github_list_branches":
+                result = self._github_list_branches(token, arguments)
+            elif tool_name == "github_list_commits":
+                result = self._github_list_commits(token, arguments)
+            elif tool_name == "github_list_pull_requests":
+                result = self._github_list_pull_requests(token, arguments)
+            elif tool_name == "github_list_workflow_runs":
+                result = self._github_list_workflow_runs(token, arguments)
             elif tool_name == "supabase_list_projects":
                 result = self._supabase_projects(token)
             elif tool_name == "supabase_list_tables":

@@ -508,3 +508,50 @@ def test_render_logs_rejects_invalid_time_window_and_never_calls_api(monkeypatch
             {"owner_id": "owner-12345", "service_id": "srv-123456", "lookback_minutes": 500, "limit": 50},
         )
     assert called["value"] is False
+
+
+def test_github_list_workflow_runs_returns_status_and_branch(monkeypatch):
+    executor = OriaPluginToolExecutor("user-1")
+    captured = {}
+    def fake_http(method, url, **kwargs):
+        captured.update({"method": method, "url": url, **kwargs})
+        return {"workflow_runs": [{
+            "id": 123,
+            "name": "Backend CI",
+            "workflow_id": 9,
+            "status": "completed",
+            "conclusion": "success",
+            "event": "push",
+            "head_branch": "main",
+            "run_number": 42,
+            "head_sha": "abc123",
+            "html_url": "https://github.com/demo/public/actions/runs/123",
+        }]}
+    monkeypatch.setattr(plugins, "_http_json", fake_http)
+
+    result = executor._github_list_workflow_runs(
+        "test-token", {"repository": "demo/public", "branch": "main", "limit": 10}
+    )
+
+    assert result["success"] is True
+    assert result["workflow_runs"][0]["conclusion"] == "success"
+    assert result["workflow_runs"][0]["branch"] == "main"
+    assert captured["params"] == {"per_page": 10, "branch": "main"}
+
+
+def test_github_list_pull_requests_returns_branch_pair(monkeypatch):
+    executor = OriaPluginToolExecutor("user-1")
+    monkeypatch.setattr(plugins, "_http_json", lambda *args, **kwargs: [{
+        "number": 7, "title": "Fix chat", "state": "open", "draft": False,
+        "head": {"ref": "fix/chat"}, "base": {"ref": "main"},
+        "user": {"login": "developer"},
+        "html_url": "https://github.com/demo/public/pull/7",
+    }])
+
+    result = executor._github_list_pull_requests(
+        "test-token", {"repository": "demo/public", "state": "open", "limit": 10}
+    )
+
+    assert result["success"] is True
+    assert result["pull_requests"][0]["head_branch"] == "fix/chat"
+    assert result["pull_requests"][0]["base_branch"] == "main"
