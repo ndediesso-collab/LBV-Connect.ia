@@ -195,7 +195,7 @@ SUPABASE_API = "https://api.supabase.com/v1"
 RENDER_API = "https://api.render.com/v1"
 GITHUB_WRITE_SCOPE = "public_repo"
 SUPABASE_DATABASE_WRITE_SCOPE = "database:write"
-RENDER_DEPLOY_WRITE_SCOPE = "deploys:run"
+RENDER_DEPLOY_RUN_SCOPE = "deploys:run"
 
 
 def _connected_action_token(
@@ -465,7 +465,7 @@ def prepare_render_deploy_action(
         raise ValueError("Le SHA de commit Render doit contenir de 7 à 64 caractères hexadécimaux.")
     _connected_action_token(
         user_id=user_id, provider="render",
-        required_scope=RENDER_DEPLOY_WRITE_SCOPE,
+        required_scope=RENDER_DEPLOY_RUN_SCOPE,
     )
     normalized = {"service_id": service_id, "commit_id": commit_id}
     preview = {
@@ -736,7 +736,7 @@ def _execute_external_claimed_action(
         "github.push_branch_changes": GITHUB_WRITE_SCOPE,
         "github.create_pull_request": GITHUB_WRITE_SCOPE,
         "supabase.execute_ddl": SUPABASE_DATABASE_WRITE_SCOPE,
-        "render.deploy_service": RENDER_DEPLOY_WRITE_SCOPE,
+        "render.deploy_service": RENDER_DEPLOY_RUN_SCOPE,
     }
     tool_name = action_name.replace(".", "_")
     audit_id = _external_audit_start(
