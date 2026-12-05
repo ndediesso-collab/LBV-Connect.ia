@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   ArrowLeft,
+  BarChart3,
   Building2,
   Check,
   Clock3,
@@ -22,6 +23,7 @@ import {
   Ticket,
   UserRound,
   Users,
+  Wallet,
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -594,6 +596,8 @@ export default function OriaCommercePage() {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <Link href="/commerce/operations" className="hidden rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary sm:inline-flex">Opérations</Link>
+            <Link href="/commerce/bilan-commercial" className="hidden rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary sm:inline-flex">Bilan commercial</Link>
             <Link href="/commerce/catalogue" className="hidden rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary sm:inline-flex">Catalogue</Link>
             <Link href="/commerce/demandes" className="hidden rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary sm:inline-flex">Demandes Assistant</Link>
             <Link href="/assistant" className="hidden rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary sm:inline-flex">ORIA Assistant</Link>
@@ -624,6 +628,12 @@ export default function OriaCommercePage() {
           <div className="flex flex-wrap items-center gap-2">
             {businessId && canManageActivity && <button type="button" onClick={openActivityEditor} className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-3 text-xs font-semibold hover:bg-surface-secondary"><Pencil size={14} />Modifier l&apos;activité</button>}
             <button type="button" onClick={() => setViewMode(value => value === "table" ? "list" : "table")} className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-3 text-xs font-semibold hover:bg-surface-secondary">{viewMode === "table" ? <List size={15} /> : <Table2 size={15} />}{viewMode === "table" ? "Vue détaillée" : "Tableau clients"}</button>
+            <Link href="/commerce/operations" className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-3 text-xs font-semibold hover:bg-surface-secondary">
+              <Wallet size={15} /> Opérations
+            </Link>
+            <Link href="/commerce/bilan-commercial" className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-3 text-xs font-semibold hover:bg-surface-secondary">
+              <BarChart3 size={15} /> Bilan commercial
+            </Link>
             <Link href="/commerce/catalogue" className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-3 text-xs font-semibold hover:bg-surface-secondary">
               <Package size={15} /> Catalogue
             </Link>
