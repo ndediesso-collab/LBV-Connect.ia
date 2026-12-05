@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 from datetime import date, datetime, timezone
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from app.services.oria_commerce_commercial_service import (
@@ -252,7 +253,7 @@ class OriaCommerceCommercialSummaryTests(unittest.TestCase):
         self.assertEqual(result["operations"]["completed"], 1)
         self.assertEqual(result["finances"]["by_currency"]["XAF"]["outstanding_total"], "12000")
         self.assertEqual(result["finances"]["by_currency"]["USD"]["outstanding_total"], "50")
-        self.assertGreaterEqual(result["finances"]["by_currency"]["XAF"]["outstanding_total"], "5000")
+        self.assertEqual(int(result["finances"]["by_currency"]["XAF"]["outstanding_total"]), 12000)
         serialized = str(result)
         self.assertNotIn("Jean Mba", serialized)
         self.assertNotIn("+241060000001", serialized)
