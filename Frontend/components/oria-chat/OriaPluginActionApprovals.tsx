@@ -18,7 +18,7 @@ import { createClient } from "@/lib/supabase/client";
 
 type Language = "fr" | "en";
 type Provider = "google" | "github" | "supabase" | "render";
-type ActionStatus = "pending" | "approved";
+type ActionStatus = "pending" | "approved" | "executing" | "uncertain";
 
 type PendingAction = {
   id: string;
@@ -190,16 +190,19 @@ export default function OriaPluginActionApprovals({
     setFault("");
     setNotice("");
     try {
-      const result = await request<ApiPayload<{ action: PendingAction; execution: string }>>(
+      const result = await request<ApiPayload<{
+        action: PendingAction;
+        execution: string;
+        result?: { provider_message_id?: string };
+      }>>(
         `/plugins/actions/${encodeURIComponent(action.id)}/confirm`,
         { method: "POST" },
       );
-      setActions((current) => current.map((item) =>
-        item.id === action.id ? { ...item, status: "approved", approved_at: result.action.approved_at } : item,
-      ));
+      setActions((current) => current.filter((item) => item.id !== action.id));
+      const providerMessageId = result.result?.provider_message_id;
       setNotice(language === "fr"
-        ? "Ton autorisation a été enregistrée. L’opération externe n’a pas été exécutée : son exécuteur sécurisé n’est pas encore activé."
-        : "Your approval was recorded. The external operation was not executed because its secure executor is not enabled yet.");
+        ? `E-mail envoyé via Gmail.${providerMessageId ? ` Référence : ${providerMessageId}` : ""}`
+        : `Email sent through Gmail.${providerMessageId ? ` Reference: ${providerMessageId}` : ""}`);
     } catch (error) {
       setFault(error instanceof Error ? error.message : (language === "fr" ? "Confirmation impossible." : "Unable to confirm."));
       await loadActions(true);
@@ -238,24 +241,32 @@ export default function OriaPluginActionApprovals({
         count: (n: number) => `${n} en attente`,
         approved: "Autorisation enregistrée",
         pending: "En attente de ton accord",
+        executing: "Envoi en cours",
+        uncertain: "Résultat à vérifier",
         expires: "Expire le",
-        confirm: "Confirmer l’autorisation",
+        confirm: "Confirmer et envoyer",
         cancel: "Annuler",
         refresh: "Actualiser",
-        secureNote: "Vérifie chaque détail avant de confirmer. La confirmation enregistre ton accord, mais ne déclenche pas encore l’opération externe.",
+        secureNote: "Vérifie chaque détail. L’envoi ne se déclenche qu’après ton clic sur « Confirmer et envoyer ».",
         approvedNote: "Cette action a été autorisée, mais n’a pas encore été exécutée.",
+        executingNote: "ORIA traite l’envoi. Ne relance pas cette action pendant la vérification.",
+        uncertainNote: "Gmail n’a pas confirmé le résultat. Vérifie ta boîte d’envoi avant de préparer un nouvel envoi ; ORIA ne relancera pas automatiquement cette opération.",
       }
     : {
         heading: "Actions awaiting approval",
         count: (n: number) => `${n} pending`,
         approved: "Approval recorded",
         pending: "Waiting for your approval",
+        executing: "Sending",
+        uncertain: "Outcome needs review",
         expires: "Expires",
-        confirm: "Approve action",
+        confirm: "Confirm and send",
         cancel: "Cancel",
         refresh: "Refresh",
-        secureNote: "Review every detail before approving. Approval records your consent but does not yet execute the external operation.",
+        secureNote: "Review every detail. Sending starts only after you click “Confirm and send”.",
         approvedNote: "This action was approved but has not yet been executed.",
+        executingNote: "ORIA is processing this send. Do not submit the same action again while it is being checked.",
+        uncertainNote: "Gmail did not confirm the outcome. Check your Sent folder before preparing another email; ORIA will not automatically retry this action.",
       };
 
   return (
@@ -304,6 +315,9 @@ export default function OriaPluginActionApprovals({
             .filter(([key, value]) => key !== "title" && value !== null && value !== undefined)
             .slice(0, 12);
           const approved = action.status === "approved";
+          const executing = action.status === "executing";
+          const uncertain = action.status === "uncertain";
+          const locked = approved || executing || uncertain;
           const busy = busyActionId === action.id;
 
           return (
@@ -319,8 +333,8 @@ export default function OriaPluginActionApprovals({
                       {provider?.[language] || action.provider}
                     </span>
                     <span className="ml-auto inline-flex items-center gap-1 text-[10px] font-medium text-muted">
-                      {approved ? <CheckCircle2 size={13} /> : <Clock3 size={13} />}
-                      {approved ? copy.approved : copy.pending}
+                      {locked ? <CheckCircle2 size={13} /> : <Clock3 size={13} />}
+                      {executing ? copy.executing : uncertain ? copy.uncertain : approved ? copy.approved : copy.pending}
                     </span>
                   </div>
 
@@ -334,7 +348,7 @@ export default function OriaPluginActionApprovals({
                           <div key={key} className="min-w-0">
                             <dt className="text-[11px] font-semibold text-muted">{label}</dt>
                             {longText ? (
-                              <dd className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-surface-secondary/60 p-2.5 text-xs leading-5 text-foreground">{text.slice(0, 12_000)}</dd>
+                              <dd className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-surface-secondary/60 p-2.5 text-xs leading-5 text-foreground">{text.slice(0, 20_000)}</dd>
                             ) : (
                               <dd className="mt-0.5 break-words text-xs leading-5 text-foreground">{text.slice(0, 2_000)}</dd>
                             )}
@@ -348,7 +362,17 @@ export default function OriaPluginActionApprovals({
                     {copy.expires} {formatDate(action.expires_at, language)}
                   </p>
 
-                  {approved ? (
+                  {uncertain ? (
+                    <p role="alert" className="mt-2 flex items-start gap-2 rounded-lg bg-amber-500/10 p-2.5 text-xs leading-5 text-amber-800 dark:text-amber-200">
+                      <AlertCircle size={14} className="mt-0.5 shrink-0" />
+                      {copy.uncertainNote}
+                    </p>
+                  ) : executing ? (
+                    <p role="status" className="mt-2 flex items-start gap-2 rounded-lg bg-surface-secondary/70 p-2.5 text-xs leading-5 text-muted-strong">
+                      <RefreshCw size={14} className="mt-0.5 shrink-0 animate-spin" />
+                      {copy.executingNote}
+                    </p>
+                  ) : locked ? (
                     <p className="mt-2 flex items-start gap-2 rounded-lg bg-surface-secondary/70 p-2.5 text-xs leading-5 text-muted-strong">
                       <Check size={14} className="mt-0.5 shrink-0" />
                       {copy.approvedNote}

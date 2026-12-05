@@ -616,3 +616,99 @@ def test_plugin_tool_results_are_bounded_before_returning_to_the_model():
     assert result["truncated"] is True
     assert len(result["preview"]) < OriaPluginToolExecutor.MAX_MODEL_RESULT_CHARS
     assert "partielle" in result["note"]
+
+
+
+def test_gmail_send_tool_requires_explicit_send_intent_and_dedicated_scope(monkeypatch):
+    read_scope = "https://www.googleapis.com/auth/gmail.readonly"
+    send_scope = "https://www.googleapis.com/auth/gmail.send"
+    monkeypatch.setattr(
+        plugins,
+        "list_connections",
+        lambda user_id: [{"provider": "google", "status": "connected", "scopes": [read_scope, send_scope]}],
+    )
+    executor = OriaPluginToolExecutor("user-1")
+
+    names = {tool["name"] for tool in executor.tools_for_message(
+        "Envoie un e-mail via Gmail à client@example.com."
+    )}
+    assert "gmail_prepare_send" in names
+    assert "gmail_prepare_send" not in {
+        tool["name"] for tool in executor.tools_for_message(
+            "Comment envoyer un e-mail avec Gmail ?"
+        )
+    }
+
+
+def test_gmail_send_tool_is_hidden_without_the_incremental_send_scope(monkeypatch):
+    monkeypatch.setattr(
+        plugins,
+        "list_connections",
+        lambda user_id: [{
+            "provider": "google", "status": "connected",
+            "scopes": ["https://www.googleapis.com/auth/gmail.readonly"],
+        }],
+    )
+    executor = OriaPluginToolExecutor("user-1")
+
+    names = {tool["name"] for tool in executor.tools_for_message(
+        "Envoie un e-mail via Gmail à client@example.com."
+    )}
+    assert "gmail_prepare_send" not in names
+
+
+def test_gmail_prepare_send_tool_creates_a_proposal_but_does_not_send(monkeypatch):
+    executor = OriaPluginToolExecutor("user-1")
+    monkeypatch.setattr(
+        executor, "_connection_credentials",
+        lambda provider: {"access_token": "test-token"},
+    )
+    monkeypatch.setattr(
+        plugins, "_connection_row",
+        lambda user_id, provider: {
+            "user_id": user_id, "provider": provider, "status": "connected",
+            "scopes": ["https://www.googleapis.com/auth/gmail.send"],
+        },
+    )
+    monkeypatch.setattr(executor, "_audit_start", lambda provider, name: "audit-1")
+    monkeypatch.setattr(executor, "_audit_finish", lambda audit_id, **kwargs: None)
+    created = {}
+    monkeypatch.setattr(
+        "app.services.oria_plugin_tools.plugin_actions.prepare_gmail_send_action",
+        lambda **kwargs: created.update(kwargs) or {
+            "id": "pending-1", "expires_at": "2030-01-01T00:00:00Z",
+        },
+    )
+
+    result = executor.execute("gmail_prepare_send", {
+        "to": "client@example.com", "cc": None, "bcc": None,
+        "subject": "Test", "body": "Hello",
+    })
+
+    assert result["success"] is True
+    assert result["action_prepared"] is True
+    assert result["action_id"] == "pending-1"
+    assert created["user_id"] == "user-1"
+
+
+
+def test_gmail_send_detector_distinguishes_a_direct_send_from_a_question():
+    from app.services.oria_plugin_tools import gmail_send_requested
+
+    assert gmail_send_requested("Envoie un e-mail via Gmail à client@example.com.")
+    assert gmail_send_requested("Peux-tu envoyer un e-mail depuis Gmail ?")
+    assert gmail_send_requested("Prépare un message Gmail pour le client.")
+    assert not gmail_send_requested("Comment envoyer un e-mail avec Gmail ?")
+    assert not gmail_send_requested("Explique-moi les permissions Gmail.")
+
+
+def test_gmail_send_request_without_scope_exposes_no_google_tools(monkeypatch):
+    monkeypatch.setattr(
+        plugins, "list_connections",
+        lambda user_id: [
+            {"provider": "google", "status": "connected",
+             "scopes": ["https://www.googleapis.com/auth/gmail.readonly"]},
+        ],
+    )
+    executor = OriaPluginToolExecutor("user-1")
+    assert executor.tools_for_message("Envoie un e-mail via Gmail à client@example.com.") == []

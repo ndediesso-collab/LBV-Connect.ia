@@ -314,3 +314,114 @@ def test_connection_row_treats_empty_api_response_as_missing(monkeypatch):
     monkeypatch.setattr(plugins, "supabase", FakeSupabase())
 
     assert plugins._connection_row("user-123", "github") is None
+
+
+
+def test_gmail_send_scope_upgrade_is_incremental_and_bound_to_existing_connection(monkeypatch):
+    from urllib.parse import parse_qs, urlparse
+    from app.services import oria_plugins_service as service
+
+    monkeypatch.setattr(service, "_provider_config", lambda provider: {
+        "client_id": "client-id", "client_secret": "client-secret",
+        "redirect_uri": "https://api.example.com/plugins/oauth/google/callback",
+    })
+    inserted = {}
+    monkeypatch.setattr(
+        service, "_oauth_state_insert",
+        lambda **kwargs: inserted.update(kwargs),
+    )
+    monkeypatch.setattr(
+        service, "_connection_row",
+        lambda user_id, provider: {"status": "connected", "scopes": ["https://www.googleapis.com/auth/gmail.readonly"]},
+    )
+
+    url = service.create_oauth_authorization_url(
+        user_id="user-1", provider="google", purpose="gmail_send_scope_upgrade",
+    )
+    params = parse_qs(urlparse(url).query)
+
+    assert "https://www.googleapis.com/auth/gmail.send" in params["scope"][0]
+    assert params["include_granted_scopes"] == ["true"]
+    assert inserted["purpose"] == "gmail_send_scope_upgrade"
+
+
+def test_gmail_send_scope_upgrade_requires_existing_google_connection(monkeypatch):
+    import pytest
+    from app.services import oria_plugins_service as service
+
+    monkeypatch.setattr(service, "_provider_config", lambda provider: {
+        "client_id": "client-id", "client_secret": "client-secret",
+        "redirect_uri": "https://api.example.com/callback",
+    })
+    monkeypatch.setattr(service, "_connection_row", lambda user_id, provider: None)
+
+    with pytest.raises(service.PluginCredentialError, match="Connecte d'abord Gmail"):
+        service.create_oauth_authorization_url(
+            user_id="user-1", provider="google", purpose="gmail_send_scope_upgrade",
+        )
+
+
+def test_google_callback_persists_effective_incremental_scopes(monkeypatch):
+    from app.services import oria_plugins_service as service
+
+    previous = {
+        "id": "conn-1", "user_id": "user-1", "provider": "google",
+        "credential_ciphertext": service._encrypt_json(
+            {"refresh_token": "old-refresh"},
+            aad=service._connection_aad("user-1", "google", "conn-1"),
+        ),
+        "status": "connected",
+    }
+    monkeypatch.setattr(service, "_consume_oauth_state", lambda **kwargs: (
+        "user-1", {"purpose": "gmail_send_scope_upgrade", "code_verifier": "verifier"},
+    ))
+    monkeypatch.setattr(service, "_post_oauth_token", lambda *args, **kwargs: {
+        "access_token": "new-access", "refresh_token": "new-refresh",
+        "expires_in": 3600,
+        "scope": "openid email profile https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send",
+    })
+    monkeypatch.setattr(service, "_provider_identity", lambda provider, token: (
+        "google-user", "user@example.com",
+        ["openid", "email", "profile", "https://www.googleapis.com/auth/gmail.readonly"],
+        {"email": "user@example.com"},
+    ))
+    monkeypatch.setattr(service, "_connection_row", lambda user_id, provider: previous)
+    saved = {}
+    monkeypatch.setattr(service, "_save_connection", lambda **kwargs: saved.update(kwargs))
+
+    service.complete_oauth_callback(provider="google", code="oauth-code", state="oauth-state")
+
+    assert "https://www.googleapis.com/auth/gmail.send" in saved["scopes"]
+    assert saved["credentials"]["refresh_token"] == "new-refresh"
+
+
+def test_google_callback_rejects_send_upgrade_when_user_did_not_grant_scope(monkeypatch):
+    import pytest
+    from app.services import oria_plugins_service as service
+
+    previous = {
+        "id": "conn-1", "user_id": "user-1", "provider": "google",
+        "credential_ciphertext": service._encrypt_json(
+            {"refresh_token": "old-refresh"},
+            aad=service._connection_aad("user-1", "google", "conn-1"),
+        ),
+        "status": "connected",
+    }
+    monkeypatch.setattr(service, "_consume_oauth_state", lambda **kwargs: (
+        "user-1", {"purpose": "gmail_send_scope_upgrade", "code_verifier": "verifier"},
+    ))
+    monkeypatch.setattr(service, "_post_oauth_token", lambda *args, **kwargs: {
+        "access_token": "new-access", "refresh_token": "new-refresh",
+        "expires_in": 3600,
+        "scope": "openid email profile https://www.googleapis.com/auth/gmail.readonly",
+    })
+    monkeypatch.setattr(service, "_provider_identity", lambda provider, token: (
+        "google-user", "user@example.com",
+        ["openid", "email", "profile", "https://www.googleapis.com/auth/gmail.readonly"],
+        {"email": "user@example.com"},
+    ))
+    monkeypatch.setattr(service, "_connection_row", lambda user_id, provider: previous)
+    monkeypatch.setattr(service, "_save_connection", lambda **kwargs: pytest.fail("must not save downgraded scopes"))
+
+    with pytest.raises(service.PluginCredentialError, match="n'a pas été accordée"):
+        service.complete_oauth_callback(provider="google", code="oauth-code", state="oauth-state")

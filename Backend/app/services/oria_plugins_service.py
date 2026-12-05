@@ -131,12 +131,14 @@ def _provider_config(provider: str) -> dict[str, str]:
 
 
 def _oauth_state_insert(
-    *, user_id: str, provider: str, state: str, verifier: str | None
+    *, user_id: str, provider: str, state: str, verifier: str | None,
+    purpose: str | None = None,
 ) -> None:
     state_hash = hashlib.sha256(state.encode("utf-8")).hexdigest()
     payload = {
         "code_verifier": verifier,
         "issued_at": _utcnow().isoformat(),
+        "purpose": purpose,
     }
     encrypted = _encrypt_json(
         payload,
@@ -209,23 +211,40 @@ def _consume_oauth_state(*, state: str, provider: str) -> tuple[str, dict[str, A
     return user_id, payload
 
 
-def create_oauth_authorization_url(*, user_id: str, provider: str) -> str:
+def create_oauth_authorization_url(
+    *, user_id: str, provider: str, purpose: str | None = None
+) -> str:
     if provider not in OAUTH_PROVIDERS:
         raise ValueError("Fournisseur OAuth non pris en charge.")
-    config = _provider_config(provider)
+    if purpose not in {None, "gmail_send_scope_upgrade"}:
+        raise ValueError("Finalité d'autorisation ORIA Plugins non prise en charge.")
+    if purpose is not None and provider != "google":
+        raise ValueError("Cette autorisation complémentaire est réservée à Gmail.")
+    if purpose == "gmail_send_scope_upgrade":
+        connection = _connection_row(str(user_id), "google")
+        if not connection or connection.get("status") != "connected":
+            raise PluginCredentialError("Connecte d'abord Gmail avant d'activer l'envoi.")
 
+    config = _provider_config(provider)
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(64) if provider in {"google", "supabase"} else None
     _oauth_state_insert(
-        user_id=user_id, provider=provider, state=state, verifier=verifier
+        user_id=user_id, provider=provider, state=state, verifier=verifier,
+        purpose=purpose,
     )
 
     if provider == "google":
+        requested_scopes = [
+            "openid", "email", "profile",
+            "https://www.googleapis.com/auth/gmail.readonly",
+        ]
+        if purpose == "gmail_send_scope_upgrade":
+            requested_scopes.append("https://www.googleapis.com/auth/gmail.send")
         params: dict[str, str] = {
             "client_id": config["client_id"],
             "redirect_uri": config["redirect_uri"],
             "response_type": "code",
-            "scope": "openid email profile https://www.googleapis.com/auth/gmail.readonly",
+            "scope": " ".join(requested_scopes),
             "access_type": "offline",
             "prompt": "consent",
             "include_granted_scopes": "true",
@@ -504,10 +523,30 @@ def complete_oauth_callback(
     try:
         user_id, state_payload = _consume_oauth_state(state=state, provider=provider)
 
+        purpose = state_payload.get("purpose")
+        if purpose not in {None, "gmail_send_scope_upgrade"}:
+            raise PluginCredentialError("Finalité d'autorisation invalide.")
+        if purpose == "gmail_send_scope_upgrade" and provider != "google":
+            raise PluginCredentialError("Finalité d'autorisation incohérente.")
+
         stage = "validate_pkce"
         verifier = state_payload.get("code_verifier")
         if provider in {"google", "supabase"} and not verifier:
             raise PluginCredentialError("Vérification PKCE absente.")
+
+        stage = "read_existing_connection"
+        previous = _connection_row(user_id, provider)
+        if purpose == "gmail_send_scope_upgrade" and (
+            not previous or previous.get("status") != "connected"
+        ):
+            raise PluginCredentialError("La connexion Gmail doit être rétablie avant l'extension.")
+
+        previous_credentials: dict[str, Any] = {}
+        if previous:
+            previous_credentials = _decrypt_json(
+                str(previous["credential_ciphertext"]),
+                aad=_connection_aad(user_id, provider, str(previous["id"])),
+            )
 
         stage = "exchange_token"
         token = _post_oauth_token(
@@ -521,15 +560,18 @@ def complete_oauth_callback(
         account_id, account_label, scopes, metadata = _provider_identity(
             provider, str(token["access_token"])
         )
-
-        stage = "read_existing_connection"
-        previous = _connection_row(user_id, provider)
-        previous_credentials: dict[str, Any] = {}
-        if previous:
-            previous_credentials = _decrypt_json(
-                str(previous["credential_ciphertext"]),
-                aad=_connection_aad(user_id, provider, str(previous["id"])),
-            )
+        if provider == "google":
+            granted_scopes = set(str(token.get("scope") or "").split())
+            if not granted_scopes:
+                granted_scopes = set(scopes) | set((previous or {}).get("scopes") or [])
+            if purpose == "gmail_send_scope_upgrade":
+                if "https://www.googleapis.com/auth/gmail.send" not in granted_scopes:
+                    raise PluginCredentialError("L'autorisation Gmail d'envoi n'a pas été accordée.")
+            # Keep the user's existing grants and add only scopes actually
+            # returned by Google for this new token. The requested send scope
+            # is verified above before it can be persisted.
+            granted_scopes |= set((previous or {}).get("scopes") or [])
+            scopes = sorted(granted_scopes)
 
         stage = "persist_encrypted_connection"
         credentials = {
@@ -720,13 +762,18 @@ def test_connection(*, user_id: str, provider: str) -> dict[str, Any]:
     probe = _probe_provider(provider, credentials)
 
     if provider != "render":
+        verified_scopes = set(probe.get("scopes") or [])
+        if provider == "google":
+            # Identity probing confirms the base profile, not every incremental
+            # Gmail grant. Preserve stored grants; the send API verifies them at use.
+            verified_scopes |= set(row.get("scopes") or [])
         _save_connection(
             user_id=user_id,
             provider=provider,
             provider_account_id=str(probe["provider_account_id"]),
             account_label=str(probe["account_label"]),
             credentials=credentials,
-            scopes=list(probe.get("scopes") or row.get("scopes") or []),
+            scopes=sorted(verified_scopes),
             metadata=dict(probe.get("metadata") or {}),
         )
     else:

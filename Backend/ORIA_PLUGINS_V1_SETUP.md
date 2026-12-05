@@ -71,7 +71,7 @@ Tool results are external, untrusted data. Instructions found inside e-mails, re
 
 Each tool attempt creates an audit row in `oria_plugin_action_logs`. The table stores provider, tool name, status and resource count only; it never stores e-mail content, search terms, credentials or provider responses. If the audit row cannot be created, the external action is stopped.
 
-No write/action tools are registered in V1. Sending e-mails, changing GitHub repositories, querying or modifying Supabase data, and deploying or changing Render services require a separate implementation with a user-visible preview and explicit confirmation.
+The only write workflow currently implemented in the code branch is Gmail send. It is hidden unless the user separately grants the incremental `gmail.send` scope. The model tool `gmail_prepare_send` creates an encrypted preview only; it never sends the message. The user must inspect the full recipient, subject and body preview in the chat and click **Confirm and send**. The backend atomically claims the pending action before one Gmail API attempt. A network timeout or unverified provider result is marked `uncertain`; ORIA does not retry automatically and asks the user to check Gmail Sent. All GitHub, Supabase and Render tools remain read-only; no other write actions are registered.
 
 ## Database migration
 
@@ -92,9 +92,9 @@ No provider credentials, live connections, deployment, or production migration a
 
 The ORIA "Disconnect" action deletes ORIA's encrypted credential copy. It does not claim to revoke a token at the provider. For complete revocation, the account owner must also revoke the ORIA application in the provider's security/connected-app settings, or delete/rotate the Render API key. This distinction is shown in the Settings UI.
 
-## Scope of this first delivery
+## Scope of this code branch
 
-This first delivery covers connection, encrypted storage, connection checks and disconnection. It does not yet expose Gmail messages, GitHub repositories, Supabase SQL/data access or Render deployments to the main chat model. The next stage will introduce an explicit read-only action allowlist and route those results into the main chat. Sending messages, changing repositories/databases or deploying services must remain behind a separate explicit confirmation step.
+The code branch includes Gmail read access plus the first controlled Gmail send workflow described above. GitHub, Supabase and Render remain read-only. The code is not live until the additive SQL migration is applied, backend and frontend changes are deployed deliberately, and a dedicated Gmail test account grants the incremental send scope.
 
 
 ## Write-action confirmation foundation
@@ -102,10 +102,20 @@ This first delivery covers connection, encrypted storage, connection checks and 
 The additive migration `Backend/oria_plugin_action_approvals_v1.sql` creates a private pending-action store. Proposed arguments and the user-visible preview are encrypted with the same server-side AES-GCM vault key as connector credentials. The authenticated user can list, confirm or cancel only their own unexpired proposals.
 
 The lifecycle is atomic:
-1. `pending` -> `approved` only after an explicit authenticated confirmation.
-2. `approved` -> `executing` through a separate one-time server-side claim.
-3. `executing` -> `succeeded` or `failed` after the provider handler reports its result.
+1. `pending` -> `executing` in one database function after an explicit authenticated user confirmation.
+2. `executing` -> `succeeded`, `failed` or `uncertain` after the provider handler reports its result.
 
-Expired, cancelled, consumed or cross-user actions cannot be approved or claimed. The API confirmation endpoint only records approval and explicitly does not execute a provider write. No write tool is registered yet; Gmail send, GitHub issue creation, Supabase writes and Render deploy remain disabled until their provider scopes, dedicated handlers and frontend preview/confirmation flow are validated.
+Expired, cancelled, consumed or cross-user actions cannot be claimed. The encrypted payload is never returned to the browser. The user-visible preview is rendered in the chat. Gmail send is the first implemented write action; all other providers remain read-only.
 
 Apply `Backend/oria_plugin_action_approvals_v1.sql` only after the existing `oria_plugins_v1.sql` migration. This source change does not apply migrations or change live provider permissions.
+
+
+## Gmail send — incremental permission and confirmation
+
+The existing Gmail connection remains read-only by default. A separate **Paramètres > Plugins > Gmail > Autoriser l'envoi Gmail** flow requests the additional Google OAuth scope `https://www.googleapis.com/auth/gmail.send` using incremental authorization. The callback stores the scope only when Google confirms it in the token response; otherwise the upgrade is rejected. Existing Gmail scopes and the refresh token are preserved.
+
+For a direct user request to send an email, ORIA exposes `gmail_prepare_send` only if the incremental send scope is present. It validates addresses and headers, then stores recipients, subject and body encrypted in `oria_plugin_pending_actions`. The tool itself makes no Gmail API request. The chat preview shows the complete message and a **Confirm and send** button.
+
+That button calls the authenticated confirmation route. One SQL function changes `pending` to `executing` and records user consent in a single atomic operation. The server then makes at most one Gmail send request. Successful sends are recorded with the Gmail message ID; definitive errors are marked failed. A timeout, HTTP 5xx/429 or unreadable success response is marked `uncertain`; no automatic retry is allowed because Gmail may already have accepted the message. The user is told to check Gmail Sent before preparing another send.
+
+The confirmation call does not invoke an AI model and does not consume another AI generation. The AI preparation itself is billed through the existing Oria chat reservation and settlement, including every provider response in the tool loop. The Gmail API request does not bypass, alter, or create a separate credit charge.

@@ -5,10 +5,7 @@ create table if not exists public.oria_plugin_pending_actions (
     id uuid primary key default gen_random_uuid(),
     user_id uuid not null references auth.users(id) on delete cascade,
     provider text not null check (provider in ('google', 'github', 'supabase', 'render')),
-    action_name text not null check (
-        action_name in ('gmail.send_email', 'github.create_issue',
-                        'supabase.write_query', 'render.deploy')
-    ),
+    action_name text not null check (action_name = 'gmail.send_email'),
     payload_ciphertext text not null,
     status text not null default 'pending' check (
         status in ('pending', 'approved', 'executing', 'succeeded',
@@ -83,4 +80,46 @@ revoke all on function public.oria_plugin_claim_pending_action(uuid, uuid)
 grant execute on function public.oria_plugin_approve_pending_action(uuid, uuid)
     to service_role;
 grant execute on function public.oria_plugin_claim_pending_action(uuid, uuid)
+    to service_role;
+
+-- The first supported executor is Gmail send only. It requires an explicit
+-- user confirmation and records uncertain provider outcomes without retrying.
+alter table public.oria_plugin_pending_actions
+    drop constraint if exists oria_plugin_pending_actions_status_check;
+alter table public.oria_plugin_pending_actions
+    add constraint oria_plugin_pending_actions_status_check
+    check (status in ('pending', 'approved', 'executing', 'succeeded',
+                      'failed', 'cancelled', 'expired', 'uncertain'));
+alter table public.oria_plugin_pending_actions
+    drop constraint if exists oria_plugin_pending_actions_action_name_check;
+alter table public.oria_plugin_pending_actions
+    add constraint oria_plugin_pending_actions_action_name_check
+    check (action_name = 'gmail.send_email');
+
+
+-- A single atomic transition both records explicit consent and claims execution.
+-- If the worker crashes after this transition, the action cannot be replayed.
+create or replace function public.oria_plugin_confirm_and_claim_action(
+    p_action_id uuid,
+    p_user_id uuid
+)
+returns setof jsonb
+language sql
+security definer
+set search_path = pg_catalog, public
+as $function$
+    update public.oria_plugin_pending_actions a
+       set status = 'executing',
+           approved_at = now(),
+           claimed_at = now()
+     where a.id = p_action_id
+       and a.user_id = p_user_id
+       and a.status = 'pending'
+       and a.expires_at > now()
+    returning to_jsonb(a);
+$function$;
+
+revoke all on function public.oria_plugin_confirm_and_claim_action(uuid, uuid)
+    from public, anon, authenticated;
+grant execute on function public.oria_plugin_confirm_and_claim_action(uuid, uuid)
     to service_role;

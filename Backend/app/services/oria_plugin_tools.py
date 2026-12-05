@@ -11,11 +11,13 @@ from urllib.parse import quote as url_quote
 
 from app.core.supabase import supabase
 from app.services import oria_plugins_service as plugins
+from app.services import oria_plugin_actions_service as plugin_actions
 
 logger = logging.getLogger(__name__)
 
-# Les outils ne sont disponibles que lorsque le message demande explicitement
-# d'interroger l'un des services connectés. Les outils V1 restent en lecture seule.
+# Les outils sont disponibles uniquement sur demande explicite et après vérification
+# des permissions du connecteur. Le seul outil d'écriture prépare un e-mail chiffré
+# en attente de confirmation ; l'envoi reste impossible sans clic explicite.
 _PROVIDER_INTENTS = {
     "google": re.compile(
         r"\b(gmail|google\s*mail|bo[iî]te\s*mail|mes\s*mails?|courriels?|"
@@ -40,6 +42,12 @@ _PROVIDER_INTENTS = {
 }
 
 
+_GMAIL_SEND_INTENT = re.compile(
+    r"\b(envoi\w*|envoy\w*|transmet\w*|pr[eé]par\w*|r[eé]dig\w*|compos\w*|send)\b",
+    re.IGNORECASE,
+)
+
+
 _READ_ACTION_INTENT = re.compile(
     r"\b(consult\w*|recherch\w*|cherch\w*|retrouv\w*|lis\w*|lire|"
     r"ouvr\w*|essaie\w*|essaye\w*|test\w*|utilis\w*|montre\w*|"
@@ -50,12 +58,27 @@ _READ_ACTION_INTENT = re.compile(
 )
 
 
+def gmail_send_requested(message: str) -> bool:
+    text = str(message or "")
+    educational_request = bool(re.search(
+        r"\b(comment|explique|expliquer|how|what is|qu'est-ce que)\b",
+        text,
+        re.IGNORECASE,
+    ))
+    return (
+        bool(_GMAIL_SEND_INTENT.search(text))
+        and bool(_PROVIDER_INTENTS["google"].search(text))
+        and not educational_request
+    )
+
+
+
 def plugin_tools_requested(message: str) -> bool:
     text = str(message or "")
-    # Les actions de déploiement seront ajoutées à l'allowlist Render ; aucune écriture ici.
-    return bool(_READ_ACTION_INTENT.search(text)) and any(
-        pattern.search(text) for pattern in _PROVIDER_INTENTS.values()
-    )
+    provider_match = any(pattern.search(text) for pattern in _PROVIDER_INTENTS.values())
+    read_request = bool(_READ_ACTION_INTENT.search(text)) and provider_match
+    return read_request or gmail_send_requested(text)
+
 
 
 def _tool_schema(
@@ -109,6 +132,21 @@ _TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
             "thread_id": {"type": "string", "description": "Identifiant Gmail du fil de discussion."},
         },
         ["thread_id"],
+    ),
+    "gmail_prepare_send": _tool_schema(
+        "gmail_prepare_send",
+        "Prépare un e-mail à envoyer avec Gmail et crée une proposition chiffrée en attente de confirmation. "
+        "Cet outil N'ENVOIE JAMAIS l'e-mail. Il ne doit être utilisé que si l'utilisateur demande explicitement "
+        "d'envoyer ou de préparer l'envoi d'un e-mail. Après le résultat, indique que le message attend la "
+        "confirmation visible dans ORIA ; ne prétends jamais qu'il a été envoyé.",
+        {
+            "to": {"type": "string", "description": "Un ou plusieurs destinataires séparés par une virgule."},
+            "cc": {"type": ["string", "null"], "description": "Destinataires en copie, ou null."},
+            "bcc": {"type": ["string", "null"], "description": "Destinataires en copie cachée, ou null."},
+            "subject": {"type": "string", "description": "Objet exact de l'e-mail."},
+            "body": {"type": "string", "description": "Corps texte de l'e-mail, sans pièce jointe."},
+        },
+        ["to", "cc", "bcc", "subject", "body"],
     ),
     "github_list_public_repositories": _tool_schema(
         "github_list_public_repositories",
@@ -293,6 +331,7 @@ _TOOL_PROVIDER = {
     "gmail_search_messages": "google",
     "gmail_read_message": "google",
     "gmail_read_thread": "google",
+    "gmail_prepare_send": "google",
     "github_list_public_repositories": "github",
     "github_get_repository": "github",
     "github_list_repository_files": "github",
@@ -316,7 +355,7 @@ _TOOL_PROVIDER = {
 
 
 class OriaPluginToolExecutor:
-    """Exécuteur serveur des outils externes V1, limités à la lecture."""
+    """Exécuteur des lectures externes et de la préparation d'e-mails confirmables."""
 
     MAX_CALLS_PER_TURN = 6
     MAX_MODEL_RESULT_CHARS = 24_000
@@ -338,16 +377,27 @@ class OriaPluginToolExecutor:
         if not requested:
             return []
         connections = plugins.list_connections(user_id=self.user_id)
-        connected = {
-            str(row.get("provider"))
+        by_provider = {
+            str(row.get("provider")): row
             for row in connections
             if row.get("status") == "connected"
         }
-        enabled = requested & connected
+        enabled = requested & set(by_provider)
+        send_requested = gmail_send_requested(message)
+        google_scopes = set(by_provider.get("google", {}).get("scopes") or [])
+        gmail_send_allowed = (
+            "https://www.googleapis.com/auth/gmail.send" in google_scopes
+        )
+        if send_requested and not gmail_send_allowed:
+            enabled.discard("google")
         return [
             definition
             for name, definition in _TOOL_DEFINITIONS.items()
             if _TOOL_PROVIDER[name] in enabled
+            and not (
+                name == "gmail_prepare_send"
+                and not (send_requested and gmail_send_allowed)
+            )
         ]
 
     def _connection_credentials(self, provider: str) -> dict[str, Any]:
@@ -1201,7 +1251,23 @@ class OriaPluginToolExecutor:
             if not token:
                 raise plugins.PluginCredentialError("La connexion doit être renouvelée.")
 
-            if tool_name == "gmail_search_messages":
+            if tool_name == "gmail_prepare_send":
+                connection = plugins._connection_row(self.user_id, "google")
+                scopes = set(str(item) for item in ((connection or {}).get("scopes") or []))
+                if "https://www.googleapis.com/auth/gmail.send" not in scopes:
+                    raise ValueError("Autorise d'abord l'envoi Gmail dans Paramètres > Plugins.")
+                proposal = plugin_actions.prepare_gmail_send_action(
+                    user_id=self.user_id,
+                    arguments=arguments,
+                )
+                result = {
+                    "success": True,
+                    "action_prepared": True,
+                    "action_id": proposal["id"],
+                    "expires_at": proposal["expires_at"],
+                    "next_step": "Un aperçu a été créé dans ORIA. Attends la confirmation explicite de l'utilisateur avant tout envoi.",
+                }
+            elif tool_name == "gmail_search_messages":
                 result = self._gmail_search(token, arguments)
             elif tool_name == "gmail_read_message":
                 result = self._gmail_read(token, arguments)

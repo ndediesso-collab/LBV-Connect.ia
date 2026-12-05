@@ -36,6 +36,7 @@ type ApiResponse<T> = T & { success: boolean };
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ||
   "https://lbv-connect-api.onrender.com";
+const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
 
 const PROVIDERS: Array<{
   id: Provider;
@@ -49,7 +50,7 @@ const PROVIDERS: Array<{
     title: "Gmail",
     subtitle: "Google",
     description:
-      "Connectez votre boîte Gmail pour permettre à ORIA de consulter les messages autorisés. La lecture seule est activée dans cette première version.",
+      "Connectez Gmail en lecture seule. L'envoi peut être autorisé séparément, puis chaque e-mail préparé par ORIA devra être confirmé dans le chat.",
     icon: Mail,
   },
   {
@@ -122,7 +123,10 @@ export default function OriaPluginsSettingsPage() {
         connectFailed: "Impossible de connecter ce fournisseur.",
         disconnectConfirm: "Voulez-vous vraiment déconnecter ce compte ?",
         noPermission:
-          "Les actions d'envoi, de modification ou de déploiement demanderont toujours une confirmation explicite.",
+          "Les actions sensibles restent bloquées sans permission dédiée et confirmation explicite.",
+        authorizeSend: "Autoriser l'envoi Gmail",
+        sendAllowed: "Permission d'envoi Gmail activée. Chaque e-mail restera soumis à confirmation dans le chat.",
+        sendPermissionInfo: "Cette permission permet uniquement à ORIA d'envoyer un e-mail après confirmation explicite. Elle n'autorise pas la lecture ou la modification supplémentaire de la boîte.",
         noConnections: "Aucune connexion n'est encore configurée.",
       }
     : {
@@ -152,7 +156,10 @@ export default function OriaPluginsSettingsPage() {
         connectFailed: "Unable to connect this provider.",
         disconnectConfirm: "Are you sure you want to disconnect this account?",
         noPermission:
-          "Sending, changing data or deploying services will always require your explicit confirmation.",
+          "Sensitive actions remain blocked without a dedicated permission and explicit confirmation.",
+        authorizeSend: "Authorize Gmail sending",
+        sendAllowed: "Gmail send permission is enabled. Every email will still require confirmation in chat.",
+        sendPermissionInfo: "This permission only lets ORIA send an email after explicit confirmation. It does not add mailbox reading or editing access.",
         noConnections: "No connection has been configured yet.",
       };
 
@@ -239,6 +246,22 @@ export default function OriaPluginsSettingsPage() {
     try {
       const result = await request<ApiResponse<{ authorization_url: string }>>(
         `/${provider}/oauth/start`,
+        { method: "POST" },
+      );
+      window.location.assign(result.authorization_url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.connectFailed);
+      setBusyProvider(null);
+    }
+  }
+
+  async function upgradeGmailSend() {
+    setBusyProvider("google");
+    setError("");
+    setSuccess("");
+    try {
+      const result = await request<ApiResponse<{ authorization_url: string }>>(
+        "/google/send-scope/start",
         { method: "POST" },
       );
       window.location.assign(result.authorization_url);
@@ -368,6 +391,8 @@ export default function OriaPluginsSettingsPage() {
               const connection = connectionByProvider.get(provider.id);
               const connected = connection?.status === "connected";
               const busy = busyProvider === provider.id;
+              const gmailSendAllowed = connection?.provider === "google" &&
+                connection.scopes?.includes(GMAIL_SEND_SCOPE) === true;
               const Icon = provider.icon;
 
               return (
@@ -399,6 +424,11 @@ export default function OriaPluginsSettingsPage() {
                           {typeof connection.metadata?.project_count === "number"
                             ? ` · ${connection.metadata.project_count} projet(s)`
                             : ""}
+                        </p>
+                      ) : null}
+                      {provider.id === "google" && connected ? (
+                        <p className="mt-2 text-xs leading-5 text-muted">
+                          {gmailSendAllowed ? t.sendAllowed : t.sendPermissionInfo}
                         </p>
                       ) : null}
                     </div>
@@ -458,6 +488,17 @@ export default function OriaPluginsSettingsPage() {
                       )
                     ) : (
                       <>
+                        {provider.id === "google" && !gmailSendAllowed ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void upgradeGmailSend()}
+                            className="inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-40"
+                          >
+                            {busy ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />}
+                            {t.authorizeSend}
+                          </button>
+                        ) : null}
                         <button
                           type="button"
                           disabled={busy}
