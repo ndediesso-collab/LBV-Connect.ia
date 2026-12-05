@@ -556,7 +556,12 @@ export default function AssistantCommercialDashboardPage() {
   useEffect(() => {
     let active = true;
     setLoading(true);
-    void loadBase().finally(() => { if (active) setLoading(false); });
+    void loadBase().catch((err) => {
+      if (active) {
+        setError(err instanceof Error ? err.message : "Impossible de charger le bilan commercial.");
+        setLoading(false);
+      }
+    });
     return () => { active = false; };
   }, [loadBase]);
 
