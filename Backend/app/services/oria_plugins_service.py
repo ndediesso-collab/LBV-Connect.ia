@@ -492,42 +492,69 @@ def complete_oauth_callback(
 ) -> str:
     if provider not in OAUTH_PROVIDERS:
         raise ValueError("Fournisseur OAuth non pris en charge.")
-    user_id, state_payload = _consume_oauth_state(state=state, provider=provider)
-    verifier = state_payload.get("code_verifier")
-    if provider in {"google", "supabase"} and not verifier:
-        raise PluginCredentialError("Vérification PKCE absente.")
-    token = _post_oauth_token(
-        provider,
-        grant_type="authorization_code",
-        code=code,
-        verifier=str(verifier) if verifier else None,
-    )
-    account_id, account_label, scopes, metadata = _provider_identity(
-        provider, str(token["access_token"])
-    )
-    previous = _connection_row(user_id, provider)
-    previous_credentials: dict[str, Any] = {}
-    if previous:
-        previous_credentials = _decrypt_json(
-            str(previous["credential_ciphertext"]),
-            aad=_connection_aad(user_id, provider, str(previous["id"])),
+
+    # Stage names are deliberately coarse. Logs must never contain OAuth code,
+    # state, verifier, access/refresh token, account label or client secret.
+    stage = "consume_state"
+    try:
+        user_id, state_payload = _consume_oauth_state(state=state, provider=provider)
+
+        stage = "validate_pkce"
+        verifier = state_payload.get("code_verifier")
+        if provider in {"google", "supabase"} and not verifier:
+            raise PluginCredentialError("Vérification PKCE absente.")
+
+        stage = "exchange_token"
+        token = _post_oauth_token(
+            provider,
+            grant_type="authorization_code",
+            code=code,
+            verifier=str(verifier) if verifier else None,
         )
-    credentials = {
-        "access_token": str(token["access_token"]),
-        "refresh_token": token.get("refresh_token") or previous_credentials.get("refresh_token"),
-        "token_type": str(token.get("token_type") or "Bearer"),
-        "expires_at": _expiry_from_token(token),
-    }
-    _save_connection(
-        user_id=user_id,
-        provider=provider,
-        provider_account_id=account_id,
-        account_label=account_label,
-        credentials=credentials,
-        scopes=scopes,
-        metadata=metadata,
-    )
-    return user_id
+
+        stage = "verify_provider_identity"
+        account_id, account_label, scopes, metadata = _provider_identity(
+            provider, str(token["access_token"])
+        )
+
+        stage = "read_existing_connection"
+        previous = _connection_row(user_id, provider)
+        previous_credentials: dict[str, Any] = {}
+        if previous:
+            previous_credentials = _decrypt_json(
+                str(previous["credential_ciphertext"]),
+                aad=_connection_aad(user_id, provider, str(previous["id"])),
+            )
+
+        stage = "persist_encrypted_connection"
+        credentials = {
+            "access_token": str(token["access_token"]),
+            "refresh_token": token.get("refresh_token") or previous_credentials.get("refresh_token"),
+            "token_type": str(token.get("token_type") or "Bearer"),
+            "expires_at": _expiry_from_token(token),
+        }
+        _save_connection(
+            user_id=user_id,
+            provider=provider,
+            provider_account_id=account_id,
+            account_label=account_label,
+            credentials=credentials,
+            scopes=scopes,
+            metadata=metadata,
+        )
+
+        logger.info(
+            "ORIA Plugins OAuth completed provider=%s stage=connection_persisted",
+            provider,
+        )
+        return user_id
+    except Exception:
+        logger.exception(
+            "ORIA Plugins OAuth failed provider=%s stage=%s",
+            provider,
+            stage,
+        )
+        raise
 
 
 def _decode_connection(row: dict[str, Any]) -> dict[str, Any]:
