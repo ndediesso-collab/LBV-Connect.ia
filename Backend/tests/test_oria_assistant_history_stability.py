@@ -202,8 +202,9 @@ def test_public_assistant_endpoint_exposes_only_the_public_allowlist(monkeypatch
 
     result = assistant_routes.public_assistant_info("support-abc")
 
-    assert set(result["assistant"]) == {"name", "description", "welcome_message", "slug", "ticketing_enabled", "ticketing_notice", "banner_url", "visitor_push_public_key"}
+    assert set(result["assistant"]) == {"name", "description", "welcome_message", "slug", "ticketing_enabled", "catalog_enabled", "ticketing_notice", "banner_url", "visitor_push_public_key"}
     assert result["assistant"]["ticketing_enabled"] is False
+    assert result["assistant"]["catalog_enabled"] is False
     assert result["assistant"]["banner_url"] is None
     assert "owner_user_id" not in result["assistant"]
     assert "instructions" not in result["assistant"]

@@ -1,6 +1,8 @@
 -- ORIA Activité phases 6 and 7 workflow/catalogue contract.
 -- Runs after C1-C13 migrations against isolated PostgreSQL; all fixtures roll back.
 
+create extension if not exists pgcrypto;
+
 begin;
 
 do $phase67$

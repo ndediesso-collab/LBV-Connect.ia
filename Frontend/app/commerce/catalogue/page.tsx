@@ -109,7 +109,7 @@ export default function OriaCommerceCatalogPage() {
 
   useEffect(() => {
     let active = true;
-    void loadBusinesses().catch(err => { if (active) setError(err instanceof Error ? err.message : "Impossible de charger les activités."); })
+    void Promise.resolve().then(() => loadBusinesses()).catch(err => { if (active) setError(err instanceof Error ? err.message : "Impossible de charger les activités."); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [loadBusinesses]);
@@ -117,10 +117,10 @@ export default function OriaCommerceCatalogPage() {
   useEffect(() => {
     if (!businessId) return;
     let active = true;
-    void Promise.all([
+    void Promise.resolve().then(() => Promise.all([
       api<{ member: { role: string } }>("/commerce/businesses/" + businessId),
       loadItems(),
-    ]).then(([context]) => { if (active) setRole(context.member?.role || ""); })
+    ])).then(([context]) => { if (active) setRole(context.member?.role || ""); })
       .catch(err => { if (active) setError(err instanceof Error ? err.message : "Impossible de charger le catalogue."); });
     return () => { active = false; };
   }, [api, businessId, loadItems]);

@@ -12,6 +12,7 @@ import {
   Mail,
   MessageCircle,
   Plus,
+  Package,
   Search,
   Send,
   Pencil,
@@ -922,7 +923,7 @@ export default function OriaCommercePage() {
             <label className="grid gap-1.5 text-xs font-semibold">Nom de l&apos;activité
               <input required minLength={1} maxLength={140} value={newBusiness.name} onChange={event => setNewBusiness(value => ({ ...value, name: event.target.value }))} placeholder="Ex. Location Auto Libreville" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
             </label>
-            <label className="mt-4 grid gap-1.5 text-xs font-semibold">Secteur d'activité
+            <label className="mt-4 grid gap-1.5 text-xs font-semibold">Secteur d&apos;activité
               <select value={newBusiness.business_type} onChange={event => setNewBusiness(value => ({...value,business_type:event.target.value}))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal">
                 <option value="car_rental">Location de véhicules</option><option value="retail">Commerce / Boutique</option><option value="events">Événementiel</option><option value="restaurant">Restauration</option><option value="services">Prestations de services</option><option value="other">Autre activité</option>
               </select>
@@ -952,10 +953,10 @@ export default function OriaCommercePage() {
       {showEditBusiness && (
         <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setShowEditBusiness(false); }}>
           <form onSubmit={updateBusiness} className="my-auto w-full max-w-lg rounded-2xl border border-border bg-surface p-5 shadow-2xl sm:p-7">
-            <div className="mb-5 flex items-start justify-between gap-3"><div><h2 className="text-lg font-semibold">Modifier l&apos;activité</h2><p className="mt-1 text-xs text-muted">Ces informations décrivent l'espace de gestion et son secteur.</p></div><button type="button" onClick={() => setShowEditBusiness(false)} aria-label="Fermer" className="rounded-lg p-1 hover:bg-surface-secondary"><X size={18}/></button></div>
+            <div className="mb-5 flex items-start justify-between gap-3"><div><h2 className="text-lg font-semibold">Modifier l&apos;activité</h2><p className="mt-1 text-xs text-muted">Ces informations décrivent l&apos;espace de gestion et son secteur.</p></div><button type="button" onClick={() => setShowEditBusiness(false)} aria-label="Fermer" className="rounded-lg p-1 hover:bg-surface-secondary"><X size={18}/></button></div>
             <div className="grid gap-3">
               <label className="grid gap-1.5 text-xs font-semibold">Nom de l&apos;activité<input required maxLength={140} value={editBusiness.name} onChange={event => setEditBusiness(value => ({...value,name:event.target.value}))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal"/></label>
-              <label className="grid gap-1.5 text-xs font-semibold">Secteur d'activité<select value={editBusiness.business_type} onChange={event => setEditBusiness(value => ({...value,business_type:event.target.value}))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal"><option value="car_rental">Location de véhicules</option><option value="retail">Commerce / Boutique</option><option value="events">Événementiel</option><option value="restaurant">Restauration</option><option value="services">Prestations de services</option><option value="other">Autre activité</option></select></label>
+              <label className="grid gap-1.5 text-xs font-semibold">Secteur d&apos;activité<select value={editBusiness.business_type} onChange={event => setEditBusiness(value => ({...value,business_type:event.target.value}))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal"><option value="car_rental">Location de véhicules</option><option value="retail">Commerce / Boutique</option><option value="events">Événementiel</option><option value="restaurant">Restauration</option><option value="services">Prestations de services</option><option value="other">Autre activité</option></select></label>
               <label className="grid gap-1.5 text-xs font-semibold">Description<textarea rows={3} maxLength={2000} value={editBusiness.description} onChange={event => setEditBusiness(value => ({...value,description:event.target.value}))} className="resize-y rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal"/></label>
               <div className="grid gap-3 sm:grid-cols-2"><label className="grid gap-1.5 text-xs font-semibold">Pays<input required maxLength={2} value={editBusiness.country_code} onChange={event => setEditBusiness(value => ({...value,country_code:event.target.value.toUpperCase()}))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal"/></label><label className="grid gap-1.5 text-xs font-semibold">Devise<input required maxLength={3} value={editBusiness.currency} onChange={event => setEditBusiness(value => ({...value,currency:event.target.value.toUpperCase()}))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal"/></label></div>
               <label className="grid gap-1.5 text-xs font-semibold">Fuseau horaire<input required maxLength={80} value={editBusiness.timezone} onChange={event => setEditBusiness(value => ({...value,timezone:event.target.value}))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal"/></label>

@@ -463,14 +463,14 @@ export default function PublicAssistantPage() {
 
   useEffect(() => {
     if (!assistant?.catalog_enabled || loading) return;
-    void loadPublicCatalog();
+    void Promise.resolve().then(() => loadPublicCatalog());
   }, [assistant?.catalog_enabled, loading, loadPublicCatalog]);
 
   useEffect(() => {
     if (!visitor || loading) return;
-    void loadVisitorRequestWorkflows(visitor).catch(() => {
-      setVisitorRequestWorkflows([]);
-    });
+    void Promise.resolve()
+      .then(() => loadVisitorRequestWorkflows(visitor))
+      .catch(() => { /* Keep the current request state during a temporary public API failure. */ });
   }, [visitor, loading, loadVisitorRequestWorkflows]);
 
   useEffect(() => {
@@ -1229,7 +1229,7 @@ export default function PublicAssistantPage() {
                               {item.quantity_available !== null && <p className="mt-1 text-[10px] text-neutral-500">Quantité indiquée : {item.quantity_available}</p>}
                               {item.availability_note && <p className="mt-1 text-[10px] text-neutral-600">{item.availability_note}</p>}
                               {item.availability_from && <p className="mt-1 text-[10px] text-neutral-500">Disponible à partir du {new Date(item.availability_from).toLocaleString("fr-GA")}</p>}
-                              {item.availability_until && <p className="mt-1 text-[10px] text-neutral-500">Jusqu'au {new Date(item.availability_until).toLocaleString("fr-GA")}</p>}
+                              {item.availability_until && <p className="mt-1 text-[10px] text-neutral-500">Jusqu&apos;au {new Date(item.availability_until).toLocaleString("fr-GA")}</p>}
                               {item.conditions && <p className="mt-2 rounded-lg bg-neutral-50 p-2 text-[10px] leading-4 text-neutral-600"><strong>Conditions :</strong> {item.conditions}</p>}
                               {item.attributes && Object.keys(item.attributes).length > 0 && <dl className="mt-2 grid grid-cols-2 gap-2">{Object.entries(item.attributes).map(([key, value]) => <div key={key}><dt className="text-[9px] text-neutral-500">{key}</dt><dd className="text-[11px] font-semibold text-neutral-800">{String(value)}</dd></div>)}</dl>}
                               <div className="mt-4 flex flex-wrap gap-2">
@@ -1375,7 +1375,7 @@ export default function PublicAssistantPage() {
                 {visitorRequestWorkflows.length > 0 && (
                   <section className="mx-auto mb-6 w-full max-w-5xl rounded-2xl border border-neutral-200 bg-white p-4 shadow-sm sm:p-5" aria-label="Suivi des demandes">
                     <h2 className="text-sm font-bold text-neutral-950">Suivi de vos demandes</h2>
-                    <p className="mt-1 text-[10px] leading-4 text-neutral-500">Les demandes sont vérifiées par le propriétaire. Un paiement déclaré n&apos;est pas confirmé tant que le transfert n'a pas été contrôlé.</p>
+                    <p className="mt-1 text-[10px] leading-4 text-neutral-500">Les demandes sont vérifiées par le propriétaire. Un paiement déclaré n&apos;est pas confirmé tant que le transfert n&apos;a pas été contrôlé.</p>
                     <div className="mt-3 grid gap-3">
                       {visitorRequestWorkflows.map(request => {
                         const status = request.workflow.workflow_status;

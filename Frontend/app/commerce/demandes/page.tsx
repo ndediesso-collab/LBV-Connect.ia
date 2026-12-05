@@ -503,7 +503,7 @@ export default function CommerceAssistantRequestsPage() {
                         <p className="mt-1">Déclaré le : {dateLabel(selected.workflow.payment_submitted_at)}</p>
                         {canManageRequests && <button type="button" onClick={() => void updateWorkflow("paid")} disabled={saving} className="mt-3 inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-50">
                           {saving ? <LoaderCircle size={13} className="animate-spin" /> : <CreditCard size={13} />} Confirmer l&apos;encaissement après vérification
-                        </button>
+                        </button>}
                         <p className="mt-2 text-[10px]">Ne confirme ce paiement qu&apos;après avoir vérifié le transfert réel sur ton compte Mobile Money ou bancaire.</p>
                       </div>
                     )}
