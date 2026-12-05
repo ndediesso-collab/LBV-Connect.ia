@@ -1186,6 +1186,7 @@ class SupabaseCreditRepository(CreditRepository):
         rpc_name, rpc_params = self._oria_collab_guard_standard(
             "extend_credit_reservation",
             {
+                "p_user_id": user_id,
                 "p_reservation_id": reservation_uuid,
                 "p_extension_id": extension_uuid,
                 "p_additional_amount": amount,
