@@ -349,3 +349,13 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_commerce_c16_commercial_reports_smoke_test.sql
+
+      - name: Apply ORIA Activity server read permissions C17
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_commerce_server_read_permissions_c17.sql
+
+      - name: Run ORIA Activity server read permissions C17 smoke tests
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_commerce_server_read_permissions_c17_smoke_test.sql
