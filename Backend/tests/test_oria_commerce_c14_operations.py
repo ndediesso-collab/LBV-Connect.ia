@@ -35,6 +35,14 @@ class FakeResponse:
         self.data = data
 
 
+class FakeQuery:
+    def __init__(self, response):
+        self.response = response
+
+    def execute(self):
+        return self.response
+
+
 class FakeStorage:
     def __init__(self):
         self.uploads: list[tuple[str, bytes, dict]] = []
@@ -95,7 +103,7 @@ class FakeClient:
             data = {"id": DOCUMENT_ID, "status": "ready"}
         else:
             data = {"id": OPERATION_ID}
-        return FakeResponse(data)
+        return FakeQuery(FakeResponse(data))
 
 
 class OriaCommerceOperationsValidationTests(unittest.TestCase):
