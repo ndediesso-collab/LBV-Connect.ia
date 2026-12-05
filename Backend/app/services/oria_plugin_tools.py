@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.core.supabase import supabase
@@ -174,6 +175,26 @@ _TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
         },
         ["project_ref", "query"],
     ),
+    "render_list_deploys": _tool_schema(
+        "render_list_deploys",
+        "Liste l'historique des déploiements d'un service Render et retourne leur statut, leur commit et leurs dates. Lecture seule.",
+        {
+            "service_id": {"type": "string", "description": "Identifiant du service Render obtenu depuis la liste des services."},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 20, "description": "Nombre de déploiements à retourner, de 1 à 20."},
+        },
+        ["service_id", "limit"],
+    ),
+    "render_list_logs": _tool_schema(
+        "render_list_logs",
+        "Récupère les journaux récents d'un service Render. Le propriétaire et l'identifiant du service doivent provenir de la connexion Render. Les secrets connus sont expurgés.",
+        {
+            "owner_id": {"type": "string", "description": "Identifiant du workspace Render retourné avec le service."},
+            "service_id": {"type": "string", "description": "Identifiant du service Render."},
+            "lookback_minutes": {"type": "integer", "minimum": 1, "maximum": 240, "description": "Période récente à consulter, en minutes (1 à 240)."},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Nombre maximal de lignes, de 1 à 100."},
+        },
+        ["owner_id", "service_id", "lookback_minutes", "limit"],
+    ),
     "render_list_services": _tool_schema(
         "render_list_services",
         "Liste les services du compte Render connecté et leur état non sensible. "
@@ -195,6 +216,8 @@ _TOOL_PROVIDER = {
     "supabase_inspect_table": "supabase",
     "supabase_readonly_query": "supabase",
     "render_list_services": "render",
+    "render_list_deploys": "render",
+    "render_list_logs": "render",
 }
 
 
@@ -690,10 +713,94 @@ class OriaPluginToolExecutor:
                 "type": str(item.get("type") or "")[:80],
                 "region": str(details.get("region") or "")[:80],
                 "plan": str(details.get("plan") or "")[:80],
+                "owner_id": str(item.get("ownerId") or "")[:100],
                 "suspended": item.get("suspended"),
                 "updated_at": item.get("updatedAt"),
             })
         return {"success": True, "count": len(services), "services": services}
+
+    @staticmethod
+    def _render_identifier(value: Any, label: str) -> str:
+        if not isinstance(value, str) or re.fullmatch(r"[A-Za-z0-9_-]{5,128}", value) is None:
+            raise ValueError(f"L'identifiant {label} Render est invalide.")
+        return value
+
+    def _render_deploys(self, token: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        service_id = self._render_identifier(arguments.get("service_id"), "du service")
+        limit = arguments.get("limit")
+        if type(limit) is not int or not 1 <= limit <= 20:
+            raise ValueError("La limite de déploiements doit être comprise entre 1 et 20.")
+        rows = plugins._http_json(
+            "GET", f"https://api.render.com/v1/services/{service_id}/deploys",
+            headers=self._headers("render", token), params={"limit": limit},
+        )
+        deploys = []
+        for row in (rows if isinstance(rows, list) else [])[:20]:
+            item = row.get("deploy") if isinstance(row, dict) and isinstance(row.get("deploy"), dict) else row
+            if not isinstance(item, dict):
+                continue
+            commit = item.get("commit") if isinstance(item.get("commit"), dict) else {}
+            deploys.append({
+                "id": str(item.get("id") or "")[:100],
+                "status": str(item.get("status") or "")[:80],
+                "trigger": str(item.get("trigger") or "")[:80],
+                "commit_id": str(commit.get("id") or "")[:80],
+                "commit_message": str(commit.get("message") or "")[:500],
+                "started_at": item.get("startedAt"),
+                "finished_at": item.get("finishedAt"),
+                "created_at": item.get("createdAt"),
+                "updated_at": item.get("updatedAt"),
+            })
+        return {"success": True, "service_id": service_id, "count": len(deploys), "deploys": deploys}
+
+    def _render_logs(self, token: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        owner_id = self._render_identifier(arguments.get("owner_id"), "du workspace")
+        service_id = self._render_identifier(arguments.get("service_id"), "du service")
+        lookback = arguments.get("lookback_minutes")
+        limit = arguments.get("limit")
+        if type(lookback) is not int or not 1 <= lookback <= 240:
+            raise ValueError("La période des journaux doit être comprise entre 1 et 240 minutes.")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("La limite des journaux doit être comprise entre 1 et 100.")
+        end_time = datetime.now(timezone.utc)
+        start_time = end_time - timedelta(minutes=lookback)
+        result = plugins._http_json(
+            "GET", "https://api.render.com/v1/logs",
+            headers=self._headers("render", token),
+            params={
+                "ownerId": owner_id,
+                "resource": service_id,
+                "startTime": start_time.isoformat(),
+                "endTime": end_time.isoformat(),
+                "direction": "backward",
+                "limit": limit,
+            },
+        )
+        rows = result.get("logs", []) if isinstance(result, dict) else []
+        logs = []
+        for row in (rows if isinstance(rows, list) else [])[:100]:
+            if not isinstance(row, dict):
+                continue
+            raw_labels = row.get("labels") if isinstance(row.get("labels"), list) else []
+            labels = [
+                {"name": str(label.get("name") or "")[:80],
+                 "value": str(label.get("value") or "")[:300]}
+                for label in raw_labels[:20] if isinstance(label, dict)
+            ]
+            message = self._redact_repository_content(str(row.get("message") or ""))
+            logs.append({
+                "id": str(row.get("id") or "")[:100],
+                "timestamp": row.get("timestamp"),
+                "message": message[:3000],
+                "labels": labels,
+            })
+        return {
+            "success": True,
+            "service_id": service_id,
+            "count": len(logs),
+            "has_more": bool(result.get("hasMore")) if isinstance(result, dict) else False,
+            "logs": logs,
+        }
 
     def execute(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         provider = _TOOL_PROVIDER.get(tool_name)
@@ -734,6 +841,10 @@ class OriaPluginToolExecutor:
                 result = {"success": True, "count": len(rows), "rows": rows}
             elif tool_name == "render_list_services":
                 result = self._render_services(token)
+            elif tool_name == "render_list_deploys":
+                result = self._render_deploys(token, arguments)
+            elif tool_name == "render_list_logs":
+                result = self._render_logs(token, arguments)
             else:
                 raise ValueError("Outil non autorisé.")
 
