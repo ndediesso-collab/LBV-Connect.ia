@@ -66,13 +66,13 @@ INSUFFICIENT_ACTION_CREDITS_MESSAGE = "Crédits insuffisants pour cette action."
 
 
 class InsufficientCreditsForActionError(RuntimeError):
-    """Code stable pour les routes; message d'interface sans détail API."""
+    """Refus stable de réservation, avec distinction entre wallet et budget API."""
 
     code = "insufficient_credits"
 
-    def __init__(self) -> None:
-        # Les routes actuelles reconnaissent « insufficient_credits » dans
-        # str(error) ; elles seront harmonisées à ce message dans ai.py.
+    def __init__(self, reason: str = "credits") -> None:
+        self.reason = reason if reason in {"credits", "api_budget"} else "credits"
+        self.code = "insufficient_api_budget" if self.reason == "api_budget" else "insufficient_credits"
         super().__init__(f"{self.code}: {INSUFFICIENT_ACTION_CREDITS_MESSAGE}")
 
 
@@ -267,7 +267,10 @@ class SupabaseCreditRepository(CreditRepository):
             # Supabase/PostgreSQL doit utiliser ces codes stables.
             # Ne pas exposer la facture fournisseur ni un message SQL brut.
             msg = str(error).lower()
-            if "insufficient_credits" in msg or "insufficient_api_budget" in msg:
+            if "insufficient_api_budget" in msg:
+                raise InsufficientCreditsForActionError(reason="api_budget") from error
+            if ("insufficient_credits" in msg
+                    or "collab015_owner_quota_insufficient" in msg):
                 raise InsufficientCreditsForActionError() from error
             if "inactive_pack" in msg:
                 raise InsufficientCreditsForActionError() from error
@@ -909,6 +912,7 @@ class SupabaseCreditRepository(CreditRepository):
             "oria_reserve_credits_with_api_budget": "oria_collab_owner_guard_reserve_v1",
             "oria_settle_credit_reservation_with_api_budget": "oria_collab_owner_guard_settle_v1",
             "oria_release_credit_reservation_with_api_budget": "oria_collab_owner_guard_release_v1",
+            "oria_extend_credit_reservation_with_api_budget": "oria_collab_owner_guard_extend_v1",
         }
         guarded = targets.get(name)
         if not guarded:
@@ -927,6 +931,7 @@ class SupabaseCreditRepository(CreditRepository):
             "reserve_credits": "oria_collab_owner_guard_reserve_v1",
             "settle_credit_reservation": "oria_collab_owner_guard_settle_v1",
             "release_credit_reservation": "oria_collab_owner_guard_release_v1",
+            "extend_credit_reservation": "oria_collab_owner_guard_extend_v1",
         }
         guarded = targets.get(name)
         if not guarded:
@@ -940,6 +945,8 @@ class SupabaseCreditRepository(CreditRepository):
                          "p_api_reservation_xaf": None})
         elif name == "settle_credit_reservation":
             args["p_actual_api_cost_xaf"] = None
+        elif name == "extend_credit_reservation":
+            args["p_api_additional_xaf"] = 0
         return guarded, args
 
     def reserve_credits(
@@ -1135,6 +1142,74 @@ class SupabaseCreditRepository(CreditRepository):
         return self._checked_reservation_wallet(wallet_data, user_id)
 
 
+
+    def extend_credit_reservation(
+        self,
+        user_id: str,
+        reference_id: str,
+        extension_id: str,
+        amount: int,
+        *,
+        api_reservation_xaf: Decimal | str | int | None = None,
+    ) -> CreditWallet:
+        """Augmente atomiquement une réservation active sans créer un second débit.
+
+        Chaque extension porte un identifiant idempotent. Les crédits et, si
+        activé, le budget API sont réservés ensemble sous verrou SQL. Le
+        settlement final reste unique sur la réservation d'origine.
+        """
+        if not str(user_id or "").strip():
+            raise ValueError("user_id est obligatoire pour étendre une réservation.")
+        if isinstance(amount, bool) or not isinstance(amount, int) or amount <= 0:
+            raise ValueError("Le montant d'extension doit être un entier positif.")
+        reservation_uuid = self._valid_reference_id(reference_id)
+        extension_uuid = self._valid_reference_id(extension_id)
+
+        if self._api_budget_enabled():
+            api_amount = self._explicit_api_cost_xaf(
+                api_reservation_xaf, "api_reservation_xaf"
+            )
+            self._current_budget_pack(user_id)
+            return self._execute_budget_rpc(
+                "oria_extend_credit_reservation_with_api_budget",
+                {
+                    "p_user_id": user_id,
+                    "p_reservation_id": reservation_uuid,
+                    "p_extension_id": extension_uuid,
+                    "p_additional_amount": amount,
+                    "p_api_additional_xaf": api_amount,
+                },
+                user_id,
+            )
+
+        # Mode crédits seuls : même verrou wallet + même réservation.
+        rpc_name, rpc_params = self._oria_collab_guard_standard(
+            "extend_credit_reservation",
+            {
+                "p_reservation_id": reservation_uuid,
+                "p_extension_id": extension_uuid,
+                "p_additional_amount": amount,
+            },
+            user_id,
+        )
+        try:
+            response = self.supabase.rpc(rpc_name, rpc_params).execute()
+        except Exception as error:
+            msg = str(error).lower()
+            if "insufficient_credits" in msg or "collab015_owner_quota_insufficient" in msg:
+                raise InsufficientCreditsForActionError() from error
+            if "inactive_pack" in msg:
+                raise InsufficientCreditsForActionError() from error
+            raise RuntimeError(
+                "Impossible de confirmer l'extension atomique de réservation."
+            ) from error
+        data = self._normalize_rpc_data(response, rpc_name)
+        wallet_data = data.get("wallet")
+        if not isinstance(wallet_data, dict):
+            raise RuntimeError(
+                "L'extension de réservation n'a retourné aucun portefeuille exploitable."
+            )
+        return self._checked_reservation_wallet(wallet_data, user_id)
 
     def settle_credit_reservation(
 
