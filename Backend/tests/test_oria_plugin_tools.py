@@ -197,7 +197,7 @@ def test_openai_tool_loop_accumulates_usage_and_executes_only_per_turn_allowlist
     executor = _FakeExecutor()
     original = _function_call_response()
 
-    result, usage, web_calls = service._complete_plugin_tool_calls(
+    result, usage, web_calls, usage_parts = service._complete_plugin_tool_calls(
         response=original,
         request={"model": "gpt-test", "tools": [{"type": "function"}]},
         executor=executor,
@@ -213,6 +213,8 @@ def test_openai_tool_loop_accumulates_usage_and_executes_only_per_turn_allowlist
     assert usage["output_tokens"] == 10
     assert usage["total_tokens"] == 40
     assert web_calls == 0
+    assert [part["request_id"] for part in usage_parts] == ["resp-with-tool", "resp-final"]
+    assert [part["usage"]["total_tokens"] for part in usage_parts] == [14, 26]
     assert responses.requests[0]["previous_response_id"] == "resp-with-tool"
     assert responses.requests[0]["input"][0]["type"] == "function_call_output"
 

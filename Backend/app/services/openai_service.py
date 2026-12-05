@@ -3541,15 +3541,30 @@ class OpenAIService:
         executor: OriaPluginToolExecutor,
         allowed_tool_names: set[str],
         web: bool,
-    ) -> tuple[Any, dict[str, int], int]:
-        """Exécute les function calls autorisés et agrège l'usage de chaque réponse."""
+    ) -> tuple[Any, dict[str, int], int, list[dict[str, Any]]]:
+        """Exécute les outils et conserve l'usage de chaque réponse payante."""
         usage_totals: dict[str, int] = {}
         web_search_total = 0
+        usage_parts: list[dict[str, Any]] = []
+        seen_request_ids: set[str] = set()
         total_calls = 0
         current = response
 
         for round_index in range(4):
             usage = self._extract_usage(current)
+            request_id = str(self._value(current, "id", "") or "").strip()
+            if not request_id or request_id in seen_request_ids:
+                raise RuntimeError(
+                    "Identifiant de réponse OpenAI absent ou dupliqué : rapprochement financier requis."
+                )
+            seen_request_ids.add(request_id)
+            usage_parts.append({
+                "provider": "openai",
+                "model": str(self._value(current, "model", "") or ""),
+                "request_id": request_id,
+                "usage": dict(usage),
+                "web_search_calls": self._count_web_search_calls(current) if web else 0,
+            })
             for key, value in usage.items():
                 usage_totals[key] = usage_totals.get(key, 0) + int(value or 0)
             if web:
@@ -3561,7 +3576,7 @@ class OpenAIService:
                 if str(self._value(item, "type", "")) == "function_call"
             ]
             if not function_calls:
-                return current, usage_totals, web_search_total
+                return current, usage_totals, web_search_total, usage_parts
             if round_index >= 3:
                 raise RuntimeError("ORIA Plugins a dépassé la limite de tours d'outils.")
 
@@ -4045,7 +4060,7 @@ class OpenAIService:
 
 
         if plugin_executor and plugin_tool_definitions:
-            response, aggregated_usage, aggregated_web_calls = self._complete_plugin_tool_calls(
+            response, aggregated_usage, aggregated_web_calls, usage_parts = self._complete_plugin_tool_calls(
                 response=response,
                 request=request,
                 executor=plugin_executor,
@@ -4064,6 +4079,7 @@ class OpenAIService:
             )
             result["usage"] = aggregated_usage
             result["web_search_calls"] = aggregated_web_calls
+            result["provider_usage_parts"] = usage_parts
             return result
 
         return self._build_chat_result(

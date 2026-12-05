@@ -771,6 +771,8 @@ class OpenRouterChatService:
         ).as_dict()
         if plugin_requested:
             public["plugin_tool_calls"] = total_calls
+            # Détail immuable de chaque requête fournisseur facturée.
+            public["provider_usage_parts"] = [item.to_dict() for item in usage_parts]
         if artifact_types:
             formats = (artifact_types,) if isinstance(artifact_types, str) else tuple(artifact_types)
             if final_finish_reason not in {"stop", "end_turn"}:

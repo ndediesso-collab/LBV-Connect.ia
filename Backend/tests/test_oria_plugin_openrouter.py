@@ -143,6 +143,13 @@ def test_openrouter_executes_plugin_tool_calls_and_aggregates_each_paid_round(mo
     )
     assert result["message"] == "J'ai trouvé le dépôt demo/repo."
     assert result["plugin_tool_calls"] == 1
+    assert len(result["provider_usage_parts"]) == 2
+    assert [part["request_id"] for part in result["provider_usage_parts"]] == [
+        "or-tool-1", "or-final-2",
+    ]
+    assert [part["reported_cost_usd"] for part in result["provider_usage_parts"]] == [
+        "0.001", "0.002",
+    ]
     assert result["usage"]["input_tokens"] == 30
     assert result["usage"]["output_tokens"] == 12
     assert result["usage"]["total_tokens"] == 42
@@ -178,3 +185,61 @@ def test_openrouter_plugin_request_without_connected_tool_never_claims_access(mo
     )
     assert not any(item.get("type") == "function" for item in payload.get("tools", []))
     assert "aucun outil de lecture correspondant" in payload["messages"][0]["content"].lower()
+
+
+
+def test_openrouter_plugin_billing_rejects_a_missing_intermediate_provider_cost(monkeypatch):
+    from copy import deepcopy
+    import pytest
+    from app.services.token_billing_service import (
+        OpenRouterCostUnavailableError,
+        OpenRouterTokenBillingService,
+    )
+
+    monkeypatch.setattr("app.services.openrouter_chat_service.OriaPluginToolExecutor", _Executor)
+    responses = [_tool_call_response(), _final_response()]
+    service = OpenRouterChatService(
+        api_key="test",
+        opener=lambda *args, **kwargs: _Response(responses.pop(0)),
+        capabilities_by_model={
+            "openai/gpt-6-luna": {
+                "reasoning_efforts": {"fast": None, "balanced": "medium", "deep": "high"},
+                "web_search": True, "images": True, "tool_calling": True,
+            }
+        },
+        prompt_builder=lambda **kwargs: kwargs["message"],
+    )
+    result = service.chat(
+        model="openai/gpt-6-luna", message="Analyse mon dépôt GitHub.",
+        plugin_user_id="user-1",
+    )
+    incomplete = deepcopy(result)
+    incomplete["provider_usage_parts"][0]["reported_cost_usd"] = None
+
+    with pytest.raises(OpenRouterCostUnavailableError):
+        OpenRouterTokenBillingService.calculate(incomplete)
+
+
+def test_openrouter_plugin_billing_returns_each_unique_provider_request_id(monkeypatch):
+    from app.services.token_billing_service import OpenRouterTokenBillingService
+
+    monkeypatch.setattr("app.services.openrouter_chat_service.OriaPluginToolExecutor", _Executor)
+    responses = [_tool_call_response(), _final_response()]
+    service = OpenRouterChatService(
+        api_key="test",
+        opener=lambda *args, **kwargs: _Response(responses.pop(0)),
+        capabilities_by_model={
+            "openai/gpt-6-luna": {
+                "reasoning_efforts": {"fast": None, "balanced": "medium", "deep": "high"},
+                "web_search": True, "images": True, "tool_calling": True,
+            }
+        },
+        prompt_builder=lambda **kwargs: kwargs["message"],
+    )
+    result = service.chat(
+        model="openai/gpt-6-luna", message="Analyse mon dépôt GitHub.",
+        plugin_user_id="user-1",
+    )
+    billing = OpenRouterTokenBillingService.calculate(result)
+    assert billing.request_ids == ("or-tool-1", "or-final-2")
+    assert billing.total_cost_usd == Decimal("0.003")

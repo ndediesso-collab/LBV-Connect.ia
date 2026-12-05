@@ -5227,18 +5227,37 @@ async def chat(
                 plugin_user_id=authenticated_user_id,
             )
         except Exception as error:
-            try:
-                _release_chat_reservation(
-                    repository=repository,
-                    authenticated_user_id=authenticated_user_id,
-                    reservation_id=reservation_id,
+            # Un tour Plugins peut avoir déjà consommé une ou plusieurs réponses
+            # OpenAI payantes avant d'échouer. Dans ce cas, ne jamais libérer la
+            # réservation globale : garder les crédits bloqués pour rapprochement.
+            from app.services.oria_plugin_tools import plugin_tools_requested
+            if plugin_tools_requested(message):
+                logging.getLogger(__name__).error(
+                    "ORIA_OPENAI_PLUGIN_BILLING_RECONCILIATION reservation=%s error_type=%s",
+                    reservation_id,
+                    type(error).__name__,
                 )
-            except Exception:
-                pass
+            else:
+                try:
+                    _release_chat_reservation(
+                        repository=repository,
+                        authenticated_user_id=authenticated_user_id,
+                        reservation_id=reservation_id,
+                    )
+                except Exception:
+                    logging.getLogger(__name__).exception(
+                        "ORIA_OPENAI_CHAT_RESERVATION_RELEASE_FAILED reservation=%s",
+                        reservation_id,
+                    )
 
             raise HTTPException(
                 status_code=502,
-                detail=f"Impossible de contacter le service IA : {error}",
+                detail=(
+                    "Le traitement IA a échoué. La réservation est conservée "
+                    "pour vérification de la consommation."
+                    if plugin_tools_requested(message)
+                    else f"Impossible de contacter le service IA : {error}"
+                ),
             ) from error
 
         try:

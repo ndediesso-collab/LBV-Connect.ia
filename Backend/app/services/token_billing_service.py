@@ -1254,7 +1254,7 @@ class OpenRouterTokenBillingService:
         unit = cls._money(ORIA_CREDIT_VALUE_XAF, "ORIA_CREDIT_VALUE_XAF")
         total_xaf = cost * fx
         credits = int((total_xaf / unit).to_integral_value(rounding=ROUND_CEILING))
-        return OpenRouterBillingResult(
+        aggregate = OpenRouterBillingResult(
             provider="openrouter", model=model,
             request_ids=(request_id,) if request_id else (),
             input_tokens=inp, output_tokens=out, cached_input_tokens=cached,
@@ -1262,6 +1262,42 @@ class OpenRouterTokenBillingService:
             total_tokens=total, web_search_calls=web_count,
             total_cost_usd=cost, total_cost_xaf=total_xaf, credits=max(1, credits),
         )
+
+        # Lorsqu'un tour contient plusieurs appels IA, chaque réponse fournisseur
+        # doit avoir son propre request_id, ses tokens et son coût mesuré. Le total
+        # agrégé seul ne suffit pas à prouver que chaque appel a été facturé.
+        raw_parts = result.get("provider_usage_parts")
+        if raw_parts is not None:
+            if not isinstance(raw_parts, list) or not raw_parts:
+                raise InvalidUsageError("Détail des appels OpenRouter absent ou invalide.")
+            part_inputs: list[dict[str, Any]] = []
+            for part in raw_parts:
+                if not isinstance(part, Mapping):
+                    raise InvalidUsageError("Détail d'un appel OpenRouter invalide.")
+                part_cost = part.get("reported_cost_usd")
+                part_inputs.append({
+                    "model": model,
+                    "response_id": part.get("request_id"),
+                    "provider_cost_usd": part_cost,
+                    "provider_usage": dict(part),
+                    "web_search_calls": part.get("web_search_requests"),
+                })
+            verified = cls.calculate_many(part_inputs)
+            if (
+                verified.input_tokens != aggregate.input_tokens
+                or verified.output_tokens != aggregate.output_tokens
+                or verified.cached_input_tokens != aggregate.cached_input_tokens
+                or verified.cache_write_tokens != aggregate.cache_write_tokens
+                or verified.reasoning_tokens != aggregate.reasoning_tokens
+                or verified.total_tokens != aggregate.total_tokens
+                or verified.total_cost_usd != aggregate.total_cost_usd
+                or verified.web_search_calls != aggregate.web_search_calls
+            ):
+                raise InvalidUsageError(
+                    "Le détail des appels OpenRouter ne correspond pas au total agrégé."
+                )
+            return verified
+        return aggregate
 
     @classmethod
     def calculate_many(cls, results: list[Mapping[str, Any]]) -> OpenRouterBillingResult:
