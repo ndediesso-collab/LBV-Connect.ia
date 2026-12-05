@@ -714,6 +714,8 @@ class OpenRouterChatService:
                                 "error": "L'action demandée n'a pas pu être exécutée.",
                             }
 
+                    if plugin_billing is not None:
+                        plugin_billing.record_tool_result(name, result)
                     assistant_tool_calls.append(dict(raw_call))
                     serialized = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
                     if len(serialized) > 40_000:
