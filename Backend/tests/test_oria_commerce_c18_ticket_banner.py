@@ -102,7 +102,7 @@ class TicketBannerServiceTests(unittest.TestCase):
             self.service.upload_banner(
                 self.user_id, self.event_id, _png_bytes(), "image/png",
             )
-        self.assertEqual(self.client.storage.bucket.uploaded, [])
+        self.assertEqual(self.client.storage.bucket.uploaded, {})
 
     def test_non_image_and_invalid_images_are_rejected_before_storage(self):
         for content, mime, expected in (
