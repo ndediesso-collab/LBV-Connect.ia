@@ -3545,6 +3545,7 @@ class OpenAIService:
         executor: OriaPluginToolExecutor,
         allowed_tool_names: set[str],
         web: bool,
+        plugin_billing: Any | None = None,
     ) -> tuple[Any, dict[str, int], int, list[dict[str, Any]]]:
         """Exécute les outils et conserve l'usage de chaque réponse payante."""
         usage_totals: dict[str, int] = {}
@@ -3553,8 +3554,11 @@ class OpenAIService:
         seen_request_ids: set[str] = set()
         total_calls = 0
         current = response
+        # Les tours IA ne sont plus bornés par un chiffre fixe : chaque
+        # continuation est autorisée par une extension de réservation.
+        context_chars = len(json.dumps(request.get("input", []), ensure_ascii=False, default=str))
 
-        for round_index in range(4):
+        while True:
             usage = self._extract_usage(current)
             request_id = str(self._value(current, "id", "") or "").strip()
             if not request_id or request_id in seen_request_ids:
@@ -3581,13 +3585,14 @@ class OpenAIService:
             ]
             if not function_calls:
                 return current, usage_totals, web_search_total, usage_parts
-            if round_index >= 3:
-                raise RuntimeError("ORIA Plugins a dépassé la limite de tours d'outils.")
 
             function_outputs = []
             for call in function_calls:
                 total_calls += 1
                 if total_calls > OriaPluginToolExecutor.MAX_CALLS_PER_TURN:
+                    if plugin_billing is not None:
+                        plugin_billing.mark_interrupted("tool_limit")
+                        return current, usage_totals, web_search_total, usage_parts
                     raise RuntimeError("ORIA Plugins a dépassé la limite d'appels par message.")
                 call_id = str(self._value(call, "call_id", "") or "")
                 name = str(self._value(call, "name", "") or "")
@@ -3633,14 +3638,26 @@ class OpenAIService:
             response_id = str(self._value(current, "id", "") or "")
             if not response_id:
                 raise RuntimeError("Réponse OpenAI sans identifiant pour poursuivre l'appel d'outil.")
+
+            # Autoriser financièrement le prochain appel AVANT de le transmettre
+            # au fournisseur. L'extension augmente la réservation initiale ;
+            # aucun règlement intermédiaire ni arrondi par tour n'est réalisé.
+            context_chars += len(json.dumps(function_outputs, ensure_ascii=False, default=str))
+            if plugin_billing is not None:
+                from app.services.oria_plugin_billing import PluginBillingLimitReached
+                try:
+                    plugin_billing.reserve_next_call(
+                        estimated_input_tokens=max(1, (context_chars + 2) // 3),
+                    )
+                except PluginBillingLimitReached:
+                    return current, usage_totals, web_search_total, usage_parts
+
             continuation = dict(request)
             continuation.pop("input", None)
             continuation.pop("stream", None)
             continuation["previous_response_id"] = response_id
             continuation["input"] = function_outputs
             current = self.client.responses.create(**continuation)
-
-        raise RuntimeError("La boucle ORIA Plugins n'a pas produit de réponse finale.")
 
     @staticmethod
     def _build_tools(web: bool) -> list[dict[str, Any]]:
@@ -3754,6 +3771,7 @@ class OpenAIService:
         max_output_tokens: int = MAX_CHAT_OUTPUT_TOKENS,
         free_web_limits: bool = False,
         plugin_user_id: str | None = None,
+        plugin_billing: Any | None = None,
     ) -> dict[str, Any]:
 
 
@@ -4085,6 +4103,7 @@ class OpenAIService:
                     if tool.get("name")
                 },
                 web=web,
+                plugin_billing=plugin_billing,
             )
             result = self._build_chat_result(
                 response=response,
@@ -4095,6 +4114,10 @@ class OpenAIService:
             result["usage"] = aggregated_usage
             result["web_search_calls"] = aggregated_web_calls
             result["provider_usage_parts"] = usage_parts
+            if plugin_billing is not None and plugin_billing.interrupted:
+                result["message"] = plugin_billing.stop_message
+                result["plugin_execution_status"] = "interrupted"
+                result["plugin_stop_reason"] = plugin_billing.interrupted_reason
             return result
 
         return self._build_chat_result(
@@ -4147,6 +4170,7 @@ class OpenAIService:
         artifact_types: str | list[str] | tuple[str, ...] | None = None,
         max_output_tokens: int = MAX_CHAT_OUTPUT_TOKENS,
         plugin_user_id: str | None = None,
+        plugin_billing: Any | None = None,
     ) -> Iterator[dict[str, Any]]:
         """
         Streaming HTTP classique de la Responses API.
@@ -4172,6 +4196,7 @@ class OpenAIService:
                 artifact_types=artifact_types,
                 max_output_tokens=max_output_tokens,
                 plugin_user_id=plugin_user_id,
+                plugin_billing=plugin_billing,
             )
             if result.get("artifact_payload") is not None:
                 yield {
