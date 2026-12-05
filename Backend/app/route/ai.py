@@ -4205,6 +4205,36 @@ def _oria_plugin_tools_available(*, plugin_user_id: str | None, message: str) ->
         return False
 
 
+def _create_plugin_billing_extension(
+    *,
+    repository,
+    user_id: str,
+    reservation_id: str,
+    provider: str,
+    model: str,
+    max_output_tokens: int,
+    initial_reserved_credits: int,
+    message: str,
+    history: list[dict[str, str]],
+    attachments: list[ChatAttachment],
+    web: bool,
+):
+    """Crée le contrôle incrémental uniquement si des outils connectés sont disponibles."""
+    if not _oria_plugin_tools_available(plugin_user_id=user_id, message=message):
+        return None
+    from app.services.oria_plugin_billing import OriaPluginBillingExtension
+    return OriaPluginBillingExtension(
+        repository=repository,
+        user_id=user_id,
+        reservation_id=reservation_id,
+        provider=provider,
+        model=model,
+        max_output_tokens=max_output_tokens,
+        initial_reserved_credits=initial_reserved_credits,
+        web_enabled=web,
+    )
+
+
 def _reserve_chat_credits(
     *,
     repository,
@@ -4233,15 +4263,15 @@ def _reserve_chat_credits(
         reasoning_mode=reasoning_mode, web=web, attachment_count=len(attachments),
         document_types=tuple(document_types),
     )
-    # WebSocket may restart/steer up to three times on one reservation.
-    # Reserve more than the single provider response when streaming.
-    if streaming:
-        # Même avant un redémarrage/steering, une seule provision peut couvrir
-        # plusieurs réponses. Ne PAS activer de plafond réduit sur ce parcours.
+    plugin_execution = _oria_plugin_tools_available(
+        plugin_user_id=plugin_user_id, message=message,
+    )
+    # Les chats ordinaires conservent leur enveloppe de streaming historique.
+    # Un agent Plugins commence par réserver UN appel fournisseur ; chaque
+    # continuation ajoute ensuite sa propre provision avant de partir.
+    if streaming and not plugin_execution:
         provider_cap = credit_costs_config.MAX_CHAT_OUTPUT_TOKENS
-        quoted_cap = provider_cap
-    else:
-        quoted_cap = provider_cap
+    quoted_cap = provider_cap
     try:
         reserved_amount, estimated_api_xaf = TokenBillingService.estimate_reservation(
             model=model,
@@ -4250,11 +4280,8 @@ def _reserve_chat_credits(
             web_enabled=web,
             include_api_cost=True,
         )
-        # Les outils peuvent produire cinq appels fournisseur au maximum.
-        # On provisionne ce plafond uniquement si un outil connecté est disponible.
-        if _oria_plugin_tools_available(plugin_user_id=plugin_user_id, message=message):
-            reserved_amount *= 5
-            estimated_api_xaf *= 5
+        # La réservation initiale ne couvre qu'un appel. Les appels suivants
+        # sont pré-autorisés progressivement sur cette même réservation.
     except TokenBillingError as error:
         raise HTTPException(
             status_code=400,
@@ -4502,16 +4529,8 @@ def _oria_openrouter_preflight(*, service: OpenRouterChatService,
             max_output_tokens=provider_cap,
             web_enabled=web,
         )
-        if _oria_plugin_tools_available(plugin_user_id=plugin_user_id, message=message):
-            from dataclasses import replace
-            # Cinq réponses fournisseur maximum : initiale + quatre tours d'outils.
-            quote = replace(
-                quote,
-                estimated_cost_usd=quote.estimated_cost_usd * 5,
-                reserved_cost_usd=quote.reserved_cost_usd * 5,
-                reserved_api_cost_xaf=quote.reserved_api_cost_xaf * 5,
-                reserved_credits=quote.reserved_credits * 5,
-            )
+        # Une seule réponse fournisseur est provisionnée au départ.
+        # Chaque continuation Plugins étend cette même réservation avant l'appel.
     except (OpenRouterUnsupportedFeatureError, ValueError, TokenBillingError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return quote, payload_attachments
@@ -4585,7 +4604,8 @@ async def _oria_openrouter_execute_classic(*, service, selection, repository,
                                             visual_mode: bool, is_trial_model: bool,
                                             reservation_id: str | None = None,
                                             document_types: tuple[str, ...] = (),
-                                            plugin_user_id: str | None = None):
+                                            plugin_user_id: str | None = None,
+                                            plugin_billing=None):
     """Une seule tentative, une seule réservation ; aucun retry payant caché."""
     reservation_id = reservation_id or _oria_openrouter_reserve(
         repository=repository, uid=uid, action=action, quote=quote,
@@ -4598,6 +4618,7 @@ async def _oria_openrouter_execute_classic(*, service, selection, repository,
             artifact_types=document_types,
             max_completion_tokens=quote.max_output_tokens,
             plugin_user_id=plugin_user_id,
+            plugin_billing=plugin_billing,
         )
     except Exception as exc:
         raise _oria_openrouter_reconcile_error(
@@ -4610,7 +4631,11 @@ async def _oria_openrouter_execute_classic(*, service, selection, repository,
         raise HTTPException(status_code=503, detail=(
             "Usage ou coût OpenRouter manquant : rapprochement financier nécessaire."
         )) from exc
-    if billing.credits > quote.reserved_credits:
+    reserved_total = (
+        plugin_billing.total_reserved_credits
+        if plugin_billing is not None else quote.reserved_credits
+    )
+    if billing.credits > reserved_total:
         # On ne déclenche pas un débit non autorisé par le devis.
         raise HTTPException(status_code=503, detail=(
             "Coût fournisseur supérieur à la provision : rapprochement financier nécessaire."
@@ -4657,7 +4682,12 @@ async def _oria_openrouter_stream_route(*, selection, repository, wallet, uid: s
     Jamais de restart implicite, ni de tentative gratuite, ni de pièce jointe
    /document créée pendant une tentative qui doit être remplacée.
     """
-    live_modify = not bool(document_types) and not is_trial_model
+    plugin_execution = _oria_plugin_tools_available(
+        plugin_user_id=plugin_user_id, message=message,
+    )
+    # Les agents Plugins gardent une boucle sous une seule réservation ;
+    # pas de smart-restart parallèle sur ce même tour.
+    live_modify = not bool(document_types) and not is_trial_model and not plugin_execution
     try:
         service = _oria_openrouter_service()
         generation_message = (message if document_types else
@@ -4673,6 +4703,13 @@ async def _oria_openrouter_stream_route(*, selection, repository, wallet, uid: s
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     reservation_id = _oria_openrouter_reserve(
         repository=repository, uid=uid, action=action, quote=quote,
+    )
+    plugin_billing = _create_plugin_billing_extension(
+        repository=repository, user_id=uid, reservation_id=reservation_id,
+        provider="openrouter", model=selection.api_model,
+        max_output_tokens=quote.max_output_tokens,
+        initial_reserved_credits=quote.reserved_credits,
+        message=generation_message, history=history, attachments=attachments, web=web,
     )
     try:
         state = _register_active_generation(
@@ -4714,6 +4751,7 @@ async def _oria_openrouter_stream_route(*, selection, repository, wallet, uid: s
                 "generation_id": generation_id, "attempt_id": attempt_id,
                 "reasoning_mode": reasoning_mode, "reservation_id": reservation_id,
                 "reserved_credits": quote.reserved_credits, "transport": "http",
+                "plugin_billing_warning": plugin_billing is not None,
                 "live_modify": live_modify,
                 "live_modify_strategy": "deferred_restart" if live_modify else None,
                 "artifact_requests": artifact_requests,
@@ -4743,6 +4781,7 @@ async def _oria_openrouter_stream_route(*, selection, repository, wallet, uid: s
                     artifact_types=document_types, generation_id=attempt_id,
                     max_completion_tokens=current_quote.max_output_tokens,
                     plugin_user_id=plugin_user_id,
+                    plugin_billing=plugin_billing,
                 )
                 while True:
                     if state.stop_requested:
