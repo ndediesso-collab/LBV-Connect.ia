@@ -594,6 +594,7 @@ class OpenRouterChatService:
         max_completion_tokens: int = 32_000,
         free_web_limits: bool = False,
         plugin_user_id: str | None = None,
+        plugin_billing: Any | None = None,
     ) -> dict[str, Any]:
         """Appel Chat Completions avec boucle d'outils ORIA bornée et facturée."""
         plugin_executor, plugin_tool_definitions, plugin_requested = self._plugin_context(
@@ -619,9 +620,9 @@ class OpenRouterChatService:
         final_finish_reason: str | None = None
         final_request_id: str | None = None
         selected_model = model
-        max_rounds = 4 if plugin_executor and allowed_tool_names else 0
+        plugin_context_chars = len(json.dumps(payload.get("messages", []), ensure_ascii=False, default=str))
 
-        for round_index in range(max_rounds + 1):
+        while True:
             with self._request(payload) as response:
                 try:
                     content = response.read(MAX_RESPONSE_BYTES + 1)
@@ -674,14 +675,9 @@ class OpenRouterChatService:
                         "OpenRouter a demandé un outil qui n'était pas autorisé.",
                         request_id=request_id,
                     )
-                if round_index >= max_rounds:
-                    raise OpenRouterBillingUncertainError(
-                        "ORIA Plugins a dépassé la limite de tours d'outils.",
-                        request_id=request_id,
-                    )
-
                 assistant_tool_calls: list[dict[str, Any]] = []
                 tool_messages: list[dict[str, Any]] = []
+                tool_limit_reached = False
                 for raw_call in tool_calls:
                     if not isinstance(raw_call, Mapping):
                         continue
@@ -693,6 +689,10 @@ class OpenRouterChatService:
                     arguments = self._tool_call_arguments(function.get("arguments"))
                     total_calls += 1
                     if total_calls > OriaPluginToolExecutor.MAX_CALLS_PER_TURN:
+                        if plugin_billing is not None:
+                            plugin_billing.mark_interrupted("tool_limit")
+                            tool_limit_reached = True
+                            break
                         result: dict[str, Any] = {
                             "success": False,
                             "error": "Limite d'appels d'outils atteinte pour ce message.",
@@ -735,6 +735,27 @@ class OpenRouterChatService:
                     "tool_calls": assistant_tool_calls,
                 })
                 payload["messages"].extend(tool_messages)
+
+                if tool_limit_reached:
+                    final_content = plugin_billing.stop_message
+                    final_finish_reason = "oria_tool_limit"
+                    break
+
+                # L'extension est réservée sur la même réservation initiale.
+                # Le fournisseur n'est rappelé qu'après confirmation atomique.
+                plugin_context_chars = len(json.dumps(
+                    payload["messages"], ensure_ascii=False, default=str,
+                ))
+                if plugin_billing is not None:
+                    from app.services.oria_plugin_billing import PluginBillingLimitReached
+                    try:
+                        plugin_billing.reserve_next_call(
+                            estimated_input_tokens=max(1, (plugin_context_chars + 2) // 3),
+                        )
+                    except PluginBillingLimitReached:
+                        final_content = plugin_billing.stop_message
+                        final_finish_reason = "oria_insufficient_credits"
+                        break
                 continue
 
             raw_message = assistant_message.get("content")
@@ -787,6 +808,10 @@ class OpenRouterChatService:
             public["plugin_tool_calls"] = total_calls
             # Détail immuable de chaque requête fournisseur facturée.
             public["provider_usage_parts"] = [item.to_dict() for item in usage_parts]
+        if plugin_billing is not None and plugin_billing.interrupted:
+            public["message"] = plugin_billing.stop_message
+            public["plugin_execution_status"] = "interrupted"
+            public["plugin_stop_reason"] = plugin_billing.interrupted_reason
         if artifact_types:
             formats = (artifact_types,) if isinstance(artifact_types, str) else tuple(artifact_types)
             if final_finish_reason not in {"stop", "end_turn"}:
@@ -810,6 +835,7 @@ class OpenRouterChatService:
         generation_id: str | None = None,
         max_completion_tokens: int = 32_000,
         plugin_user_id: str | None = None,
+        plugin_billing: Any | None = None,
     ) -> Iterator[dict[str, Any]]:
         """Traduit SSE OpenRouter en événements proches du flux ORIA existant."""
         if plugin_user_id and plugin_tools_requested(message):
@@ -819,6 +845,7 @@ class OpenRouterChatService:
                 visual_mode=visual_mode, artifact_types=artifact_types,
                 max_completion_tokens=max_completion_tokens,
                 plugin_user_id=plugin_user_id,
+                plugin_billing=plugin_billing,
             )
             if result.get("artifact_payload") is not None:
                 yield {"type": "artifact_payload", "artifact_payload": result["artifact_payload"], "generation_id": generation_id}
@@ -844,6 +871,8 @@ class OpenRouterChatService:
                 "generation_id": generation_id, "transport": "http",
                 "reasoning_mode": reasoning_mode, "finish_reason": result.get("finish_reason"),
                 "provider": "openrouter",
+                "plugin_execution_status": result.get("plugin_execution_status"),
+                "plugin_stop_reason": result.get("plugin_stop_reason"),
             }
             return
 
