@@ -224,6 +224,7 @@ export function PublicAssistantPage({ view = "chat" }: { view?: PublicAssistantV
   const [identityRecoveryNotice, setIdentityRecoveryNotice] = useState("");
   const [identityRecoveryError, setIdentityRecoveryError] = useState("");
   const [identityRecoveryCopied, setIdentityRecoveryCopied] = useState(false);
+  const [identityRecoveryCodeVisible, setIdentityRecoveryCodeVisible] = useState(false);
   const [confirmingRequest, setConfirmingRequest] = useState(false);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [visitor, setVisitor] = useState<VisitorSession | null>(null);
@@ -717,7 +718,9 @@ export function PublicAssistantPage({ view = "chat" }: { view?: PublicAssistantV
       setIdentityRecoveryBundle(`${challengeId}.${recoveryCode}`);
       setIdentityRecoveryExpiresAt(String(payload.expires_at || ""));
       setIdentityRecoveryMode("created");
-      setIdentityRecoveryNotice("Ce code permet de retrouver cette fiche depuis un autre appareil. Conservez-le maintenant : il ne sera plus affiché après fermeture de cette fenêtre.");
+      setIdentityRecoveryOpen(false);
+      setIdentityRecoveryCodeVisible(false);
+      setIdentityRecoveryNotice("Code créé. Copiez-le ou affichez-le dans le petit volet de récupération.");
     } catch (err) {
       setIdentityRecoveryError(err instanceof PublicApiError ? err.message : err instanceof Error ? err.message : "Impossible de créer le code de récupération.");
     } finally {
@@ -746,6 +749,8 @@ export function PublicAssistantPage({ view = "chat" }: { view?: PublicAssistantV
     setVisitor(restoredSession);
     persistVisitorIdentity(restoredSession.visitor_token, restoredSession.conversation_id, conversations);
     setIdentityRecoveryMode("idle");
+    setIdentityRecoveryOpen(false);
+    setIdentityRecoveryCodeVisible(false);
     setIdentityRecoveryInput("");
     setIdentityRecoveryEmailCode("");
     setIdentityRecoveryEmailChallengeId("");
@@ -1081,6 +1086,8 @@ export function PublicAssistantPage({ view = "chat" }: { view?: PublicAssistantV
         .oria-business-name { margin: 0; font-size: 16px; font-weight: 720; letter-spacing: -.035em; line-height: 1.25; overflow-wrap: anywhere; }
         .oria-business-description { margin: 4px 0 0; color: #777; font-size: 12px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
         .oria-header-actions { display: flex; align-items: center; gap: 9px; flex-shrink: 0; }
+        .oria-header-shop-link { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 7px 10px; border: 1px solid #e9e9e7; border-radius: 999px; background: #fff; color: #444; font-size: 11px; font-weight: 650; white-space: nowrap; transition: background .18s, border-color .18s; }
+        .oria-header-shop-link:hover { background: #f5f5f4; border-color: #d4d4d0; }
         .oria-status { display: inline-flex; align-items: center; gap: 7px; padding: 8px 11px; border: 1px solid #e9e9e7; border-radius: 999px; color: #555; font-size: 11px; white-space: nowrap; }
         .oria-status-dot { width: 7px; height: 7px; border-radius: 50%; background: #242424; box-shadow: 0 0 0 3px #ededeb; }
         .oria-icon-button { width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid #e9e9e7; border-radius: 50%; background: #fff; color: #555; cursor: pointer; transition: background .18s, transform .18s; }
@@ -1140,7 +1147,8 @@ export function PublicAssistantPage({ view = "chat" }: { view?: PublicAssistantV
           .oria-business-description { max-width: 190px; font-size: 11px; }
           .oria-status { padding: 7px 9px; font-size: 10px; }
           .oria-status-label { display: none; }
-          .oria-header-actions { gap: 7px; }
+          .oria-header-actions { gap: 6px; }
+          .oria-header-shop-link { min-height: 32px; padding: 6px 8px; font-size: 10px; }
           .oria-icon-button { width: 34px; height: 34px; }
           .oria-conversation { min-height: 0; padding: 24px 16px 18px; }
           .oria-welcome-block { margin-top: 8px; margin-bottom: 24px; }
@@ -1173,6 +1181,16 @@ export function PublicAssistantPage({ view = "chat" }: { view?: PublicAssistantV
             </div>
             {view === "chat" ? (
               <div className="oria-header-actions">
+                {assistant?.catalog_enabled && (
+                  <Link href={`/a/${encodeURIComponent(slug)}/catalogue`} className="oria-header-shop-link" aria-label="Voir le catalogue">
+                    <Store size={14} /><span>Catalogue</span>
+                  </Link>
+                )}
+                {assistant?.ticketing_enabled && (
+                  <Link href={`/a/${encodeURIComponent(slug)}/billetterie`} className="oria-header-shop-link" aria-label="Acheter des billets">
+                    <Ticket size={14} /><span>Billets</span>
+                  </Link>
+                )}
                 <div className="oria-status" aria-label="Assistant disponible">
                   <span className="oria-status-dot" />
                   <span className="oria-status-label">Assistant disponible</span>
@@ -1213,18 +1231,7 @@ export function PublicAssistantPage({ view = "chat" }: { view?: PublicAssistantV
             </div>
           )}
 
-          {view === "chat" && assistant && (assistant.catalog_enabled || assistant.ticketing_enabled) && (
-            <nav className="mx-auto grid w-full max-w-5xl gap-2 px-4 pt-3 sm:grid-cols-2" aria-label="Accès à la boutique">
-              {assistant.catalog_enabled && (
-                <Link href={`/a/${encodeURIComponent(slug)}/catalogue`} className="group flex items-center gap-3 rounded-2xl border border-neutral-200 bg-white px-4 py-3 text-left shadow-sm transition hover:border-neutral-400 hover:shadow-md">
-                  <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-neutral-950 text-white"><Store size={17} /></span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-xs font-bold text-neutral-950">Voir le catalogue</span>
-                    <span className="mt-0.5 block text-[10px] text-neutral-500">Produits et services de l&apos;activité</span>
-                  </span>
-                  <ArrowRight size={15} className="shrink-0 text-neutral-400 transition group-hover:translate-x-0.5 group-hover:text-neutral-900" />
-                </Link>
-              )}
+
               {assistant.ticketing_enabled && (
                 <Link href={`/a/${encodeURIComponent(slug)}/billetterie`} className="group flex items-center gap-3 rounded-2xl border border-neutral-200 bg-white px-4 py-3 text-left shadow-sm transition hover:border-neutral-400 hover:shadow-md">
                   <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-neutral-950 text-white"><Ticket size={17} /></span>
@@ -1569,7 +1576,7 @@ export function PublicAssistantPage({ view = "chat" }: { view?: PublicAssistantV
             <>
               {error && <div className="oria-error" role="alert">{error}</div>}
               <div className="oria-composer-wrap">
-                {assistant.ticketing_enabled && visitor && (
+                {assistant.ticketing_enabled && visitor && identityRecoveryMode !== "created" && (
                   <section className="mx-auto mb-3 w-full max-w-[1100px] rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-3" aria-label="Récupération de la fiche client">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="min-w-0">
@@ -1722,6 +1729,25 @@ export function PublicAssistantPage({ view = "chat" }: { view?: PublicAssistantV
                       </div>
                     )}
                   </section>
+                )}
+                {assistant.ticketing_enabled && visitor && identityRecoveryMode === "created" && identityRecoveryBundle && (
+                  <div className="mx-auto mb-2 flex w-full max-w-[1100px] flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2" role="status">
+                    <span className="text-[10px] font-semibold text-emerald-900">Code de récupération créé · valable 15 minutes</span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button type="button" onClick={() => void copyIdentityRecoveryCode()} className="rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-[10px] font-semibold text-emerald-900">
+                        {identityRecoveryCopied ? "Code copié" : "Copier le code"}
+                      </button>
+                      <button type="button" onClick={() => setIdentityRecoveryCodeVisible(value => !value)} className="rounded-lg px-2 py-1.5 text-[10px] font-semibold text-emerald-900 underline">
+                        {identityRecoveryCodeVisible ? "Masquer" : "Afficher"}
+                      </button>
+                      <button type="button" onClick={() => { setIdentityRecoveryBundle(""); setIdentityRecoveryMode("idle"); setIdentityRecoveryCodeVisible(false); setIdentityRecoveryCopied(false); setIdentityRecoveryNotice(""); }} className="rounded-lg px-2 py-1.5 text-[10px] font-semibold text-emerald-900">
+                        Fermer
+                      </button>
+                    </div>
+                    {identityRecoveryCodeVisible && (
+                      <code className="w-full break-all rounded-lg bg-white px-3 py-2 font-mono text-[10px] font-semibold text-neutral-900">{identityRecoveryBundle}</code>
+                    )}
+                  </div>
                 )}
                 {assistant.visitor_push_public_key && visitor && (
                   <div className="mx-auto mb-2 flex max-w-[1100px] flex-wrap items-center justify-between gap-2">
