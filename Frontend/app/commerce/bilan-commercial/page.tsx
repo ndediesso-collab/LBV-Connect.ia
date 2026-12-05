@@ -561,16 +561,20 @@ export default function AssistantCommercialDashboardPage() {
   }, [loadBase]);
 
   useEffect(() => {
-    if (loading || !eligibilityChecked) return;
+    if (!eligibilityChecked) return;
     let active = true;
     const tasks: Promise<unknown>[] = [loadActivitySummary(), loadReports()];
     if (assistantEligible) tasks.push(loadSummary());
-    else void loadActivityModels();
-    void Promise.all(tasks).catch((err) => {
-      if (active) setError(err instanceof Error ? err.message : "Impossible de charger les indicateurs commerciaux.");
-    });
+    else tasks.push(loadActivityModels());
+    void Promise.all(tasks)
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : "Impossible de charger les indicateurs commerciaux.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
     return () => { active = false; };
-  }, [loading, eligibilityChecked, assistantEligible, loadActivitySummary, loadActivityModels, loadSummary, loadReports]);
+  }, [eligibilityChecked, assistantEligible, loadActivitySummary, loadActivityModels, loadSummary, loadReports]);
 
   const applyPreset = (next: PeriodPreset) => {
     setPreset(next);
@@ -744,7 +748,9 @@ export default function AssistantCommercialDashboardPage() {
         </section>
 
         <section className="rounded-2xl border border-border bg-surface p-4 sm:p-5">
-          <div className="grid gap-4 lg:grid-cols-[minmax(180px,0.9fr)_minmax(220px,1.1fr)_minmax(280px,1.2fr)_minmax(180px,0.8fr]">
+          <div className={assistantEligible
+            ? "grid gap-4 lg:grid-cols-[minmax(180px,0.9fr)_minmax(220px,1.1fr)_minmax(280px,1.2fr)_minmax(180px,0.8fr]"
+            : "grid gap-4 lg:grid-cols-[minmax(220px,1fr)_minmax(280px,1.2fr)_minmax(180px,0.8fr)]"}>
             <label className="grid gap-1.5 text-xs font-medium text-muted">Activité ORIA
               <select value={businessId} onChange={(event) => setBusinessId(event.target.value)} disabled={businesses.length === 0} className="w-full rounded-xl border border-border bg-background px-3 py-3 text-sm text-foreground">
                 {businesses.length === 0 ? <option value="">Aucune activité</option> : businesses.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
@@ -787,7 +793,7 @@ export default function AssistantCommercialDashboardPage() {
               <div>
                 <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-muted">Données complémentaires · ORIA Activité</p>
                 <h2 className="mt-1 text-lg font-semibold">{activitySummary.activity.name}</h2>
-                <p className="mt-1 text-xs text-muted">Ces indicateurs complètent le suivi Assistant ci-dessous. Les chiffres financiers restent calculés par le backend à partir du grand livre Commerce.</p>
+                <p className="mt-1 text-xs text-muted">{assistantEligible ? "Ces indicateurs complètent le suivi Assistant ci-dessous. Les chiffres financiers restent calculés par le backend à partir du grand livre Commerce." : "Les chiffres financiers sont calculés par le backend à partir du grand livre Commerce."}</p>
               </div>
               <span className="rounded-full border border-border px-3 py-1.5 text-[10px] text-muted">{activitySummary.period.timezone || "Africa/Libreville"}</span>
             </div>
