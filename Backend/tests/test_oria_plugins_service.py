@@ -262,3 +262,55 @@ def test_supabase_oauth_callback_persists_connection_after_identity_check(monkey
     assert calls["save"]["credentials"]["access_token"] == "platform-access-token"
     assert calls["save"]["credentials"]["refresh_token"] == "platform-refresh-token"
     assert calls["save"]["metadata"] == {"project_count": 2}
+
+
+def test_connection_row_treats_none_maybe_single_response_as_missing(monkeypatch):
+    class Query:
+        def select(self, *_args, **_kwargs):
+            return self
+
+        def eq(self, *_args, **_kwargs):
+            return self
+
+        def maybe_single(self):
+            return self
+
+        def execute(self):
+            # Reproduces the exact PostgREST client behavior shown in Render logs.
+            return None
+
+    class FakeSupabase:
+        def table(self, table_name):
+            assert table_name == "oria_plugin_connections"
+            return Query()
+
+    monkeypatch.setattr(plugins, "supabase", FakeSupabase())
+
+    assert plugins._connection_row("user-123", "github") is None
+
+
+def test_connection_row_treats_empty_api_response_as_missing(monkeypatch):
+    class EmptyResponse:
+        data = None
+
+    class Query:
+        def select(self, *_args, **_kwargs):
+            return self
+
+        def eq(self, *_args, **_kwargs):
+            return self
+
+        def maybe_single(self):
+            return self
+
+        def execute(self):
+            return EmptyResponse()
+
+    class FakeSupabase:
+        def table(self, table_name):
+            assert table_name == "oria_plugin_connections"
+            return Query()
+
+    monkeypatch.setattr(plugins, "supabase", FakeSupabase())
+
+    assert plugins._connection_row("user-123", "github") is None
