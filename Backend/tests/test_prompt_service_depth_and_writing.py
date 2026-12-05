@@ -38,3 +38,12 @@ def test_document_generation_keeps_its_dedicated_composition_contract():
     assert "CRÉATION PROGRAMMATIQUE ADAPTATIVE" in prompt
     # Le contrat documentaire contient déjà ses propres règles de rédaction.
     assert ORIA_TEXT_WRITING_INSTRUCTIONS not in prompt
+
+def test_end_to_end_verification_requests_receive_broad_analysis_protocol():
+    prompt = build_output_prompt("Vérifie tout le dépôt de bout en bout.")
+    assert ORIA_DEEP_ANALYSIS_INSTRUCTIONS in prompt
+
+
+def test_short_contextual_text_revision_receives_writing_protocol():
+    prompt = build_output_prompt("Reprends ça dans un ton plus professionnel.")
+    assert ORIA_TEXT_WRITING_INSTRUCTIONS in prompt
