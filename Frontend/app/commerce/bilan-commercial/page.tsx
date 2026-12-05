@@ -4,7 +4,7 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Activity, ArrowDownRight, ArrowLeft, ArrowUpRight, BarChart3, Bot, CalendarDays,
+  Activity, ArrowDownRight, ArrowUpRight, BarChart3, Bot, CalendarDays,
   ChevronDown, CircleDollarSign, FileText, LoaderCircle, MessageSquare,
   RefreshCw, Save, Search, Sparkles, Target, Wallet, X, Package, Ticket, Users,
 } from "lucide-react";
@@ -367,7 +367,7 @@ export default function AssistantCommercialDashboardPage() {
     }
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : "Une erreur est survenue.");
-    return payload as Record<string, any>;
+    return payload as Record<string, unknown>;
   }, [supabase]);
 
   const queryParams = useMemo(() => {
@@ -413,7 +413,7 @@ export default function AssistantCommercialDashboardPage() {
       setPackId(catalog.pack_id || "");
       setUnavailableModels([]);
       setModel((current) => current && items.some((item) => item.id === current) ? current : (items[0]?.id || ""));
-      if (!items.length) setModelError("Aucun modèle IA facturable n'est disponible pour ce pack.");
+      if (!items.length) setModelError("Aucun modèle IA facturable n&apos;est disponible pour ce pack.");
     } catch (err) {
       setModels([]);
       setModel("");
@@ -555,23 +555,24 @@ export default function AssistantCommercialDashboardPage() {
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    void loadBase().catch((err) => {
-      if (active) {
-        setError(err instanceof Error ? err.message : "Impossible de charger le bilan commercial.");
-        setLoading(false);
-      }
-    });
+    void Promise.resolve()
+      .then(() => loadBase())
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : "Impossible de charger le bilan commercial.");
+      });
     return () => { active = false; };
   }, [loadBase]);
 
   useEffect(() => {
     if (!eligibilityChecked) return;
     let active = true;
-    const tasks: Promise<unknown>[] = [loadActivitySummary(), loadReports()];
-    if (assistantEligible) tasks.push(loadSummary());
-    else tasks.push(loadActivityModels());
-    void Promise.all(tasks)
+    void Promise.resolve()
+      .then(async () => {
+        const tasks: Promise<unknown>[] = [loadActivitySummary(), loadReports()];
+        if (assistantEligible) tasks.push(loadSummary());
+        else tasks.push(loadActivityModels());
+        await Promise.all(tasks);
+      })
       .catch((err) => {
         if (active) setError(err instanceof Error ? err.message : "Impossible de charger les indicateurs commerciaux.");
       })
@@ -740,12 +741,12 @@ export default function AssistantCommercialDashboardPage() {
       <div className="mx-auto max-w-7xl space-y-6 px-4 py-7 sm:px-6 lg:py-9">
         <section className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted">Pilotage de l'activité</p>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted">Pilotage de l&apos;activité</p>
             <h1 className="mt-2 text-3xl font-semibold tracking-tight">Bilan commercial</h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">{assistantEligible ? "Suivez les données ORIA Activité et, lorsque votre pack y donne droit, les conversations, demandes et résultats de vos assistants." : "Suivez vos clients, opérations, encaissements, catalogue et billetterie dans un bilan calculé par le backend ORIA."}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Link data-oria-fix="ORIA_COMMERCIAL_MOBILE_ENTRY_V2" href="#commercial-requests" className="inline-flex items-center justify-center rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background hover:opacity-85">Saisir les résultats</Link>
+            {assistantEligible && <Link data-oria-fix="ORIA_COMMERCIAL_MOBILE_ENTRY_V2" href="#commercial-requests" className="inline-flex items-center justify-center rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background hover:opacity-85">Saisir les résultats</Link>}
             <button type="button" onClick={() => void refreshAll()} disabled={refreshing || loading} className="inline-flex items-center gap-2 rounded-xl border border-border bg-surface px-4 py-2.5 text-xs font-semibold hover:bg-surface-secondary disabled:opacity-50">
             {refreshing ? <LoaderCircle size={14} className="animate-spin" /> : <RefreshCw size={14} />} Actualiser les données
           </button>
@@ -768,7 +769,7 @@ export default function AssistantCommercialDashboardPage() {
               </select>
             </label>}
             <div className="grid gap-1.5 text-xs font-medium text-muted">
-              <span>Période d'analyse</span>
+              <span>Période d&apos;analyse</span>
               <div className="flex flex-wrap gap-1.5">
                 {([ ["week", "Cette semaine"], ["7d", "7 jours"], ["30d", "30 jours"], ["month", "Ce mois"], ["previous_month", "Mois précédent"], ["custom", "Personnalisée" ] ] as Array<[PeriodPreset, string]>).map(([value, label]) => (
                   <button key={value} type="button" onClick={() => applyPreset(value)} className={`rounded-lg border px-2.5 py-2 text-[11px] font-semibold transition ${preset === value ? "border-foreground bg-foreground text-background" : "border-border bg-background text-muted-strong hover:bg-surface-secondary"}`}>{label}</button>
@@ -853,7 +854,7 @@ export default function AssistantCommercialDashboardPage() {
               </div>
             </div>
             <div className="rounded-xl border border-border p-4">
-              <div className="mb-3 flex items-center gap-2"><CalendarDays size={17} className="text-muted" /><div><h3 className="text-sm font-semibold">Évolution de l'activité Commerce</h3><p className="text-[11px] text-muted">Clients, opérations et paiements confirmés par jour</p></div></div>
+              <div className="mb-3 flex items-center gap-2"><CalendarDays size={17} className="text-muted" /><div><h3 className="text-sm font-semibold">Évolution de l&apos;activité Commerce</h3><p className="text-[11px] text-muted">Clients, opérations et paiements confirmés par jour</p></div></div>
               {activitySummary.trends.length ? <div className="space-y-3">
                 {activitySummary.trends.slice(-14).map((row) => {
                   const max = Math.max(1, ...activitySummary.trends.map(item => item.operations + item.new_customers + item.payments_confirmed));
@@ -884,7 +885,7 @@ export default function AssistantCommercialDashboardPage() {
 
             <section className="grid gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(280px,0.8fr)]">
               <div className="rounded-2xl border border-border bg-surface p-4 sm:p-5">
-                <div className="flex items-start justify-between gap-3"><div><h2 className="text-sm font-semibold">Évolution de l'activité</h2><p className="mt-1 text-xs text-muted">Conversations et demandes confirmées par jour</p></div><CalendarDays size={17} className="text-muted" /></div>
+                <div className="flex items-start justify-between gap-3"><div><h2 className="text-sm font-semibold">Évolution de l&apos;activité</h2><p className="mt-1 text-xs text-muted">Conversations et demandes confirmées par jour</p></div><CalendarDays size={17} className="text-muted" /></div>
                 {summary.trends.length ? <ReactECharts option={trendOptions} style={{ height: 300, width: "100%" }} notMerge lazyUpdate /> : <div className="grid h-[300px] place-items-center text-sm text-muted">Aucune activité enregistrée sur cette période.</div>}
               </div>
               <div className="rounded-2xl border border-border bg-surface p-4 sm:p-5">
@@ -902,7 +903,7 @@ export default function AssistantCommercialDashboardPage() {
 
             <section className="grid gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(280px,0.8fr)]">
               <div className="rounded-2xl border border-border bg-surface p-4 sm:p-5">
-                <div className="flex items-start justify-between gap-3"><div><h2 className="text-sm font-semibold">Résultats financiers déclarés</h2><p className="mt-1 text-xs text-muted">Les devises restent séparées. Le chiffre d'affaires correspond aux montants encaissés saisis.</p></div><CircleDollarSign size={18} className="text-muted" /></div>
+                <div className="flex items-start justify-between gap-3"><div><h2 className="text-sm font-semibold">Résultats financiers déclarés</h2><p className="mt-1 text-xs text-muted">Les devises restent séparées. Le chiffre d&apos;affaires correspond aux montants encaissés saisis.</p></div><CircleDollarSign size={18} className="text-muted" /></div>
                 <div className="mt-4 rounded-xl bg-surface-secondary p-3">
                   <p className="text-[10px] text-muted">Taux de ventes gagnées parmi les dossiers avec un résultat commercial renseigné</p>
                   <p className="mt-1 text-xl font-semibold tabular-nums">{summary.sales.sales_conversion_rate_tracked_only === null ? "—" : `${numberLabel(summary.sales.sales_conversion_rate_tracked_only)} %`}</p>
@@ -917,7 +918,7 @@ export default function AssistantCommercialDashboardPage() {
                     <div className="mt-3 flex flex-wrap gap-3 text-[10px] text-muted"><span>{numberLabel(bucket.sales_won)} gagnées</span><span>{numberLabel(bucket.opportunities_open)} ouvertes</span><span>{numberLabel(bucket.sales_lost)} perdues</span></div>
                   </div>)}
                 </div> : <div className="mt-5 rounded-xl bg-surface-secondary p-6 text-center text-sm text-muted">Aucune donnée financière déclarée sur cette période.</div>}
-                <div className="mt-4 rounded-xl bg-surface-secondary p-3 text-xs leading-5 text-muted">Les gains théoriques additionnent les devis renseignés sur les dossiers commerciaux en cours ou gagnés, en excluant les dossiers perdus. Ils ne représentent pas de l'argent encaissé. Aucun bénéfice net n'est calculé car les charges complètes ne sont pas suivies. Les devises différentes restent séparées.</div>
+                <div className="mt-4 rounded-xl bg-surface-secondary p-3 text-xs leading-5 text-muted">Les gains théoriques additionnent les devis renseignés sur les dossiers commerciaux en cours ou gagnés, en excluant les dossiers perdus. Ils ne représentent pas de l&apos;argent encaissé. Aucun bénéfice net n&apos;est calculé car les charges complètes ne sont pas suivies. Les devises différentes restent séparées.</div>
               </div>
               <div className="rounded-2xl border border-border bg-surface p-4 sm:p-5">
                 <div className="flex items-start justify-between gap-3"><div><h2 className="text-sm font-semibold">Origine des demandes</h2><p className="mt-1 text-xs text-muted">Répartition par type déclaré</p></div><BarChart3 size={18} className="text-muted" /></div>
@@ -1007,7 +1008,7 @@ export default function AssistantCommercialDashboardPage() {
               )}
               <p className="mt-3 text-[10px] leading-4 text-muted">{summary.ticketing.revenue_attribution}</p>
               <p className="mt-1 text-[10px] leading-4 text-muted">
-                Coordonnées Mobile Money complètes pour {numberLabel(summary.ticketing.payer_identity_complete_orders)} réservation(s) ; incomplètes pour {numberLabel(summary.ticketing.payer_identity_missing_orders)}. Aucun nom ou numéro de payeur n'est transmis dans les indicateurs agrégés.
+                Coordonnées Mobile Money complètes pour {numberLabel(summary.ticketing.payer_identity_complete_orders)} réservation(s) ; incomplètes pour {numberLabel(summary.ticketing.payer_identity_missing_orders)}. Aucun nom ou numéro de payeur n&apos;est transmis dans les indicateurs agrégés.
               </p>
             </section>
 
@@ -1082,7 +1083,7 @@ export default function AssistantCommercialDashboardPage() {
                   <textarea rows={2} maxLength={3000} value={saleDraft.notes} onChange={(event) => setSaleDraft((current) => ({ ...current, notes: event.target.value }))} placeholder="Précisions utiles pour le suivi…" className="resize-y rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground" />
                 </label>
               </div>
-              <p className="mt-3 text-[10px] leading-5 text-muted">Pour un paiement partiel, remplace le total encaissé par le cumul réellement reçu. Le devis n'est pas considéré comme du chiffre d'affaires. Le statut de la demande reste indépendant du résultat commercial.</p>
+              <p className="mt-3 text-[10px] leading-5 text-muted">Pour un paiement partiel, remplace le total encaissé par le cumul réellement reçu. Le devis n&apos;est pas considéré comme du chiffre d'affaires. Le statut de la demande reste indépendant du résultat commercial.</p>
               {saleNotice && <p role="status" className="mt-3 rounded-xl border border-border bg-surface px-3 py-2.5 text-xs leading-5">{saleNotice}</p>}
               <div className="mt-4 flex flex-wrap items-center justify-between gap-2"><span className="text-[10px] text-muted">{sale ? `Fiche existante · ${SALE_OUTCOME_LABELS[sale.outcome]}` : "Nouvelle fiche commerciale"}</span><button type="button" onClick={() => void saveSale()} disabled={savingSale || saleLoading} className="inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-50">{savingSale ? <LoaderCircle size={14} className="animate-spin" /> : <Save size={14} />}{sale ? "Mettre à jour" : "Enregistrer le résultat"}</button></div>
             </>}
@@ -1108,7 +1109,7 @@ export default function AssistantCommercialDashboardPage() {
           {reportNotice && <p role="status" className="mt-4 rounded-xl border border-border bg-surface-secondary px-4 py-3 text-xs leading-5">{reportNotice}</p>}
           {activeReport && <div className="mt-5 rounded-2xl border border-border p-4 sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3"><div><p className="text-xs font-semibold">Bilan du {dateLabel(activeReport.period_start)} au {dateLabel(activeReport.period_end)}</p><p className="mt-1 text-[10px] text-muted">{activeReport.analysis_content?.provider || "Fournisseur inconnu"} · {activeReport.analysis_content?.model || "Modèle inconnu"} · {activeReport.analysis_content?.status || "État inconnu"}</p></div><span className="rounded-full border border-border px-2.5 py-1 text-[10px] text-muted">{activeReport.analysis_content?.status === "completed" ? "Enregistré" : "À vérifier"}</span></div>
-            {reportMarkdown ? <div className="pt-4"><OriaRichMessage content={reportMarkdown} language="fr" /></div> : <p className="pt-4 text-xs leading-5 text-muted">Aucun texte d'analyse n'est disponible pour ce rapport. Consulte son historique ou son statut avant de relancer une génération.</p>}
+            {reportMarkdown ? <div className="pt-4"><OriaRichMessage content={reportMarkdown} language="fr" /></div> : <p className="pt-4 text-xs leading-5 text-muted">Aucun texte d&apos;analyse n'est disponible pour ce rapport. Consulte son historique ou son statut avant de relancer une génération.</p>}
             {activeReport.analysis_content?.error && <p role="alert" className="mt-3 rounded-xl bg-surface-secondary p-3 text-xs">{activeReport.analysis_content.error}</p>}
             <p className="mt-4 border-t border-border pt-3 text-[10px] text-muted">Consommation : {numberLabel(activeReport.analysis_content?.credits_consumed || 0)} crédits · Coût API : {activeReport.analysis_content?.actual_api_cost_xaf ? amountLabel(activeReport.analysis_content.actual_api_cost_xaf, "XAF") : "non disponible"}</p>
           </div>}
