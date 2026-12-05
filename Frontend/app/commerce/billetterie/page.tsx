@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { ArrowLeft, CalendarDays, LoaderCircle, MapPin, Plus, Ticket, Users } from "lucide-react";
+import { CalendarDays, LoaderCircle, MapPin, Plus, Ticket, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 
