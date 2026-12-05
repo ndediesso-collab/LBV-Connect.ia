@@ -356,24 +356,43 @@ class OriaCommerceTicketingService:
                 raise CommerceError(422, "Saisis le nom du titulaire du compte Mobile Money.")
             if not payer_phone or not re.fullmatch(r"\+[1-9][0-9]{7,14}", payer_phone):
                 raise CommerceError(422, "Saisis le numéro international du compte Mobile Money.")
-        order = self._object("oria_commerce_order_create_manual_v2", {
+
+        buyer_name = str(fields.get("buyer_name") or "").strip()
+        buyer_phone = str(fields.get("buyer_phone") or "").strip()
+        buyer_email = str(fields.get("buyer_email") or "").strip().lower() or None
+        if buyer_email and (
+            len(buyer_email) > 320
+            or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", buyer_email)
+        ):
+            raise CommerceError(422, "Adresse e-mail du client invalide.")
+
+        raw_token, token_hash = _token()
+        order = self._object("oria_commerce_order_create_manual_v3", {
             "p_user_id": _uuid(user_id, "utilisateur"),
             "p_event_id": _uuid(event_id, "événement"),
             "p_ticket_type_id": _uuid(fields.get("ticket_type_id"), "catégorie de billet"),
             "p_quantity": int(fields.get("quantity", 0)),
-            "p_buyer_name": str(fields.get("buyer_name", "")).strip(),
-            "p_buyer_phone": str(fields.get("buyer_phone", "")).strip(),
+            "p_buyer_name": buyer_name,
+            "p_buyer_phone": buyer_phone,
+            "p_buyer_email": buyer_email,
             "p_payment_method": method,
             "p_payer_name": payer_name,
             "p_payer_phone": payer_phone,
             "p_payment_note": fields.get("payment_note") or None,
+            "p_access_token_sha256": token_hash,
         })
+        event_slug = str(order.get("event_slug") or "")
         if method == "cash":
-            return self.validate_payment(
+            validated = self.validate_payment(
                 user_id, event_id, order["id"],
                 payment_reference=None,
                 note="Paiement en espèces reçu.",
             )
+            order = {**order, **validated}
+
+        if event_slug and raw_token:
+            order["ticket_access_url"] = f"/e/{event_slug}?order={raw_token}"
+        order["buyer_email"] = buyer_email
         return order
 
     def validate_payment(
@@ -406,6 +425,19 @@ class OriaCommerceTicketingService:
             "p_event_id": _uuid(event_id, "événement"),
             "p_order_id": _uuid(order_id, "commande"),
             "p_note": note,
+        })
+
+    def refund_order(
+        self, user_id: str, event_id: str, order_id: str, reason: str
+    ) -> dict[str, Any]:
+        cleaned = str(reason or "").strip()
+        if not 1 <= len(cleaned) <= 1000:
+            raise CommerceError(422, "Indique le motif du remboursement.")
+        return self._object("oria_commerce_order_refund_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_event_id": _uuid(event_id, "événement"),
+            "p_order_id": _uuid(order_id, "commande"),
+            "p_reason": cleaned,
         })
 
     def checkin(self, user_id: str, event_id: str, qr_token: str) -> dict[str, Any]:

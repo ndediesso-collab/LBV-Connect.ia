@@ -95,9 +95,17 @@ export default function PublicEventPurchasePage() {
       })
       .catch(err => { if (active) setError(err instanceof Error ? err.message : "Événement indisponible."); })
       .finally(() => { if (active) setLoading(false); });
-    const savedToken = typeof window !== "undefined" ? window.sessionStorage.getItem(`oria-ticket-order:${slug}`) : null;
-    if (savedToken) {
+    const queryToken = typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get("order")
+      : null;
+    const savedToken = queryToken || (
+      typeof window !== "undefined"
+        ? window.sessionStorage.getItem(`oria-ticket-order:${slug}`)
+        : null
+    );
+    if (savedToken && savedToken.length >= 32 && savedToken.length <= 256) {
       setAccessToken(savedToken);
+      window.sessionStorage.setItem(`oria-ticket-order:${slug}`, savedToken);
       void loadOrder(savedToken).catch(() => {
         if (active) window.sessionStorage.removeItem(`oria-ticket-order:${slug}`);
       });
@@ -178,6 +186,7 @@ export default function PublicEventPurchasePage() {
 
   function resetOrder() {
     window.sessionStorage.removeItem(`oria-ticket-order:${slug}`);
+    window.history.replaceState({}, "", window.location.pathname);
     setAccessToken("");
     setOrder(null);
     setPayerName("");
@@ -209,7 +218,7 @@ export default function PublicEventPurchasePage() {
           <div className="mt-7 border-t border-border pt-5">
             <h2 className="font-semibold">Informations importantes</h2>
             <p className="mt-2 text-sm leading-6 text-muted">
-              Choisis tes billets, indique ton numéro WhatsApp et règle ton achat avec Airtel Money ou Moov Money. Le billet QR est émis après vérification du paiement par l'organisateur.
+              Choisis tes billets, indique ton numéro de téléphone et règle ton achat avec Airtel Money ou Moov Money. Le billet QR est émis après vérification du paiement par l'organisateur.
             </p>
           </div>
         </section>
@@ -236,7 +245,7 @@ export default function PublicEventPurchasePage() {
                 <label className="grid gap-1.5 text-xs font-semibold">Nom complet
                   <input required minLength={2} maxLength={160} value={buyer.name} onChange={e => setBuyer(v => ({ ...v, name: e.target.value }))} placeholder="Nom et prénom" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
                 </label>
-                <label className="grid gap-1.5 text-xs font-semibold">Numéro WhatsApp
+                <label className="grid gap-1.5 text-xs font-semibold">Téléphone du client
                   <input required type="tel" minLength={9} maxLength={16} value={buyer.phone} onChange={e => {
                     const value = e.target.value;
                     setBuyer(v => ({ ...v, phone: value }));
@@ -338,6 +347,7 @@ export default function PublicEventPurchasePage() {
                   <h3 className="font-semibold">Paiement confirmé !</h3>
                   <p className="mt-1 text-xs leading-5">Tes billets électroniques sont prêts. Télécharge le PDF et présente le QR code à l'entrée.</p>
                   <a href={`${API_URL}/public/commerce/orders/${encodeURIComponent(accessToken)}/tickets.pdf`} className="mt-4 inline-flex w-full items-center justify-center rounded-xl bg-emerald-800 px-4 py-3 text-sm font-semibold text-white">Télécharger mes billets PDF</a>
+                  <a href={`${API_URL}/public/commerce/orders/${encodeURIComponent(accessToken)}/receipt.pdf`} className="mt-2 inline-flex w-full items-center justify-center rounded-xl border border-emerald-300 bg-white px-4 py-3 text-sm font-semibold text-emerald-900">Télécharger mon reçu de paiement</a>
                   <div className="mt-3 space-y-2">
                     {order.tickets.map(ticket => <div key={ticket.id} className="rounded-lg border border-emerald-200 bg-white px-3 py-2 text-xs"><strong>{ticket.ticket_code}</strong> · {ticket.holder_name}</div>)}
                   </div>

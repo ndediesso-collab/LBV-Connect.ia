@@ -208,39 +208,57 @@ class TicketingServiceTests(unittest.TestCase):
             })
         self.assertEqual(self.client.calls, [])
 
-    def test_manual_mobile_money_sale_requires_and_persists_payer_identity(self):
+    def test_manual_mobile_money_sale_requires_payer_and_issues_secure_customer_access(self):
+        base = {
+            "ticket_type_id": TYPE_ID,
+            "quantity": 1,
+            "buyer_name": "Jean",
+            "buyer_phone": "+24106000000",
+            "payment_method": "airtel_money",
+        }
+        with self.assertRaises(CommerceError):
+            self.service.create_manual_order(USER_ID, EVENT_ID, base)
+        self.assertEqual(self.client.calls, [])
+
+        self.client.responses["oria_commerce_order_create_manual_v3"] = {
+            "id": ORDER_ID,
+            "payment_status": "payment_submitted",
+            "payer_name": "Aline Moussavou",
+            "payer_phone": "+24106000999",
+            "event_slug": "after-school-party-a1b2c3d4",
+        }
+        order = self.service.create_manual_order(USER_ID, EVENT_ID, {
+            **base,
+            "buyer_email": " JEAN@example.com ",
+            "payer_name": " Aline Moussavou ",
+            "payer_phone": " +24106000999 ",
+        })
+        name, params = self.client.calls[-1]
+        self.assertEqual(name, "oria_commerce_order_create_manual_v3")
+        self.assertEqual(params["p_payer_name"], "Aline Moussavou")
+        self.assertEqual(params["p_payer_phone"], "+24106000999")
+        self.assertEqual(params["p_buyer_email"], "jean@example.com")
+        self.assertEqual(len(params["p_access_token_sha256"]), 64)
+        self.assertNotIn("access_token_sha256", order)
+        self.assertEqual(order["payment_status"], "payment_submitted")
+        self.assertIn("/e/after-school-party-a1b2c3d4?order=", order["ticket_access_url"])
+        raw_token = order["ticket_access_url"].split("?order=", 1)[1]
+        self.assertEqual(
+            params["p_access_token_sha256"],
+            hashlib.sha256(raw_token.encode()).hexdigest(),
+        )
+
+    def test_manual_ticket_email_is_validated_before_rpc(self):
         with self.assertRaises(CommerceError):
             self.service.create_manual_order(USER_ID, EVENT_ID, {
                 "ticket_type_id": TYPE_ID,
                 "quantity": 1,
                 "buyer_name": "Jean",
                 "buyer_phone": "+24106000000",
-                "payment_method": "airtel_money",
+                "buyer_email": "adresse-invalide",
+                "payment_method": "cash",
             })
         self.assertEqual(self.client.calls, [])
-
-        self.client.responses["oria_commerce_order_create_manual_v2"] = {
-            "id": ORDER_ID,
-            "payment_status": "payment_submitted",
-            "payer_name": "Aline Moussavou",
-            "payer_phone": "+24106000999",
-        }
-        order = self.service.create_manual_order(USER_ID, EVENT_ID, {
-            "ticket_type_id": TYPE_ID,
-            "quantity": 1,
-            "buyer_name": "Jean",
-            "buyer_phone": "+24106000000",
-            "payment_method": "airtel_money",
-            "payer_name": " Aline Moussavou ",
-            "payer_phone": " +24106000999 ",
-        })
-        name, params = self.client.calls[-1]
-        self.assertEqual(name, "oria_commerce_order_create_manual_v2")
-        self.assertEqual(params["p_payer_name"], "Aline Moussavou")
-        self.assertEqual(params["p_payer_phone"], "+24106000999")
-        self.assertNotIn("p_payment_reference", params)
-        self.assertIsNone(params["p_payment_note"])
-        self.assertEqual(order["payment_status"], "payment_submitted")
 
     def test_payment_validation_is_scoped_to_event_and_order(self):
         self.client.responses["oria_commerce_order_validate_payment_v1"] = {
@@ -282,9 +300,31 @@ class FakeSupabase:
     auth = FakeAuth()
 
 
+class FakeTicketDeliveryService:
+    def __init__(self):
+        self.calls = []
+
+    def send_paid_order_email(self, user_id, event_id, order_id):
+        self.calls.append((user_id, event_id, order_id))
+        return {"status": "sent", "recipient": "jean@example.test"}
+
+
+class FakeOperationsService:
+    def get_public_document_pdf(self, access_token):
+        return b"%PDF-receipt", "REC-C15-000001"
+
+
 class FakeTicketingService:
     def __init__(self):
         self.calls = []
+
+    def create_manual_order(self, user_id, event_id, fields):
+        self.calls.append(("create_manual_order", user_id, event_id, fields))
+        return {
+            "id": ORDER_ID,
+            "payment_status": "paid",
+            "ticket_access_url": "/e/after-school-party-a1b2c3d4?order=" + ("x" * 43),
+        }
 
     def create_event(self, user_id, business_id, fields):
         self.calls.append(("create_event", user_id, business_id, fields))
@@ -313,7 +353,10 @@ class TicketingRouteTests(unittest.TestCase):
     def setUp(self):
         routes.supabase = FakeSupabase()
         self.service = FakeTicketingService()
+        self.delivery = FakeTicketDeliveryService()
         routes.ticketing_service = self.service
+        routes.ticket_delivery_service = self.delivery
+        routes.operations_service = FakeOperationsService()
         app = FastAPI()
         app.include_router(routes.router)
         app.include_router(routes.public_router)
@@ -360,6 +403,34 @@ class TicketingRouteTests(unittest.TestCase):
         self.assertEqual(order.json()["order"]["payer_name"], "Aline Moussavou")
         self.assertEqual(order.json()["order"]["payer_phone"], "+24106000999")
         self.assertEqual(len(order.json()["access_token"]), 43)
+
+    def test_manual_ticket_sale_returns_secure_customer_link_and_uses_email_not_whatsapp(self):
+        response = self.http.post(
+            f"/commerce/events/{EVENT_ID}/orders/manual",
+            headers=self.auth,
+            json={
+                "ticket_type_id": TYPE_ID,
+                "quantity": 1,
+                "buyer_name": "Jean Mba",
+                "buyer_phone": "+24106000000",
+                "buyer_email": "jean@example.test",
+                "payment_method": "cash",
+            },
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertIn("/e/after-school-party-a1b2c3d4?order=", response.json()["ticket_access_url"])
+        self.assertEqual(response.json()["email_delivery"]["status"], "sent")
+        self.assertEqual(len(self.delivery.calls), 1)
+        self.assertEqual(self.delivery.calls[0][2], ORDER_ID)
+        self.assertNotIn("whatsapp_url", response.json())
+
+    def test_public_receipt_download_uses_the_ticket_access_token(self):
+        token = "x" * 43
+        response = self.http.get(f"/public/commerce/orders/{token}/receipt.pdf")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["content-type"], "application/pdf")
+        self.assertEqual(response.content, b"%PDF-receipt")
+        self.assertIn("REC-C15-000001.pdf", response.headers["content-disposition"])
 
     def test_checkin_requires_authenticated_organizer(self):
         path = f"/commerce/events/{EVENT_ID}/check-in"

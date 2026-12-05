@@ -18,9 +18,11 @@ from app.services.oria_commerce_service import (
     verify_supabase_access_token,
 )
 from app.services.oria_commerce_operations_service import OriaCommerceOperationsService
+from app.services.oria_commerce_document_delivery_service import OriaCommerceDocumentDeliveryService
 
 router = APIRouter(prefix="/commerce", tags=["ORIA Activity operations and payments"])
 operations_service = OriaCommerceOperationsService(supabase)
+document_delivery_service = OriaCommerceDocumentDeliveryService(supabase, operations_service)
 
 
 def authenticated_user(
@@ -96,6 +98,11 @@ class ConfirmPaymentBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     payment_reference: str | None = Field(default=None, max_length=120)
     note: str | None = Field(default=None, max_length=2000)
+
+class SendReceiptEmailBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    recipient_email: str | None = Field(default=None, max_length=320)
+
 
 
 class RejectPaymentBody(BaseModel):
@@ -242,6 +249,23 @@ def list_operation_documents(
         operations_service.list_documents, user_id, str(business_id), str(operation_id)
     )
     return {"documents": documents}
+
+
+@router.post("/businesses/{business_id}/documents/{document_id}/send-email")
+def send_commercial_receipt_email(
+    business_id: UUID,
+    document_id: UUID,
+    body: SendReceiptEmailBody,
+    user_id: str = Depends(authenticated_user),
+):
+    delivery = _run(
+        document_delivery_service.send_receipt_email,
+        user_id,
+        str(business_id),
+        str(document_id),
+        body.recipient_email,
+    )
+    return {"delivery": delivery}
 
 
 @router.get("/businesses/{business_id}/documents/{document_id}/pdf")

@@ -22,11 +22,8 @@ from app.services.oria_commerce_service import (
     verify_supabase_access_token,
 )
 from app.services.oria_commerce_ticketing_service import OriaCommerceTicketingService
-from app.services.oria_whatsapp_cloud_service import (
-    WhatsAppCloudError,
-    send_whatsapp_pdf,
-    whatsapp_cloud_ready,
-)
+from app.services.oria_commerce_ticket_delivery_service import OriaCommerceTicketDeliveryService
+from app.services.oria_commerce_operations_service import OriaCommerceOperationsService
 
 
 logger = logging.getLogger("oria.commerce.ticketing")
@@ -35,6 +32,10 @@ router = APIRouter(prefix="/commerce", tags=["ORIA Commerce Ticketing"])
 public_router = APIRouter(prefix="/public/commerce", tags=["ORIA Public Ticketing"])
 ticketing_service = OriaCommerceTicketingService(supabase)
 assistant_documents_service = OriaCommerceAssistantDocumentsService(supabase)
+operations_service = OriaCommerceOperationsService(supabase)
+ticket_delivery_service = OriaCommerceTicketDeliveryService(
+    supabase, ticketing_service, operations_service
+)
 
 
 def authenticated_user(
@@ -51,43 +52,6 @@ def _run(call, *args, **kwargs):
         return call(*args, **kwargs)
     except CommerceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-
-
-def _deliver_ticket_to_whatsapp(user_id: str, event_id: str, order_id: str) -> dict:
-    """Deliver an already-paid order PDF; payment state is checked by the private RPC."""
-    if not whatsapp_cloud_ready():
-        return {"status": "not_configured", "detail": "WhatsApp Cloud API n'est pas encore configurée."}
-    try:
-        from app.services.oria_commerce_ticket_pdf import build_ticket_pdf
-        payload = ticketing_service.get_order_for_manager(user_id, event_id, order_id)
-        order = payload.get("order") or {}
-        event = payload.get("event") or {}
-        if order.get("payment_status") != "paid" or not payload.get("tickets"):
-            return {"status": "not_paid", "detail": "Le billet ne peut être livré qu'après validation du paiement."}
-        pdf_bytes, filename = build_ticket_pdf(payload)
-        buyer_name = str(order.get("buyer_name") or "Client")
-        event_title = str(event.get("title") or payload.get("event_title") or "votre événement")
-        reference = str(order.get("reference") or "")
-        # The template body, when configured, receives these three ordered values.
-        caption = f"{buyer_name}|{event_title}|{reference}"
-        sent = send_whatsapp_pdf(
-            str(order.get("buyer_phone") or ""),
-            pdf_bytes,
-            filename,
-            caption,
-        )
-        return {"status": "sent", "message_id": sent["message_id"], "mode": sent["mode"]}
-    except (ValueError, WhatsAppCloudError) as exc:
-        logger.warning("WhatsApp ticket delivery failed (order_id=%s): %s", order_id, str(exc))
-        return {"status": "failed", "detail": str(exc)}
-    except CommerceError as exc:
-        logger.warning("WhatsApp ticket delivery lookup failed (order_id=%s, status=%s)", order_id, exc.status_code)
-        return {"status": "failed", "detail": "Impossible de préparer le billet pour WhatsApp."}
-    except Exception:
-        # The payment is already committed as paid. A delivery issue must not
-        # turn that successful owner action into an HTTP 500 or undo the tickets.
-        logger.exception("Unexpected WhatsApp ticket delivery error (order_id=%s)", order_id)
-        return {"status": "failed", "detail": "Le paiement est confirmé, mais la livraison WhatsApp a échoué."}
 
 
 def _deliver_ticket_to_assistant(user_id: str, event_id: str, order_id: str) -> dict:
@@ -151,6 +115,7 @@ class ManualOrderBody(BaseModel):
     quantity: int = Field(ge=1, le=8)
     buyer_name: str = Field(min_length=1, max_length=160)
     buyer_phone: str = Field(min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
+    buyer_email: str | None = Field(default=None, max_length=320)
     payment_method: Literal["airtel_money", "moov_money", "cash", "other"]
     payer_name: str | None = Field(default=None, max_length=160)
     payer_phone: str | None = Field(default=None, max_length=16)
@@ -161,6 +126,11 @@ class ValidatePaymentBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     payment_reference: str | None = Field(default=None, min_length=3, max_length=120)
     note: str | None = Field(default=None, max_length=1000)
+
+
+class RefundOrderBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(min_length=1, max_length=1000)
 
 
 class CheckinBody(BaseModel):
@@ -278,12 +248,11 @@ def create_manual_order(
     user_id: str = Depends(authenticated_user),
 ):
     order = _run(ticketing_service.create_manual_order, user_id, str(event_id), body.model_dump())
-    result = {"order": order}
+    result = {"order": order, "ticket_access_url": order.get("ticket_access_url")}
     if order.get("payment_status") == "paid":
-        result["delivery"] = _deliver_ticket_to_whatsapp(user_id, str(event_id), str(order["id"]))
-        result["whatsapp_url"] = ticketing_service.whatsapp_confirmation_url(
-            order.get("buyer_phone", ""), order.get("event_title", "votre événement"),
-            order.get("reference", ""), int(order.get("total_amount", 0)), order.get("currency", "XAF"),
+        result["email_delivery"] = _run(
+            ticket_delivery_service.send_paid_order_email,
+            user_id, str(event_id), str(order["id"]),
         )
     return result
 
@@ -306,18 +275,12 @@ def validate_order_payment(
     result = {"order": order}
     source = str((previous.get("order") or {}).get("source") or order.get("source") or "")
     if source == "assistant":
-        # Idempotent publication allows recovery after a transient Storage issue
-        # without sending a duplicate PDF or generating a second set of QR codes.
-        result["delivery"] = _deliver_ticket_to_assistant(user_id, str(event_id), str(order_id))
-    else:
-        result["delivery"] = (
-            {"status": "already_paid", "detail": "La commande était déjà payée ; aucun nouvel envoi automatique n'a été lancé."}
-            if was_paid else _deliver_ticket_to_whatsapp(user_id, str(event_id), str(order_id))
-        )
-        result["whatsapp_url"] = ticketing_service.whatsapp_confirmation_url(
-            order.get("buyer_phone", ""), order.get("event_title", "votre événement"),
-            order.get("reference", ""), int(order.get("total_amount", 0)), order.get("currency", "XAF"),
-        )
+        # The Assistant conversation remains its own private document channel.
+        result["assistant_delivery"] = _deliver_ticket_to_assistant(user_id, str(event_id), str(order_id))
+    result["email_delivery"] = _run(
+        ticket_delivery_service.send_paid_order_email,
+        user_id, str(event_id), str(order_id),
+    )
     return result
 
 
@@ -327,17 +290,34 @@ def retry_ticket_delivery(
     order_id: UUID,
     user_id: str = Depends(authenticated_user),
 ):
-    """Explicit retry if Meta temporarily rejected the initial document delivery."""
+    """Retry the independent Commerce email delivery and, when applicable, Assistant publication."""
     payload = _run(ticketing_service.get_order_for_manager, user_id, str(event_id), str(order_id))
     order = payload.get("order") or {}
     if order.get("payment_status") != "paid":
-        raise HTTPException(409, "Le billet ne peut être envoyé qu'après validation du paiement.")
-    delivery = (
-        _deliver_ticket_to_assistant(user_id, str(event_id), str(order_id))
-        if order.get("source") == "assistant"
-        else _deliver_ticket_to_whatsapp(user_id, str(event_id), str(order_id))
+        raise HTTPException(409, "Le billet ne peut être livré qu'après validation du paiement.")
+    result = {
+        "email_delivery": _run(
+            ticket_delivery_service.send_paid_order_email,
+            user_id, str(event_id), str(order_id),
+        )
+    }
+    if order.get("source") == "assistant":
+        result["assistant_delivery"] = _deliver_ticket_to_assistant(user_id, str(event_id), str(order_id))
+    return result
+
+
+@router.post("/events/{event_id}/orders/{order_id}/refund")
+def refund_ticket_order(
+    event_id: UUID,
+    order_id: UUID,
+    body: RefundOrderBody,
+    user_id: str = Depends(authenticated_user),
+):
+    order = _run(
+        ticketing_service.refund_order,
+        user_id, str(event_id), str(order_id), body.reason,
     )
-    return {"delivery": delivery}
+    return {"order": order}
 
 
 @router.post("/events/{event_id}/orders/{order_id}/reject-payment")
@@ -410,6 +390,19 @@ def submit_public_payment(body: PublicPaymentSubmissionBody):
 @public_router.get("/orders/{access_token}")
 def get_public_order(access_token: str):
     return _run(ticketing_service.get_public_order, access_token)
+
+
+@public_router.get("/orders/{access_token}/receipt.pdf")
+def download_public_ticket_receipt(access_token: str):
+    payload, document_number = _run(
+        operations_service.get_public_document_pdf,
+        access_token,
+    )
+    return StreamingResponse(
+        BytesIO(payload),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{document_number}.pdf"'},
+    )
 
 
 @public_router.get("/orders/{access_token}/tickets.pdf")

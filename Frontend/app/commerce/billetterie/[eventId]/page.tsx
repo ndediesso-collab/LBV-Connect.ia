@@ -20,7 +20,7 @@ type EventItem = {
 type TicketType = { id: string; name: string; description: string | null; unit_price: number; quantity_total: number; sold: number; is_active: boolean };
 type EventAssistantLink = { id: string; name: string; slug: string; is_public: boolean; business_linked?: boolean; linked: boolean };
 type Order = {
-  id: string; reference: string; buyer_name: string; buyer_phone: string; quantity: number;
+  id: string; reference: string; buyer_name: string; buyer_phone: string; buyer_email?: string | null; ticket_access_url?: string | null; quantity: number;
   total_amount: number; currency: string; payment_method: string; payment_status: string;
   payment_reference: string | null; payer_name: string | null; payer_phone: string | null;
   payment_note: string | null; ticket_type_name: string;
@@ -59,11 +59,12 @@ export default function TicketingEventPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [ticketAccessUrl, setTicketAccessUrl] = useState("");
   const [showTypeForm, setShowTypeForm] = useState(false);
   const [showManualForm, setShowManualForm] = useState(false);
   const [typeForm, setTypeForm] = useState({ name: "", description: "", unit_price: "4000", quantity_total: "100" });
   const [saleForm, setSaleForm] = useState({
-    ticket_type_id: "", quantity: "1", buyer_name: "", buyer_phone: "",
+    ticket_type_id: "", quantity: "1", buyer_name: "", buyer_phone: "", buyer_email: "",
     payment_method: "cash" as "airtel_money" | "moov_money" | "cash" | "other",
     payer_name: "", payer_phone: "",
     payment_note: "",
@@ -128,9 +129,13 @@ export default function TicketingEventPage() {
 
   async function createManualSale(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
-    setBusy(true); setError(""); setNotice("");
+    setBusy(true); setError(""); setNotice(""); setTicketAccessUrl("");
     try {
-      const result = await api<{ order: Order; whatsapp_url?: string; delivery?: { status: string; detail?: string } }>(`/commerce/events/${eventId}/orders/manual`, {
+      const result = await api<{
+        order: Order;
+        ticket_access_url?: string | null;
+        email_delivery?: { status: string; detail?: string };
+      }>("/commerce/events/" + eventId + "/orders/manual", {
         method: "POST",
         body: JSON.stringify({
           ...saleForm,
@@ -138,15 +143,22 @@ export default function TicketingEventPage() {
         }),
       });
       setShowManualForm(false);
-      setSaleForm({ ticket_type_id: types[0]?.id || "", quantity: "1", buyer_name: "", buyer_phone: "", payment_method: "cash", payer_name: "", payer_phone: "", payment_note: "" });
-      const deliveryStatus = result.delivery?.status;
+      setTicketAccessUrl(result.ticket_access_url || result.order.ticket_access_url || "");
+      setSaleForm({
+        ticket_type_id: types[0]?.id || "", quantity: "1", buyer_name: "", buyer_phone: "",
+        buyer_email: "", payment_method: "cash", payer_name: "", payer_phone: "", payment_note: "",
+      });
+      const deliveryStatus = result.email_delivery?.status;
       setNotice(result.order.payment_status !== "paid"
-        ? "Commande enregistrée. Elle reste en attente de vérification."
+        ? "Commande enregistrée. Elle reste en attente de vérification. Le lien sécurisé permet au client de suivre son dossier."
         : deliveryStatus === "sent"
-          ? "Vente enregistrée. Les billets sont émis et envoyés sur WhatsApp."
-          : "Vente enregistrée et billets émis. L'envoi WhatsApp automatique n'a pas abouti ; utilise le lien de secours.");
+          ? "Vente enregistrée. Paiement confirmé, billets émis et e-mail envoyé au client."
+          : deliveryStatus === "no_recipient"
+            ? "Vente enregistrée et billets émis. Aucun e-mail n'a été fourni ; partage le lien sécurisé au client."
+            : deliveryStatus === "not_configured"
+              ? "Vente enregistrée et billets émis. Le service e-mail Commerce n'est pas encore configuré ; partage le lien sécurisé au client."
+              : "Vente enregistrée et billets émis. L'e-mail n'a pas pu être envoyé ; partage le lien sécurisé au client.");
       await load();
-      if (result.whatsapp_url && deliveryStatus !== "sent") window.open(result.whatsapp_url, "_blank", "noopener,noreferrer");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossible d'enregistrer la vente.");
     } finally { setBusy(false); }
@@ -166,20 +178,27 @@ export default function TicketingEventPage() {
   async function validatePayment(order: Order) {
     setBusy(true); setError(""); setNotice("");
     try {
-      const result = await api<{ order: Order; whatsapp_url: string; delivery?: { status: string; detail?: string } }>(`/commerce/events/${eventId}/orders/${order.id}/validate-payment`, {
+      const result = await api<{
+        order: Order;
+        email_delivery?: { status: string; detail?: string };
+        assistant_delivery?: { status: string; detail?: string };
+      }>("/commerce/events/" + eventId + "/orders/" + order.id + "/validate-payment", {
         method: "POST",
         body: JSON.stringify({
           note: "Nom et numéro du compte Mobile Money vérifiés sur le compte marchand.",
         }),
       });
-      const deliveryStatus = result.delivery?.status;
+      const deliveryStatus = result.email_delivery?.status;
       setNotice(deliveryStatus === "sent"
-        ? "Paiement confirmé. Les billets QR sont émis et envoyés automatiquement sur WhatsApp."
-        : deliveryStatus === "not_configured"
-          ? "Paiement confirmé et billets émis. Connecte WhatsApp Cloud API pour activer la livraison automatique."
-          : "Paiement confirmé et billets émis. L'envoi automatique WhatsApp n'a pas abouti ; le lien manuel va s'ouvrir.");
+        ? "Paiement confirmé. Les billets QR et le reçu sont envoyés par e-mail."
+        : deliveryStatus === "already_sent"
+          ? "Paiement confirmé. Les billets avaient déjà été envoyés par e-mail."
+          : deliveryStatus === "no_recipient"
+            ? "Paiement confirmé et billets émis. Aucun e-mail n'a été fourni ; le client peut utiliser son lien sécurisé."
+            : deliveryStatus === "not_configured"
+              ? "Paiement confirmé et billets émis. Le service e-mail Commerce n'est pas configuré ; le client peut utiliser son lien sécurisé."
+              : "Paiement confirmé et billets émis. L'e-mail a échoué ; tu peux relancer la livraison depuis la commande.");
       await load();
-      if (result.whatsapp_url && deliveryStatus !== "sent") window.open(result.whatsapp_url, "_blank", "noopener,noreferrer");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossible de confirmer le paiement.");
     } finally { setBusy(false); }
@@ -197,6 +216,58 @@ export default function TicketingEventPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossible de refuser le paiement.");
     } finally { setBusy(false); }
+  }
+
+  async function retryEmailDelivery(order: Order) {
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await api<{
+        email_delivery?: { status: string; detail?: string };
+        assistant_delivery?: { status: string; detail?: string };
+      }>("/commerce/events/" + eventId + "/orders/" + order.id + "/deliver-ticket", {
+        method: "POST",
+      });
+      const status = result.email_delivery?.status;
+      setNotice(status === "sent"
+        ? "Documents renvoyés par e-mail."
+        : status === "already_sent"
+          ? "Les documents avaient déjà été envoyés."
+          : status === "no_recipient"
+            ? "Aucune adresse e-mail n'est enregistrée pour cette commande."
+            : status === "not_configured"
+              ? "Le service e-mail Commerce n'est pas encore configuré."
+              : "La relance e-mail a échoué. Les billets restent disponibles au téléchargement.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de relancer l'e-mail.");
+    } finally { setBusy(false); }
+  }
+  async function refundOrder(order: Order) {
+    const reason = window.prompt("Motif du remboursement intégral :") || "";
+    if (!reason.trim()) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await api("/commerce/events/" + eventId + "/orders/" + order.id + "/refund", {
+        method: "POST",
+        body: JSON.stringify({ reason }),
+      });
+      setNotice("Remboursement enregistré. Le paiement net, le solde et les billets ont été mis à jour.");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible d'enregistrer le remboursement.");
+    } finally { setBusy(false); }
+  }
+
+  async function copyTicketAccessLink() {
+    if (!ticketAccessUrl) return;
+    const url = ticketAccessUrl.startsWith("http")
+      ? ticketAccessUrl
+      : "https://myoriaai.com" + (ticketAccessUrl.startsWith("/") ? "" : "/") + ticketAccessUrl;
+    try {
+      await navigator.clipboard.writeText(url);
+      setNotice("Lien sécurisé client copié.");
+    } catch {
+      setNotice(url);
+    }
   }
 
   async function toggleAssistantEventLink(assistant: EventAssistantLink) {
@@ -295,6 +366,22 @@ export default function TicketingEventPage() {
 
             {error && <div role="alert" className="mt-4 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>}
             {notice && <div className="mt-4 rounded-xl border border-border bg-surface-secondary px-4 py-3 text-sm">{notice}</div>}
+            {ticketAccessUrl && (
+              <div className="mt-3 flex flex-col gap-2 rounded-xl border border-border bg-surface p-4 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="text-sm font-semibold">Lien sécurisé de consultation client</p>
+                  <p className="mt-1 text-xs text-muted">Le client pourra suivre sa commande et télécharger ses billets et son reçu après validation du paiement.</p>
+                </div>
+                <div className="flex shrink-0 flex-wrap gap-2">
+                  <button type="button" onClick={() => void copyTicketAccessLink()} className="inline-flex items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-semibold">
+                    <Clipboard size={14} /> Copier le lien
+                  </button>
+                  <a href={ticketAccessUrl} target="_blank" rel="noreferrer" className="inline-flex items-center justify-center rounded-lg bg-foreground px-3 py-2 text-xs font-semibold text-background">
+                    Ouvrir
+                  </a>
+                </div>
+              </div>
+            )}
 
             <section className="mt-6">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -377,6 +464,7 @@ export default function TicketingEventPage() {
                               <p className="font-semibold">{order.reference}</p>
                               <p className="mt-1">{order.buyer_name}</p>
                               <p className="mt-0.5 text-muted">{order.buyer_phone}</p>
+                              {order.buyer_email && <p className="mt-0.5 text-muted">{order.buyer_email}</p>}
                             </td>
                             <td className="px-4 py-3">{order.ticket_type_name} × {order.quantity}</td>
                             <td className="px-4 py-3 font-semibold">{money(order.total_amount, order.currency)}</td>
@@ -397,7 +485,13 @@ export default function TicketingEventPage() {
                                   </>
                                 )}
                                 {order.payment_status === "paid" && (
-                                  <button disabled={busy} onClick={() => void downloadTickets(order.id)} className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-2 disabled:opacity-40"><Download size={13} /> PDF billets</button>
+                                  <>
+                                    <button disabled={busy} onClick={() => void downloadTickets(order.id)} className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-2 disabled:opacity-40"><Download size={13} /> PDF billets</button>
+                                    {order.buyer_email && (
+                                      <button disabled={busy} onClick={() => void retryEmailDelivery(order)} className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-2 disabled:opacity-40">Renvoyer e-mail</button>
+                                    )}
+                                    <button disabled={busy} onClick={() => void refundOrder(order)} className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-2 disabled:opacity-40">Rembourser</button>
+                                  </>
                                 )}
                               </div>
                             </td>
@@ -466,6 +560,9 @@ export default function TicketingEventPage() {
                 </label>
                 <label className="grid gap-1 text-xs font-semibold">Téléphone du client (format +241…)
                   <input required type="tel" maxLength={16} pattern="\+[1-9][0-9]{7,14}" value={saleForm.buyer_phone} onChange={e => setSaleForm(v => ({ ...v, buyer_phone: e.target.value }))} placeholder="+24106000000" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                </label>
+                <label className="grid gap-1 text-xs font-semibold">E-mail du client (facultatif)
+                  <input type="email" maxLength={320} value={saleForm.buyer_email} onChange={e => setSaleForm(v => ({ ...v, buyer_email: e.target.value }))} placeholder="nom@exemple.com" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
                 </label>
                 {(saleForm.payment_method === "airtel_money" || saleForm.payment_method === "moov_money") && (
                   <div className="grid gap-3 rounded-xl border border-border bg-surface-secondary p-3">
