@@ -191,3 +191,143 @@ def test_render_deploy_rejects_invalid_service_ids():
 def test_github_writes_block_automatically_executed_workflow_files(path):
     with pytest.raises(ValueError, match="workflows et actions GitHub"):
         actions._safe_github_file_path(path)
+
+def test_github_executor_publishes_commit_to_dedicated_oria_branch(monkeypatch):
+    base_sha = "a" * 40
+    base_tree_sha = "b" * 40
+    blob_sha = "c" * 40
+    tree_sha = "d" * 40
+    commit_sha = "e" * 40
+    calls = []
+
+    def fake_provider_request(client, method, url, **kwargs):
+        calls.append((method, url, kwargs.get("json_body")))
+        if method == "GET" and url.endswith("/repos/owner/repo"):
+            return {"private": False, "archived": False, "permissions": {"push": True}}
+        if method == "GET" and url.endswith("/git/ref/heads/main"):
+            return {"object": {"sha": base_sha}}
+        if method == "GET" and url.endswith(f"/git/commits/{base_sha}"):
+            return {"tree": {"sha": base_tree_sha}}
+        if method == "POST" and url.endswith("/git/blobs"):
+            return {"sha": blob_sha}
+        if method == "POST" and url.endswith("/git/trees"):
+            return {"sha": tree_sha}
+        if method == "POST" and url.endswith("/git/commits"):
+            return {"sha": commit_sha}
+        if method == "POST" and url.endswith("/git/refs"):
+            return {"object": {"sha": commit_sha}}
+        pytest.fail(f"Unexpected GitHub API request: {method} {url}")
+
+    monkeypatch.setattr(actions, "_provider_json_request", fake_provider_request)
+
+    result = actions._execute_github_branch_changes(
+        client=object(),
+        token="test-token",
+        user_id=USER_ID,
+        arguments={
+            "repository": "owner/repo",
+            "base_branch": "main",
+            "new_branch": "oria/secure-fix",
+            "commit_message": "Harden plugin integration",
+            "files": [{"path": "src/plugin.ts", "content": "export const enabled = true;"}],
+        },
+    )
+
+    assert result["branch"] == "oria/secure-fix"
+    assert result["commit_sha"] == commit_sha
+    ref_calls = [call for call in calls if call[0] == "POST" and call[1].endswith("/git/refs")]
+    assert len(ref_calls) == 1
+    assert ref_calls[0][2] == {"ref": "refs/heads/oria/secure-fix", "sha": commit_sha}
+    assert not any("/git/refs/heads/main" in call[1] and call[0] == "POST" for call in calls)
+
+
+def test_github_executor_opens_pull_request_without_merging(monkeypatch):
+    calls = []
+
+    def fake_provider_request(client, method, url, **kwargs):
+        calls.append((method, url, kwargs.get("json_body")))
+        return {
+            "number": 42,
+            "html_url": "https://github.com/owner/repo/pull/42",
+            "state": "open",
+            "merged": False,
+        }
+
+    monkeypatch.setattr(actions, "_provider_json_request", fake_provider_request)
+
+    result = actions._execute_github_pull_request(
+        client=object(),
+        token="test-token",
+        user_id=USER_ID,
+        arguments={
+            "repository": "owner/repo",
+            "head_branch": "oria/secure-fix",
+            "base_branch": "main",
+            "title": "Harden plugin integration",
+            "body": "Validated changes.",
+        },
+    )
+
+    assert result["pull_request_number"] == 42
+    assert result["merged"] is False
+    assert calls[0][0] == "POST"
+    assert calls[0][1].endswith("/repos/owner/repo/pulls")
+    assert not any("/merge" in call[1] for call in calls)
+
+
+def test_supabase_executor_calls_management_api_with_confirmed_non_readonly_ddl(monkeypatch):
+    project_ref = "abcdefghijklmnopqrst"
+    monkeypatch.setattr(
+        actions.credentials,
+        "_connection_row",
+        lambda user_id, provider: {"metadata": {"project_refs": [project_ref]}},
+    )
+    calls = []
+
+    def fake_provider_request(client, method, url, **kwargs):
+        calls.append((method, url, kwargs.get("json_body")))
+        return {"result": "ok"}
+
+    monkeypatch.setattr(actions, "_provider_json_request", fake_provider_request)
+
+    result = actions._execute_supabase_ddl(
+        client=object(),
+        token="test-token",
+        user_id=USER_ID,
+        arguments={
+            "project_ref": project_ref,
+            "query": "ALTER TABLE public.customers ADD COLUMN phone text",
+        },
+    )
+
+    assert result["operation"] == "ddl_executed"
+    assert calls == [(
+        "POST",
+        f"https://api.supabase.com/v1/projects/{project_ref}/database/query",
+        {"query": "ALTER TABLE public.customers ADD COLUMN phone text", "read_only": False},
+    )]
+
+
+def test_render_executor_triggers_manual_deploy_without_clearing_cache(monkeypatch):
+    calls = []
+
+    def fake_provider_request(client, method, url, **kwargs):
+        calls.append((method, url, kwargs.get("json_body")))
+        return {"id": "dep_12345", "status": "created", "commit": {"id": "f" * 40}}
+
+    monkeypatch.setattr(actions, "_provider_json_request", fake_provider_request)
+
+    result = actions._execute_render_deploy(
+        client=object(),
+        token="test-token",
+        user_id=USER_ID,
+        arguments={"service_id": "srv_123456", "commit_id": "f" * 40},
+    )
+
+    assert result["deploy_id"] == "dep_12345"
+    assert result["status"] == "created"
+    assert calls == [(
+        "POST",
+        "https://api.render.com/v1/services/srv_123456/deploys",
+        {"clearCache": "do_not_clear", "commitId": "f" * 40},
+    )]
