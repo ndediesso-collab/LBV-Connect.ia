@@ -156,13 +156,6 @@ export default function OriaActivityCommercialDashboardPage() {
     return payload as T;
   }, [supabase]);
 
-  const loadBusinesses = useCallback(async () => {
-    const payload = await api<{ businesses: Business[] }>("/commerce/businesses");
-    const rows = Array.isArray(payload.businesses) ? payload.businesses : [];
-    setBusinesses(rows);
-    setBusinessId(current => current && rows.some(row => row.id === current) ? current : (rows[0] ? rows[0].id : ""));
-  }, [api]);
-
   const loadSummary = useCallback(async (id: string, start: string, end: string) => {
     if (!id) { setSummary(null); return; }
     const url = "/commerce/businesses/" + id + "/commercial/summary?start_date=" + encodeURIComponent(start) + "&end_date=" + encodeURIComponent(end) + "&compare=true";
@@ -209,29 +202,49 @@ export default function OriaActivityCommercialDashboardPage() {
 
   useEffect(() => {
     let active = true;
-    void loadBusinesses().catch(err => {
-      if (active) setError(err instanceof Error ? err.message : "Impossible de charger les activités.");
+    api<{ businesses: Business[] }>("/commerce/businesses")
+      .then(payload => {
+        if (!active) return;
+        const rows = Array.isArray(payload.businesses) ? payload.businesses : [];
+        setBusinesses(rows);
+        setBusinessId(current => current && rows.some(row => row.id === current) ? current : (rows[0] ? rows[0].id : ""));
+      })
+      .catch(err => {
+        if (active) setError(err instanceof Error ? err.message : "Impossible de charger les activités.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [api]);
+
+  useEffect(() => {
+    if (!businessId) return;
+    let active = true;
+    const summaryUrl = "/commerce/businesses/" + businessId + "/commercial/summary?start_date=" + encodeURIComponent(startDate) + "&end_date=" + encodeURIComponent(endDate) + "&compare=true";
+    const reportsUrl = "/commerce/businesses/" + businessId + "/commercial/reports?limit=20";
+    const modelsUrl = "/commerce/businesses/" + businessId + "/commercial/models";
+    Promise.all([
+      api<{ summary: Summary }>(summaryUrl),
+      api<{ reports: Report[] }>(reportsUrl),
+      api<ModelCatalog>(modelsUrl),
+    ]).then(([summaryPayload, reportsPayload, modelPayload]) => {
+      if (!active) return;
+      setSummary(summaryPayload.summary);
+      setReports(Array.isArray(reportsPayload.reports) ? reportsPayload.reports : []);
+      const available = Array.isArray(modelPayload.models) ? modelPayload.models : [];
+      setModels(available);
+      setModel(current => current && available.some(item => item.id === current) ? current : (available[0] ? available[0].id : ""));
+      setProvider(modelPayload.provider || "");
+      setPackId(modelPayload.pack_id || "");
+      setModelError(available.length ? "" : "Aucun modèle IA facturable n'est disponible pour ton pack actuel.");
+    }).catch(err => {
+      if (active) setError(err instanceof Error ? err.message : "Impossible de charger le bilan.");
     }).finally(() => {
       if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, [loadBusinesses]);
-
-  useEffect(() => {
-    if (!businessId) {
-      setSummary(null);
-      setReports([]);
-      setLoading(false);
-      return;
-    }
-    let active = true;
-    setLoading(true);
-    setError("");
-    Promise.all([loadSummary(businessId, startDate, endDate), loadReports(businessId), loadModels(businessId)])
-      .catch(err => { if (active) setError(err instanceof Error ? err.message : "Impossible de charger le bilan."); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [businessId, startDate, endDate, loadSummary, loadReports, loadModels]);
+  }, [businessId, startDate, endDate, api]);
 
   const generateReport = async () => {
     if (!businessId || !model) {
@@ -305,7 +318,7 @@ export default function OriaActivityCommercialDashboardPage() {
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-muted">{selectedBusiness ? selectedBusiness.name : "ACTIVITÉ"}</p>
             <h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">Bilan commercial</h1>
-            <p className="mt-1 max-w-2xl text-sm text-muted">Les chiffres de l'activité, calculés à partir des clients, opérations, paiements, catalogue et billetterie. L'Assistant reste facultatif.</p>
+            <p className="mt-1 max-w-2xl text-sm text-muted">Les chiffres de l&apos;activité, calculés à partir des clients, opérations, paiements, catalogue et billetterie. L'Assistant reste facultatif.</p>
           </div>
           <button type="button" onClick={() => void refresh(businessId, startDate, endDate)} disabled={refreshing || !businessId} className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-xs font-semibold hover:bg-surface-secondary disabled:opacity-50">
             <RefreshCw size={14} className={refreshing ? "animate-spin" : ""} /> Actualiser
@@ -337,7 +350,7 @@ export default function OriaActivityCommercialDashboardPage() {
         ) : !businessId ? (
           <div className="rounded-2xl border border-border bg-surface p-8 text-center">
             <h2 className="font-semibold">Aucune activité disponible</h2>
-            <p className="mt-2 text-sm text-muted">Crée une activité ou demande à son propriétaire de t'y donner accès.</p>
+            <p className="mt-2 text-sm text-muted">Crée une activité ou demande à son propriétaire de t&apos;y donner accès.</p>
             <Link href="/commerce" className="mt-4 inline-flex rounded-xl bg-foreground px-4 py-2.5 text-sm font-semibold text-background">Ouvrir ORIA Activité</Link>
           </div>
         ) : !summary ? (
@@ -429,7 +442,7 @@ export default function OriaActivityCommercialDashboardPage() {
 
             <section className="grid gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(320px,0.8fr)]">
               <div className="rounded-2xl border border-border bg-surface p-4 sm:p-5">
-                <div className="mb-4 flex items-center gap-2"><Sparkles size={18} className="text-muted" /><div><h2 className="text-sm font-semibold">Interprétation IA</h2><p className="text-xs text-muted">Analyse agrégée facturée avec les crédits du Chat principal. Aucune identité client n'est transmise.</p></div></div>
+                <div className="mb-4 flex items-center gap-2"><Sparkles size={18} className="text-muted" /><div><h2 className="text-sm font-semibold">Interprétation IA</h2><p className="text-xs text-muted">Analyse agrégée facturée avec les crédits du Chat principal. Aucune identité client n&apos;est transmise.</p></div></div>
                 {modelError && <p role="status" className="mb-3 rounded-xl bg-surface-secondary p-3 text-xs text-muted">{modelError}</p>}
                 <div className="flex flex-wrap items-end gap-3">
                   <label className="grid min-w-[220px] flex-1 gap-1 text-xs font-medium text-muted">Modèle IA
@@ -438,7 +451,7 @@ export default function OriaActivityCommercialDashboardPage() {
                     </select>
                   </label>
                   <button type="button" disabled={!models.length || reportBusy || refreshing} onClick={() => void generateReport()} className="inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-50">
-                    {reportBusy ? <LoaderCircle size={15} className="animate-spin" /> : <Sparkles size={15} />} Générer l'interprétation
+                    {reportBusy ? <LoaderCircle size={15} className="animate-spin" /> : <Sparkles size={15} />} Générer l&apos;interprétation
                   </button>
                 </div>
                 <p className="mt-3 text-[11px] text-muted">Fournisseur : {provider || "—"} · Pack : {packId || "—"} · Aucun rapport IA gratuit.</p>
