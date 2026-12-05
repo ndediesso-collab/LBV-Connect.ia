@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import html
 import logging
 import re
@@ -319,6 +320,8 @@ def list_owner_requests(
         for row in rows:
             row["assistant_name"] = names.get(str(row.get("assistant_id"))) or str(row.get("assistant_name") or "Assistant ORIA")
             row["email_delivery"] = email_map.get(str(row["id"]))
+        _expire_due_requests(owner_user_id)
+        rows = _attach_workflows(rows)
         return rows
     except HTTPException:
         raise
@@ -359,6 +362,17 @@ def list_owner_requests_page(
     if status:
         if status == "pending":
             query = query.in_("status", ["new", "in_progress"])
+        elif status in WORKFLOW_STATUSES:
+            _expire_due_requests(owner_user_id)
+            workflow_rows = _rows(
+                supabase.table("oria_commerce_assistant_request_workflows")
+                .select("request_id").eq("owner_user_id", owner_user_id)
+                .eq("workflow_status", status).execute().data
+            )
+            matching_ids = [str(row["request_id"]) for row in workflow_rows if row.get("request_id")]
+            if not matching_ids:
+                return {"requests": [], "total": 0, "limit": int(limit), "offset": int(offset), "has_more": False}
+            query = query.in_("id", matching_ids)
         elif status in REQUEST_STATUSES:
             query = query.eq("status", status)
         else:
@@ -416,6 +430,8 @@ def list_owner_requests_page(
                 row.get("assistant_name") or "Assistant ORIA"
             )
             row["email_delivery"] = email_map.get(str(row["id"]))
+        _expire_due_requests(owner_user_id)
+        rows = _attach_workflows(rows)
         return {
             "requests": rows,
             "total": total,
@@ -429,6 +445,347 @@ def list_owner_requests_page(
         logger.exception("ORIA Assistant paginated request search failed")
         raise HTTPException(503, "Impossible de rechercher les demandes pour le moment.") from exc
 
+
+
+WORKFLOW_STATUSES = frozenset((
+    "new", "in_verification", "information_requested", "accepted",
+    "payment_pending", "paid", "rejected", "expired", "cancelled",
+))
+
+
+def _expire_due_requests(owner_user_id: str | None = None, request_id: str | None = None) -> None:
+    try:
+        supabase.rpc("oria_commerce_assistant_request_expire_due_v1", {
+            "p_owner_user_id": owner_user_id,
+            "p_request_id": request_id,
+        }).execute()
+    except Exception as exc:
+        logger.exception("ORIA Assistant request deadline refresh failed")
+        raise HTTPException(503, "Impossible de vérifier les échéances des demandes. Applique la migration ORIA Activité phases 6 et 7.") from exc
+
+
+def _attach_workflows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    request_ids = [str(row["id"]) for row in rows if row.get("id")]
+    workflows: dict[str, dict[str, Any]] = {}
+    if request_ids:
+        try:
+            found = _rows(
+                supabase.table("oria_commerce_assistant_request_workflows")
+                .select("*").in_("request_id", request_ids).execute().data
+            )
+            workflows = {str(row["request_id"]): row for row in found if row.get("request_id")}
+        except Exception as exc:
+            logger.exception("ORIA Assistant request workflow lookup failed")
+            raise HTTPException(503, "Le suivi commercial des demandes n'est pas disponible. Applique la migration ORIA Activité phases 6 et 7.") from exc
+    for row in rows:
+        row["workflow"] = workflows.get(str(row.get("id"))) or {
+            "request_id": row.get("id"),
+            "workflow_status": "new",
+            "payment_due_at": None,
+            "payment_amount": None,
+            "currency": None,
+            "payment_instructions": None,
+        }
+    return rows
+
+
+def _append_public_system_message(owner_user_id: str, conversation_id: str, message: str) -> None:
+    try:
+        supabase.table("oria_assistant_messages").insert({
+            "conversation_id": conversation_id,
+            "owner_user_id": owner_user_id,
+            "run_id": None,
+            "role": "assistant",
+            "sender_type": "system",
+            "content": message[:4000],
+        }).execute()
+    except Exception:
+        logger.exception("ORIA Assistant workflow changed but public conversation notification could not be stored")
+
+
+def _queue_workflow_email(request_row: dict[str, Any], assistant: dict[str, Any] | None,
+                          workflow: dict[str, Any], action: str, message: str) -> bool:
+    recipient = str(request_row.get("customer_email") or "").strip().lower()
+    if not recipient:
+        return False
+    assistant_name = str((assistant or {}).get("name") or "ORIA Assistant")[:100]
+    request_type = str(request_row.get("request_type") or "Demande")[:120]
+    status_labels = {
+        "accepted": "Demande acceptée",
+        "information_requested": "Informations complémentaires nécessaires",
+        "rejected": "Demande refusée",
+        "paid": "Paiement confirmé",
+    }
+    subject = f"{status_labels.get(action, 'Mise à jour de votre demande')} — {assistant_name}"
+    details: list[str] = [
+        f"Bonjour {str(request_row.get('customer_name') or '').strip()},",
+        "",
+        f"Votre demande « {request_type} » auprès de {assistant_name} a été mise à jour.",
+        "",
+        message,
+    ]
+    amount = workflow.get("payment_amount")
+    currency = str(workflow.get("currency") or "")
+    if action == "accepted":
+        if amount is not None:
+            details.extend(["", f"Montant à régler : {amount} {currency}".strip()])
+        if workflow.get("payment_instructions"):
+            details.extend(["", "Instructions de paiement :", str(workflow["payment_instructions"])])
+        if workflow.get("payment_due_at"):
+            details.extend(["", f"Date limite : {workflow['payment_due_at']}"])
+    details.extend(["", "Ce message est une notification ORIA. Le paiement ne sera confirmé qu'après vérification effective par le propriétaire."])
+    text_body = "\n".join(details)
+    escaped = html.escape
+    html_body = (
+        '<div style="font-family:Arial,sans-serif;max-width:640px;color:#171717;line-height:1.6">'
+        f"<h2>{escaped(status_labels.get(action, 'Mise à jour de votre demande'))}</h2>"
+        f"<p>Bonjour {escaped(str(request_row.get('customer_name') or ''))},</p>"
+        f"<p>Votre demande <strong>{escaped(request_type)}</strong> auprès de <strong>{escaped(assistant_name)}</strong> a été mise à jour.</p>"
+        f"<p>{escaped(message).replace(chr(10), '<br>')}</p>"
+        + (f"<p><strong>Montant :</strong> {escaped(str(amount))} {escaped(currency)}</p>" if action == "accepted" and amount is not None else "")
+        + (f"<p><strong>Instructions :</strong><br>{escaped(str(workflow.get('payment_instructions') or '')).replace(chr(10), '<br>')}</p>" if action == "accepted" and workflow.get("payment_instructions") else "")
+        + (f"<p><strong>Date limite :</strong> {escaped(str(workflow.get('payment_due_at')))}</p>" if action == "accepted" and workflow.get("payment_due_at") else "")
+        + "<p>Le paiement ne sera confirmé qu'après vérification effective par le propriétaire.</p></div>"
+    )
+    try:
+        supabase.table("oria_assistant_email_outbox").insert({
+            "request_id": str(request_row["id"]),
+            "owner_user_id": str(request_row["owner_user_id"]),
+            "assistant_id": request_row.get("assistant_id"),
+            "email_type": "assistant_request_status",
+            "to_email": recipient,
+            "subject": subject[:180],
+            "html_content": html_body,
+            "text_content": text_body,
+            "priority": 5,
+            "status": "pending",
+        }).execute()
+        return True
+    except Exception:
+        logger.exception("ORIA Assistant request workflow changed but customer email could not be queued")
+        return False
+
+
+def update_owner_request_workflow(
+    owner_user_id: str, request_id: str, payload: dict[str, Any],
+) -> dict[str, Any]:
+    request_uuid = _uuid(request_id, "demande")
+    action = str(payload.get("action") or "").strip()
+    if action not in {"in_verification", "information_requested", "accepted", "rejected", "paid"}:
+        raise HTTPException(422, "Action de traitement de demande invalide.")
+
+    _expire_due_requests(None, request_uuid)
+    request_row = _first(
+        supabase.table("oria_assistant_requests").select("*")
+        .eq("id", request_uuid).limit(1).execute().data
+    )
+    if request_row is None:
+        raise HTTPException(404, "Demande introuvable.")
+    activity_owner_id = str(request_row.get("owner_user_id") or "")
+    if not activity_owner_id:
+        raise HTTPException(404, "Demande introuvable.")
+
+    due_at = payload.get("payment_due_at")
+    if due_at:
+        try:
+            parsed = datetime.fromisoformat(str(due_at).replace("Z", "+00:00"))
+        except ValueError:
+            raise HTTPException(422, "Date limite de paiement invalide.") from None
+        if parsed.tzinfo is None or parsed.utcoffset() is None or parsed <= datetime.now(timezone.utc):
+            raise HTTPException(422, "La date limite doit être future et inclure un fuseau horaire.")
+        due_at = parsed.astimezone(timezone.utc).isoformat()
+
+    try:
+        result = supabase.rpc("oria_commerce_assistant_request_workflow_update_v1", {
+            "p_user_id": owner_user_id,
+            "p_request_id": request_uuid,
+            "p_action": action,
+            "p_message": payload.get("message"),
+            "p_rejection_reason": payload.get("rejection_reason"),
+            "p_payment_amount": payload.get("payment_amount"),
+            "p_currency": str(payload.get("currency") or "").strip().upper() or None,
+            "p_payment_instructions": payload.get("payment_instructions"),
+            "p_payment_due_at": due_at,
+            "p_confirm_payment": payload.get("confirm_payment") is True,
+        }).execute()
+        value = getattr(result, "data", None)
+        if isinstance(value, list) and len(value) == 1:
+            value = value[0]
+        if not isinstance(value, dict) or value.get("success") is not True or not isinstance(value.get("workflow"), dict):
+            raise RuntimeError("assistant_request_workflow_rpc_invalid")
+        workflow = value["workflow"]
+    except HTTPException:
+        raise
+    except Exception as exc:
+        cause = str(exc).lower()
+        if "55000" in cause or "cannot be" in cause or "current state" in cause:
+            raise HTTPException(409, "Cette action n'est pas possible depuis le statut actuel de la demande.") from exc
+        if "42501" in cause:
+            raise HTTPException(403, "Ton rôle ne permet pas de traiter cette demande.") from exc
+        if "22023" in cause:
+            raise HTTPException(422, "Les informations de traitement sont invalides ou incomplètes.") from exc
+        logger.exception("ORIA Assistant owner request workflow update failed")
+        raise HTTPException(503, "Impossible de mettre à jour la demande pour le moment.") from exc
+
+    assistant = _first(
+        supabase.table("oria_assistants").select("id,name")
+        .eq("id", str(request_row.get("assistant_id") or ""))
+        .eq("owner_user_id", activity_owner_id).limit(1).execute().data
+    )
+    if action == "accepted":
+        message = "Votre demande a été acceptée. Vous pouvez maintenant effectuer le paiement en suivant les instructions transmises ci-dessous."
+    elif action == "information_requested":
+        message = str(payload.get("message") or "").strip()
+    elif action == "rejected":
+        message = "Votre demande n'a pas été acceptée. Motif : " + str(payload.get("rejection_reason") or "").strip()
+    elif action == "paid":
+        message = "Votre paiement a été vérifié et confirmé par le propriétaire. Votre demande est marquée comme payée."
+    else:
+        message = "Le propriétaire a commencé à vérifier votre demande."
+    if request_row.get("conversation_id"):
+        _append_public_system_message(activity_owner_id, str(request_row["conversation_id"]), message)
+    email_queued = False
+    if action in {"accepted", "information_requested", "rejected", "paid"}:
+        email_queued = _queue_workflow_email(request_row, assistant, workflow, action, message)
+    _queue_request_push(activity_owner_id, assistant or {"name": "Assistant ORIA"}, request_uuid)
+
+    return {
+        "success": True,
+        "request": request_row,
+        "workflow": workflow,
+        "visitor_email_queued": email_queued,
+    }
+
+
+def list_visitor_request_workflows(
+    assistant: dict[str, Any], conversation_id: str, visitor_token: str,
+) -> list[dict[str, Any]]:
+    conversation = _visitor_conversation(str(assistant["id"]), conversation_id, visitor_token)
+    owner_id = str(conversation["owner_user_id"])
+    _expire_due_requests(owner_id)
+    requests = _rows(
+        supabase.table("oria_assistant_requests")
+        .select("id,assistant_id,conversation_id,request_type,summary,created_at")
+        .eq("assistant_id", str(assistant["id"]))
+        .eq("conversation_id", conversation_id)
+        .eq("owner_user_id", owner_id)
+        .order("created_at", desc=True).limit(50).execute().data
+    )
+    ids = [str(row["id"]) for row in requests]
+    workflow_map: dict[str, dict[str, Any]] = {}
+    if ids:
+        try:
+            workflow_rows = _rows(
+                supabase.table("oria_commerce_assistant_request_workflows")
+                .select("request_id,workflow_status,owner_message,rejection_reason,payment_amount,currency,payment_instructions,payment_due_at,accepted_at,payment_method,payment_reference,payment_submitted_at,payment_confirmed_at,created_at,updated_at")
+                .in_("request_id", ids).execute().data
+            )
+            workflow_map = {str(row["request_id"]): row for row in workflow_rows}
+        except Exception as exc:
+            logger.exception("ORIA visitor request workflow projection failed")
+            raise HTTPException(503, "Le suivi de votre demande est momentanément indisponible.") from exc
+    result: list[dict[str, Any]] = []
+    for row in requests:
+        workflow = workflow_map.get(str(row["id"]))
+        if not workflow:
+            continue
+        # Only return information that is needed to follow the request and pay.
+        result.append({
+            "id": row["id"],
+            "request_type": row.get("request_type"),
+            "summary": row.get("summary"),
+            "created_at": row.get("created_at"),
+            "workflow": workflow,
+        })
+    return result
+
+
+def submit_visitor_request_payment(
+    assistant: dict[str, Any], conversation_id: str, visitor_token: str,
+    request_id: str, payload: dict[str, Any],
+) -> dict[str, Any]:
+    conversation = _visitor_conversation(str(assistant["id"]), conversation_id, visitor_token)
+    request_uuid = _uuid(request_id, "demande")
+    method = str(payload.get("payment_method") or "").strip()
+    reference = str(payload.get("payment_reference") or "").strip()
+    payer_name = str(payload.get("payer_name") or "").strip()
+    payer_phone = str(payload.get("payer_phone") or "").strip()
+    if method not in {"airtel_money", "moov_money", "cash", "bank_transfer", "other"}:
+        raise HTTPException(422, "Moyen de paiement invalide.")
+    if not 1 <= len(reference) <= 160 or not 2 <= len(payer_name) <= 160 or not 7 <= len(re.sub(r"\D", "", payer_phone)) <= 15:
+        raise HTTPException(422, "Vérifie la référence du transfert, le nom du payeur et son numéro.")
+    _expire_due_requests(str(conversation["owner_user_id"]), request_uuid)
+    try:
+        response = supabase.rpc("oria_commerce_assistant_request_visitor_payment_v1", {
+            "p_assistant_id": str(assistant["id"]),
+            "p_conversation_id": conversation_id,
+            "p_visitor_token_sha256": hashlib.sha256(visitor_token.encode("utf-8")).hexdigest(),
+            "p_request_id": request_uuid,
+            "p_payment_method": method,
+            "p_payment_reference": reference,
+            "p_payer_name": payer_name,
+            "p_payer_phone": payer_phone,
+        }).execute()
+        result = getattr(response, "data", None)
+        if isinstance(result, list) and len(result) == 1:
+            result = result[0]
+        if not isinstance(result, dict) or result.get("success") is not True:
+            raise RuntimeError("assistant_request_payment_declaration_invalid")
+    except Exception as exc:
+        cause = str(exc).lower()
+        if "55000" in cause:
+            raise HTTPException(409, "La demande n'accepte plus de déclaration de paiement. Vérifie son statut.") from exc
+        if "42501" in cause:
+            raise HTTPException(403, "Cette demande n'appartient pas à cette conversation.") from exc
+        if "22023" in cause:
+            raise HTTPException(422, "Les informations de paiement sont invalides.") from exc
+        logger.exception("ORIA visitor payment declaration failed")
+        raise HTTPException(503, "Impossible d'enregistrer la déclaration de paiement.") from exc
+
+    request_row = _first(
+        supabase.table("oria_assistant_requests").select("id,owner_user_id,customer_email,customer_name,assistant_id")
+        .eq("id", request_uuid).eq("conversation_id", conversation_id).limit(1).execute().data
+    )
+    if request_row:
+        _queue_request_push(str(request_row["owner_user_id"]), assistant, request_uuid)
+    message = "Ta déclaration de paiement est enregistrée. Le propriétaire doit maintenant vérifier le transfert réel avant que le paiement soit confirmé."
+    _append_public_system_message(str(conversation["owner_user_id"]), conversation_id, message)
+    return {
+        "success": True,
+        "already_submitted": bool(result.get("already_submitted")),
+        "workflow": result.get("workflow"),
+        "message": message,
+    }
+
+
+def cancel_visitor_request_workflow(
+    assistant: dict[str, Any], conversation_id: str, visitor_token: str, request_id: str,
+) -> dict[str, Any]:
+    conversation = _visitor_conversation(str(assistant["id"]), conversation_id, visitor_token)
+    request_uuid = _uuid(request_id, "demande")
+    try:
+        response = supabase.rpc("oria_commerce_assistant_request_visitor_cancel_v1", {
+            "p_assistant_id": str(assistant["id"]),
+            "p_conversation_id": conversation_id,
+            "p_visitor_token_sha256": hashlib.sha256(visitor_token.encode("utf-8")).hexdigest(),
+            "p_request_id": request_uuid,
+        }).execute()
+        result = getattr(response, "data", None)
+        if isinstance(result, list) and len(result) == 1:
+            result = result[0]
+        if not isinstance(result, dict) or result.get("success") is not True:
+            raise RuntimeError("assistant_request_cancel_invalid")
+    except Exception as exc:
+        cause = str(exc).lower()
+        if "55000" in cause:
+            raise HTTPException(409, "Cette demande ne peut plus être annulée à ce stade.") from exc
+        if "42501" in cause:
+            raise HTTPException(403, "Cette demande n'appartient pas à cette conversation.") from exc
+        logger.exception("ORIA visitor request cancellation failed")
+        raise HTTPException(503, "Impossible d'annuler la demande pour le moment.") from exc
+    message = "Ta demande a été annulée. Aucun paiement ne doit être effectué pour cette demande."
+    _append_public_system_message(str(conversation["owner_user_id"]), conversation_id, message)
+    return {"success": True, "message": message, "workflow": result.get("workflow")}
 
 def _assert_after_school_party_request(owner_user_id: str, request_row: dict[str, Any]) -> None:
     """Keep this event-only workflow away from other ORIA Assistant customers."""
@@ -546,6 +903,13 @@ def get_owner_request(owner_user_id: str, request_id: str) -> dict[str, Any]:
     row["assistant_name"] = str((assistant or {}).get("name") or row.get("assistant_name") or "Assistant ORIA")
     row["messages"] = messages
     row["email_delivery"] = email
+    _expire_due_requests(owner_user_id, request_uuid)
+    row["workflow"] = _attach_workflows([row])[0].get("workflow")
+    row["workflow_events"] = _rows(
+        supabase.table("oria_commerce_assistant_request_events")
+        .select("id,actor_type,event_type,previous_status,new_status,message,details,created_at")
+        .eq("request_id", request_uuid).order("created_at", desc=False).limit(100).execute().data
+    )
     return row
 
 

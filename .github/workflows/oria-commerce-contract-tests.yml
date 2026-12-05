@@ -1,4 +1,4 @@
-name: ORIA Commerce C1-C2 contract tests
+name: ORIA Activité — contrats, catalogue et demandes Assistant
 
 on:
   push:
@@ -44,6 +44,10 @@ jobs:
         working-directory: Backend
         run: python -m unittest discover -s tests -p "test_oria_commerce_c*.py" -v
 
+      - name: Run ORIA catalog validation tests
+        working-directory: Backend
+        run: python -m unittest discover -s tests -p "test_oria_commerce_catalog.py" -v
+
       - name: Run Assistant Commerce and private PDF offline tests
         working-directory: Backend
         run: python -m unittest discover -s tests -p "test_oria_commerce_assistant_*.py" -v
@@ -62,7 +66,7 @@ jobs:
 
       - name: Compile Commerce, Assistant and WhatsApp modules
         working-directory: Backend
-        run: python -m py_compile app/route/oria_commerce.py app/route/oria_commerce_customers.py app/route/oria_assistant.py app/route/oria_commerce_ticketing.py app/services/oria_commerce_service.py app/services/oria_commerce_customers_service.py app/services/oria_commerce_assistant_documents_service.py app/services/oria_commerce_ticketing_service.py app/services/oria_commerce_ticket_pdf.py app/services/oria_assistant_service.py app/services/oria_assistant_customer_service.py app/services/oria_assistant_identity_service.py app/services/oria_assistant_email_worker.py app/services/oria_assistant_banner_service.py app/services/oria_assistant_requests_service.py app/route/oria_whatsapp.py app/services/oria_whatsapp_cloud_service.py
+        run: python -m py_compile app/route/oria_commerce.py app/route/oria_commerce_customers.py app/route/oria_commerce_catalog.py app/route/oria_assistant.py app/route/oria_commerce_ticketing.py app/services/oria_commerce_service.py app/services/oria_commerce_customers_service.py app/services/oria_commerce_catalog_service.py app/services/oria_commerce_assistant_documents_service.py app/services/oria_commerce_ticketing_service.py app/services/oria_commerce_ticket_pdf.py app/services/oria_assistant_service.py app/services/oria_assistant_customer_service.py app/services/oria_assistant_identity_service.py app/services/oria_assistant_email_worker.py app/services/oria_assistant_banner_service.py app/services/oria_assistant_requests_service.py app/route/oria_whatsapp.py app/services/oria_whatsapp_cloud_service.py
 
       - name: Compile opt-in Supabase integration test
         working-directory: Backend
@@ -93,13 +97,13 @@ jobs:
         run: npm ci
 
       - name: Lint changed Commerce and public shop pages
-        run: npx eslint app/commerce/page.tsx app/commerce/demandes/page.tsx app/assistant/page.tsx app/assistant/inbox/page.tsx "app/a/[slug]/page.tsx"
+        run: npx eslint app/commerce/page.tsx app/commerce/catalogue/page.tsx app/commerce/demandes/page.tsx app/assistant/page.tsx app/assistant/inbox/page.tsx "app/a/[slug]/page.tsx"
 
       - name: Build frontend
         run: npm run build
 
   commerce-sql-migrations:
-    name: Validate Oria Commerce and Assistant C1-C12 migrations on isolated PostgreSQL
+    name: Validate ORIA Commerce C1-C13 and phases 6–7 on isolated PostgreSQL
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -300,3 +304,13 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_commerce_c13_activity_crm_smoke_test.sql
+
+      - name: Apply ORIA Activity Assistant request workflow and public catalog phases 6–7
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_commerce_phases_6_7.sql
+
+      - name: Run ORIA Activity phases 6–7 workflow and catalog smoke tests
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_commerce_phases_6_7_smoke_test.sql

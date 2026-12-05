@@ -2,15 +2,31 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { Bot, LoaderCircle, Mail, RefreshCw, Search, UserRound } from "lucide-react";
+import { Bot, Check, Clock3, CreditCard, LoaderCircle, Mail, RefreshCw, Search, UserRound, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
 
-type Business = { id: string; name: string; currency: string };
+type Business = { id: string; name: string; currency: string; member_role?: "owner" | "admin" | "operator" | "reader" };
 type AssistantOption = { id: string; name: string; commerce_business_id?: string | null };
 const PAGE_SIZE = 25;
-type RequestStatus = "new" | "in_progress" | "treated" | "cancelled";
+type WorkflowStatus = "new" | "in_verification" | "information_requested" | "accepted" | "payment_pending" | "paid" | "rejected" | "expired" | "cancelled";
+type RequestWorkflow = {
+  workflow_status: WorkflowStatus;
+  owner_message?: string | null;
+  rejection_reason?: string | null;
+  payment_amount?: number | null;
+  currency?: string | null;
+  payment_instructions?: string | null;
+  payment_due_at?: string | null;
+  payment_method?: string | null;
+  payment_reference?: string | null;
+  payer_name?: string | null;
+  payer_phone?: string | null;
+  payment_submitted_at?: string | null;
+  payment_confirmed_at?: string | null;
+  payment_confirmed_by_user_id?: string | null;
+};
 type RequestRow = {
   id: string;
   assistant_id: string;
@@ -24,7 +40,9 @@ type RequestRow = {
   access_code?: string | null;
   access_validated_at?: string | null;
   email_delivery?: { status: string; attempt_count: number; sent_at?: string | null; last_error?: string | null } | null;
-  status: RequestStatus;
+  status: string;
+  workflow?: RequestWorkflow;
+  workflow_events?: Array<{ id: string; actor_type: string; event_type: string; previous_status?: string | null; new_status: string; message?: string | null; created_at: string }>;
   merchant_validated_at?: string | null;
   merchant_validated_by_user_id?: string | null;
   assistant_name?: string;
@@ -34,12 +52,21 @@ type RequestRow = {
   messages?: Array<{ id: string; role: string; content: string; created_at?: string }>;
 };
 
-const STATUS_LABELS: Record<RequestStatus, string> = {
+const WORKFLOW_LABELS: Record<WorkflowStatus, string> = {
   new: "Nouvelle",
-  in_progress: "En cours",
-  treated: "Traitée",
+  in_verification: "En vérification",
+  information_requested: "Informations demandées",
+  accepted: "Acceptée · paiement attendu",
+  payment_pending: "Paiement déclaré · à vérifier",
+  paid: "Payée · encaissement confirmé",
+  rejected: "Refusée",
+  expired: "Expirée",
   cancelled: "Annulée",
 };
+
+function workflowLabel(value?: string) {
+  return value && value in WORKFLOW_LABELS ? WORKFLOW_LABELS[value as WorkflowStatus] : "En attente de mise à jour";
+}
 
 function emailLabel(status?: string): string {
   if (status === "sent") return "E-mail envoyé";
@@ -72,6 +99,13 @@ export default function CommerceAssistantRequestsPage() {
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [workflowAction, setWorkflowAction] = useState<"information_requested" | "accepted" | "rejected" | "">("");
+  const [workflowMessage, setWorkflowMessage] = useState("");
+  const [rejectionReason, setRejectionReason] = useState("");
+  const [paymentAmount, setPaymentAmount] = useState("");
+  const [paymentCurrency, setPaymentCurrency] = useState("XAF");
+  const [paymentInstructions, setPaymentInstructions] = useState("");
+  const [paymentDueLocal, setPaymentDueLocal] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [documentType, setDocumentType] = useState<"ticket" | "receipt" | "other">("ticket");
@@ -80,6 +114,9 @@ export default function CommerceAssistantRequestsPage() {
   const [accessCodeInput, setAccessCodeInput] = useState("");
   const [savingAccessCode, setSavingAccessCode] = useState(false);
   const [validatingEntry, setValidatingEntry] = useState(false);
+  const selectedBusiness = businesses.find(item => item.id === businessId) || null;
+  const canManageRequests = ["owner", "admin", "operator"].includes(selectedBusiness?.member_role || "");
+
 
   const api = useCallback(async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
     const { data: { session } } = await supabase.auth.getSession();
@@ -175,6 +212,7 @@ export default function CommerceAssistantRequestsPage() {
       setAccessCodeInput(String(payload.request.access_code || ""));
       setDocumentTitle(`${row.request_type || "Document"} - ${row.customer_name}`.slice(0, 160));
       setDocumentFile(null);
+      setWorkflowAction("");
       setNotice("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossible de charger le détail.");
@@ -183,27 +221,63 @@ export default function CommerceAssistantRequestsPage() {
     }
   };
 
-  const updateStatus = async (status: RequestStatus) => {
-    if (!selected || saving) return;
+  const updateWorkflow = async (action: WorkflowStatus) => {
+    if (!canManageRequests || !selected || saving) return;
     setSaving(true);
     setError("");
     setNotice("");
     try {
-      const payload = await api<{ request: RequestRow }>(`/assistant/requests/${encodeURIComponent(selected.id)}`, {
-        method: "PATCH",
-        body: JSON.stringify({ status }),
-      });
-      setSelected(current => current ? { ...current, ...payload.request } : current);
+      const body: Record<string, unknown> = { action };
+      if (action === "information_requested") {
+        if (workflowMessage.trim().length < 2) throw new Error("Indique les informations à demander au client.");
+        body.message = workflowMessage.trim();
+      }
+      if (action === "rejected") {
+        if (rejectionReason.trim().length < 2) throw new Error("Indique le motif du refus.");
+        body.rejection_reason = rejectionReason.trim();
+      }
+      if (action === "accepted") {
+        if (paymentInstructions.trim().length < 2) throw new Error("Les instructions de paiement sont obligatoires.");
+        body.payment_amount = paymentAmount.trim() ? Number(paymentAmount) : null;
+        body.currency = paymentCurrency.trim().toUpperCase() || "XAF";
+        body.payment_instructions = paymentInstructions.trim();
+        body.payment_due_at = paymentDueLocal ? new Date(paymentDueLocal).toISOString() : null;
+      }
+      if (action === "paid") body.confirm_payment = true;
+
+      const payload = await api<{ workflow: RequestWorkflow; visitor_email_queued?: boolean }>(
+        `/assistant/requests/${encodeURIComponent(selected.id)}/workflow`,
+        { method: "PATCH", body: JSON.stringify(body) },
+      );
+      setSelected(current => current ? { ...current, workflow: payload.workflow } : current);
+      setRows(current => current.map(row => row.id === selected.id ? { ...row, workflow: payload.workflow } : row));
+      setWorkflowAction("");
+      setWorkflowMessage("");
+      setRejectionReason("");
+      setPaymentInstructions("");
+      setPaymentDueLocal("");
+      setPaymentAmount("");
+      setNotice(action === "paid"
+        ? "Encaissement confirmé. La demande est maintenant marquée comme payée."
+        : action === "accepted"
+          ? (payload.visitor_email_queued ? "Demande acceptée. La notification et les instructions de paiement ont été mises en file e-mail." : "Demande acceptée. Aucune notification e-mail n'a pu être mise en file ; vérifie l'adresse du client.")
+          : action === "rejected"
+            ? "Demande refusée. Le client est notifié dans sa conversation."
+            : action === "information_requested"
+              ? "Demande d'informations transmise au client."
+              : "La demande est maintenant en vérification.");
       await loadRequests();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Impossible de modifier le statut.");
+      setError(err instanceof Error ? err.message : "Impossible de mettre à jour le traitement commercial.");
     } finally {
       setSaving(false);
     }
   };
 
+
+
   const saveAccessCode = async () => {
-    if (!selected || savingAccessCode || selected.access_validated_at) return;
+    if (!canManageRequests || !selected || savingAccessCode || selected.access_validated_at) return;
     setSavingAccessCode(true);
     setError("");
     try {
@@ -224,7 +298,7 @@ export default function CommerceAssistantRequestsPage() {
   };
 
   const validateEntry = async () => {
-    if (!selected?.access_code || selected.access_validated_at || validatingEntry) return;
+    if (!canManageRequests || !selected?.access_code || selected.access_validated_at || validatingEntry) return;
     setValidatingEntry(true);
     setError("");
     try {
@@ -241,7 +315,7 @@ export default function CommerceAssistantRequestsPage() {
   };
 
   const validateRequest = async () => {
-    if (!selected || !businessId || saving) return;
+    if (!canManageRequests || !selected || !businessId || saving) return;
     setSaving(true);
     setError("");
     setNotice("");
@@ -266,7 +340,7 @@ export default function CommerceAssistantRequestsPage() {
 
   const publishDocument = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!selected || !businessId || !selected.merchant_validated_at || !documentFile || saving) return;
+    if (!canManageRequests || !selected || !businessId || !selected.merchant_validated_at || !documentFile || saving) return;
     setSaving(true);
     setError("");
     setNotice("");
@@ -302,6 +376,7 @@ export default function CommerceAssistantRequestsPage() {
             <button type="button" onClick={() => void loadRequests()} disabled={loading} className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary disabled:opacity-50">
               {loading ? <LoaderCircle size={14} className="animate-spin" /> : <RefreshCw size={14} />} Actualiser
             </button>
+            <Link href="/commerce/catalogue" className="hidden rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary sm:inline-flex">Catalogue</Link>
             <Link href="/assistant" className="hidden rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary sm:inline-flex">Configuration Assistant</Link>
           </div>
         </div>
@@ -311,7 +386,7 @@ export default function CommerceAssistantRequestsPage() {
         {notice && <p role="status" className="mb-5 rounded-xl border border-border bg-surface-secondary px-4 py-3 text-sm">{notice}</p>}
         <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted">ORIA Commerce · Source unique des demandes</p>
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted">ORIA Activité · Demandes de l'Assistant</p>
             <h1 className="mt-2 text-2xl font-semibold tracking-tight">Demandes reçues par l&apos;assistant</h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">Cette vue affiche les demandes déjà enregistrées par ORIA Assistant et reliées à vos fiches clients Commerce. Elle ne crée pas de copie supplémentaire.</p>
           </div>
@@ -331,8 +406,13 @@ export default function CommerceAssistantRequestsPage() {
               <option value="pending">À traiter · nouvelles et en cours</option>
               <option value="all">Toutes les demandes</option>
               <option value="new">Nouvelles</option>
-              <option value="in_progress">En cours</option>
-              <option value="treated">Traitées</option>
+              <option value="in_verification">En vérification</option>
+              <option value="information_requested">Informations demandées</option>
+              <option value="accepted">Acceptées · paiement attendu</option>
+              <option value="payment_pending">Paiement déclaré · à vérifier</option>
+              <option value="paid">Payées</option>
+              <option value="rejected">Refusées</option>
+              <option value="expired">Expirées</option>
               <option value="cancelled">Annulées</option>
             </select>
           </label>
@@ -367,7 +447,7 @@ export default function CommerceAssistantRequestsPage() {
                     <button key={row.id} type="button" onClick={() => void openDetail(row)} className={`block w-full border-b border-border p-4 text-left last:border-b-0 hover:bg-surface-secondary ${selected?.id === row.id ? "bg-surface-secondary" : ""}`}>
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0"><p className="truncate text-sm font-semibold">{row.customer_name}</p><p className="mt-1 truncate text-xs text-muted">{row.request_type}</p></div>
-                        <span className="shrink-0 rounded-full border border-border px-2 py-1 text-[10px] font-medium">{STATUS_LABELS[row.status] || row.status}</span>
+                        <span className="shrink-0 rounded-full border border-border px-2 py-1 text-[10px] font-medium">{workflowLabel(row.workflow?.workflow_status || row.status)}</span>
                       </div>
                       <p className="mt-2 line-clamp-2 text-xs leading-5 text-muted">{row.summary}</p>
                       {row.access_code && <p className="mt-2 text-xs font-semibold tracking-wide text-foreground">Code : {row.access_code}{row.access_validated_at ? " · Entrée validée" : " · Non utilisé"}</p>}
@@ -392,13 +472,78 @@ export default function CommerceAssistantRequestsPage() {
                 : <div className="p-5 sm:p-6">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div><p className="text-xs font-semibold uppercase tracking-[0.15em] text-muted">{selected.assistant_name || "Assistant ORIA"}</p><h2 className="mt-1 text-xl font-semibold">{selected.request_type}</h2><p className="mt-1 text-xs text-muted">Reçue le {dateLabel(selected.created_at)}</p></div>
-                    <label className="grid gap-1 text-xs font-medium text-muted">Statut
-                      <select disabled={saving} value={selected.status} onChange={event => void updateStatus(event.target.value as RequestStatus)} className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground">
-                        <option value="new">Nouvelle</option><option value="in_progress">En cours</option><option value="treated">Traitée</option><option value="cancelled">Annulée</option>
-                      </select>
-                    </label>
+                    <span className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-xs font-semibold">
+                      <Clock3 size={14} /> {workflowLabel(selected.workflow?.workflow_status || selected.status)}
+                    </span>
                   </div>
 
+
+                  <section className="mt-5 rounded-xl border border-border p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <h3 className="text-sm font-semibold">Traitement commercial</h3>
+                        <p className="mt-1 text-xs leading-5 text-muted">Une demande n&apos;est pas un paiement. Seul un transfert effectivement vérifié peut être confirmé comme encaissé.</p>
+                      </div>
+                      <span className="rounded-full border border-border px-3 py-1.5 text-[10px] font-semibold">{workflowLabel(selected.workflow?.workflow_status || "new")}</span>
+                    </div>
+                    {selected.workflow?.workflow_status === "accepted" && (
+                      <div className="mt-3 rounded-xl bg-surface-secondary p-3 text-xs leading-5">
+                        <p className="font-semibold">Instructions transmises au client</p>
+                        {selected.workflow.payment_amount !== null && selected.workflow.payment_amount !== undefined && <p className="mt-1">Montant : {new Intl.NumberFormat("fr-GA").format(Number(selected.workflow.payment_amount))} {selected.workflow.currency || "XAF"}</p>}
+                        {selected.workflow.payment_due_at && <p>Date limite : {dateLabel(selected.workflow.payment_due_at)}</p>}
+                        <p className="mt-2 whitespace-pre-wrap">{selected.workflow.payment_instructions}</p>
+                      </div>
+                    )}
+                    {selected.workflow?.workflow_status === "payment_pending" && (
+                      <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">
+                        <p className="font-semibold">Déclaration de paiement reçue · vérification nécessaire</p>
+                        <p className="mt-1">Payeur : {selected.workflow.payer_name || "Non précisé"} · {selected.workflow.payer_phone || "Numéro absent"}</p>
+                        <p>Référence : {selected.workflow.payment_reference || "Non précisée"}</p>
+                        <p>Moyen : {selected.workflow.payment_method || "Non précisé"}</p>
+                        <p className="mt-1">Déclaré le : {dateLabel(selected.workflow.payment_submitted_at)}</p>
+                        {canManageRequests && <button type="button" onClick={() => void updateWorkflow("paid")} disabled={saving} className="mt-3 inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-50">
+                          {saving ? <LoaderCircle size={13} className="animate-spin" /> : <CreditCard size={13} />} Confirmer l&apos;encaissement après vérification
+                        </button>
+                        <p className="mt-2 text-[10px]">Ne confirme ce paiement qu&apos;après avoir vérifié le transfert réel sur ton compte Mobile Money ou bancaire.</p>
+                      </div>
+                    )}
+                    {selected.workflow?.workflow_status === "paid" && (
+                      <p className="mt-3 rounded-xl bg-surface-secondary p-3 text-xs leading-5">
+                        <Check size={14} className="mr-1 inline" /> Encaissement confirmé le {dateLabel(selected.workflow.payment_confirmed_at)}.
+                      </p>
+                    )}
+                    {selected.workflow?.workflow_status === "rejected" && selected.workflow.rejection_reason && (
+                      <p className="mt-3 rounded-xl bg-surface-secondary p-3 text-xs leading-5">Motif du refus : {selected.workflow.rejection_reason}</p>
+                    )}
+                    {selected.workflow?.workflow_status === "expired" && <p className="mt-3 rounded-xl bg-surface-secondary p-3 text-xs">Le délai de paiement est dépassé.</p>}
+                    {canManageRequests && selected.workflow?.workflow_status !== "paid" && selected.workflow?.workflow_status !== "rejected" && selected.workflow?.workflow_status !== "expired" && selected.workflow?.workflow_status !== "cancelled" && selected.workflow?.workflow_status !== "payment_pending" && (
+                      <div className="mt-4 flex flex-wrap gap-2">
+                        {selected.workflow?.workflow_status !== "in_verification" && <button type="button" onClick={() => void updateWorkflow("in_verification")} disabled={saving} className="rounded-xl border border-border px-3 py-2.5 text-xs font-semibold disabled:opacity-40">Commencer la vérification</button>}
+                        <button type="button" onClick={() => setWorkflowAction("information_requested")} disabled={saving} className="rounded-xl border border-border px-3 py-2.5 text-xs font-semibold disabled:opacity-40">Demander des précisions</button>
+                        <button type="button" onClick={() => setWorkflowAction("accepted")} disabled={saving} className="rounded-xl bg-foreground px-3 py-2.5 text-xs font-semibold text-background disabled:opacity-40">Accepter la demande</button>
+                        <button type="button" onClick={() => setWorkflowAction("rejected")} disabled={saving} className="rounded-xl border border-border px-3 py-2.5 text-xs font-semibold disabled:opacity-40">Refuser</button>
+                      </div>
+                    )}
+                    {workflowAction && (
+                      <form onSubmit={event => { event.preventDefault(); void updateWorkflow(workflowAction); }} className="mt-4 grid gap-3 rounded-xl bg-surface-secondary p-3">
+                        {workflowAction === "information_requested" && <label className="grid gap-1.5 text-xs font-semibold">Informations à demander au client<textarea required minLength={2} maxLength={2000} value={workflowMessage} onChange={event => setWorkflowMessage(event.target.value)} rows={3} className="rounded-lg border border-border bg-background px-3 py-2 text-sm font-normal" placeholder="Précise les éléments qu'il faut compléter…" /></label>}
+                        {workflowAction === "rejected" && <label className="grid gap-1.5 text-xs font-semibold">Motif du refus<textarea required minLength={2} maxLength={1200} value={rejectionReason} onChange={event => setRejectionReason(event.target.value)} rows={3} className="rounded-lg border border-border bg-background px-3 py-2 text-sm font-normal" placeholder="Explique au client pourquoi la demande est refusée…" /></label>}
+                        {workflowAction === "accepted" && <>
+                          <p className="text-xs font-semibold">Acceptation et instructions de paiement</p>
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            <label className="grid gap-1 text-xs font-medium">Montant à régler (facultatif)<input type="number" min="0" step="1" value={paymentAmount} onChange={event => setPaymentAmount(event.target.value)} className="rounded-lg border border-border bg-background px-3 py-2 text-sm font-normal" placeholder="Ex. 120000" /></label>
+                            <label className="grid gap-1 text-xs font-medium">Devise<input maxLength={3} minLength={3} value={paymentCurrency} onChange={event => setPaymentCurrency(event.target.value.toUpperCase())} className="rounded-lg border border-border bg-background px-3 py-2 text-sm font-normal" /></label>
+                          </div>
+                          <label className="grid gap-1.5 text-xs font-medium">Instructions de paiement<textarea required minLength={2} maxLength={3000} value={paymentInstructions} onChange={event => setPaymentInstructions(event.target.value)} rows={3} className="rounded-lg border border-border bg-background px-3 py-2 text-sm font-normal" placeholder="Ex. Airtel Money : +241… / Moov Money : +241… / référence…" /></label>
+                          <label className="grid gap-1.5 text-xs font-medium">Date limite de paiement (facultatif)<input type="datetime-local" value={paymentDueLocal} onChange={event => setPaymentDueLocal(event.target.value)} className="rounded-lg border border-border bg-background px-3 py-2 text-sm font-normal" /></label>
+                        </>}
+                        <div className="flex justify-end gap-2">
+                          <button type="button" onClick={() => setWorkflowAction("")} disabled={saving} className="rounded-lg border border-border px-3 py-2 text-xs font-semibold">Annuler</button>
+                          <button type="submit" disabled={saving} className="rounded-lg bg-foreground px-4 py-2 text-xs font-semibold text-background disabled:opacity-50">{saving ? "Enregistrement…" : "Confirmer"}</button>
+                        </div>
+                      </form>
+                    )}
+                  </section>
 
                   {selected.assistant_name?.toLocaleLowerCase("fr").includes("after school party") && <section className="mt-5 rounded-xl border border-border p-4">
                     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -445,11 +590,13 @@ export default function CommerceAssistantRequestsPage() {
                   <div className="mt-4 rounded-xl border border-border p-4"><p className="text-xs font-semibold">Résumé</p><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-muted">{selected.summary}</p></div>
                   {selected.customer_details && Object.keys(selected.customer_details).length > 0 && <div className="mt-4 rounded-xl border border-border p-4"><p className="text-xs font-semibold">Informations complémentaires</p><dl className="mt-3 grid gap-3 sm:grid-cols-2">{Object.entries(selected.customer_details).map(([key, value]) => <div key={key}><dt className="text-[11px] text-muted">{key}</dt><dd className="mt-0.5 whitespace-pre-wrap text-sm font-medium">{String(value)}</dd></div>)}</dl></div>}
                   <div className="mt-5 rounded-xl border border-border bg-surface-secondary p-4">
-                    {!selected.merchant_validated_at ? (
+                    {!canManageRequests ? (
+                      <p className="text-xs text-muted">Accès en lecture seule pour ton rôle sur cette activité.</p>
+                    ) : !selected.merchant_validated_at ? (
                       <>
-                        <p className="text-sm font-semibold">Validation manuelle obligatoire</p>
-                        <p className="mt-1 text-xs leading-5 text-muted">Le ticket ou le reçu ne sera pas livré automatiquement. Vérifie d’abord la demande et, si nécessaire, le paiement. La publication du PDF sera activée uniquement après ta validation.</p>
-                        <button type="button" onClick={() => void validateRequest()} disabled={saving || selected.status === "cancelled"} className="mt-3 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-50">{saving ? "Validation…" : "J’ai vérifié : valider manuellement"}</button>
+                        <p className="text-sm font-semibold">Publication des documents</p>
+                        <p className="mt-1 text-xs leading-5 text-muted">Cette validation autorise uniquement la publication d'un PDF dans la conversation. Elle ne vaut ni acceptation commerciale ni confirmation d'encaissement ; ces décisions se gèrent séparément ci-dessus.</p>
+                        <button type="button" onClick={() => void validateRequest()} disabled={saving || selected.workflow?.workflow_status === "cancelled" || selected.workflow?.workflow_status === "rejected" || selected.workflow?.workflow_status === "expired"} className="mt-3 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-50">{saving ? "Validation…" : "J’ai vérifié : valider manuellement"}</button>
                       </>
                     ) : (
                       <>
@@ -474,7 +621,7 @@ export default function CommerceAssistantRequestsPage() {
                     )}
                   </div>
                   <div className="mt-5"><h3 className="text-sm font-semibold">Historique de la conversation</h3><div className="mt-3 max-h-[360px] space-y-3 overflow-y-auto rounded-xl border border-border bg-background p-3">{(selected.messages || []).length === 0 ? <p className="p-3 text-xs text-muted">Aucun message disponible.</p> : selected.messages?.map(message => <div key={message.id} className={`max-w-[92%] rounded-xl p-3 text-xs leading-5 ${message.role === "user" ? "ml-auto bg-foreground text-background" : "bg-surface-secondary text-foreground"}`}><p className="mb-1 text-[10px] font-semibold opacity-60">{message.role === "user" ? "Client" : selected.assistant_name}</p><p className="whitespace-pre-wrap">{message.content}</p></div>)}</div></div>
-                  <p className="mt-4 text-[11px] leading-5 text-muted">La notification de demande existante est conservée. Les statuts visibles ici sont les mêmes que dans l’espace Assistant.</p>
+                  <p className="mt-4 text-[11px] leading-5 text-muted">La demande, la décision commerciale et le paiement sont suivis séparément. Un paiement déclaré par le client reste en attente jusqu'à sa vérification réelle par le propriétaire.</p>
                 </div>}
             </section>
           </div>

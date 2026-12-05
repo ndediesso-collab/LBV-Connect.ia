@@ -21,6 +21,7 @@ from app.services.oria_assistant_banner_service import (
     OriaAssistantBannerService,
 )
 from app.services.oria_commerce_service import CommerceError
+from app.services.oria_commerce_catalog_service import OriaCommerceCatalogService
 from app.services.oria_commerce_ticketing_service import OriaCommerceTicketingService
 from app.services.oria_commerce_assistant_documents_service import (
     AssistantDocumentError,
@@ -69,6 +70,10 @@ from app.services.oria_assistant_requests_service import (
     update_owner_request_status,
     assign_owner_request_access_code,
     validate_owner_request_entry,
+    update_owner_request_workflow,
+    list_visitor_request_workflows,
+    submit_visitor_request_payment,
+    cancel_visitor_request_workflow,
 )
 from app.services.oria_assistant_sales_service import (
     create_owner_commercial_sale,
@@ -88,6 +93,7 @@ logger = logging.getLogger("oria_assistant.public")
 assistant_documents_service = OriaCommerceAssistantDocumentsService(supabase)
 assistant_ticketing_service = OriaCommerceTicketingService(supabase)
 assistant_banner_service = OriaAssistantBannerService(supabase)
+assistant_catalog_service = OriaCommerceCatalogService(supabase)
 
 
 def _assistant_ticketing_run(call, *args, **kwargs):
@@ -205,6 +211,26 @@ class AssistantRequestAccessCodePayload(BaseModel):
 class AssistantRequestStatusPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
     status: str = Field(min_length=3, max_length=20)
+
+
+class AssistantRequestWorkflowPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["in_verification", "information_requested", "accepted", "rejected", "paid"]
+    message: str | None = Field(default=None, max_length=2000)
+    rejection_reason: str | None = Field(default=None, max_length=1200)
+    payment_amount: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=0)
+    currency: str | None = Field(default=None, min_length=3, max_length=3, pattern=r"^[A-Za-z]{3}$")
+    payment_instructions: str | None = Field(default=None, max_length=3000)
+    payment_due_at: str | None = Field(default=None, max_length=50)
+    confirm_payment: bool = False
+
+
+class VisitorRequestPaymentPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    payment_method: Literal["airtel_money", "moov_money", "cash", "bank_transfer", "other"]
+    payment_reference: str = Field(min_length=1, max_length=160)
+    payer_name: str = Field(min_length=2, max_length=160)
+    payer_phone: str = Field(min_length=7, max_length=40)
 
 
 # ORIA_COMMERCIAL_CHANTIER1: payloads pour le suivi des ventes
@@ -453,6 +479,17 @@ def owner_get_assistant_request(request_id: UUID, owner_user_id: str = Depends(_
     return {"success": True, "request": get_owner_request(owner_user_id, str(request_id))}
 
 
+@router.patch("/requests/{request_id}/workflow")
+def owner_update_assistant_request_workflow(
+    request_id: UUID,
+    payload: AssistantRequestWorkflowPayload,
+    owner_user_id: str = Depends(_owner_headers),
+):
+    return update_owner_request_workflow(
+        owner_user_id, str(request_id), payload.model_dump(mode="json"),
+    )
+
+
 @router.patch("/requests/{request_id}/access-code")
 def owner_assign_assistant_request_access_code(
     request_id: UUID,
@@ -580,7 +617,10 @@ def public_assistant_info(slug: str):
     assistant = get_public_assistant(slug)
     ticketing_events = []
     ticketing_enabled = False
+    catalog_enabled = False
     owner_user_id = str(assistant.get("owner_user_id") or "")
+    if assistant.get("commerce_business_id") and owner_user_id:
+        catalog_enabled = True
     if assistant.get("commerce_business_id") and owner_user_id and assistant_ticketing_pack_eligible(owner_user_id):
         try:
             ticketing_events = _assistant_ticketing_run(
@@ -598,6 +638,7 @@ def public_assistant_info(slug: str):
             "welcome_message": assistant.get("welcome_message") or "Bonjour ! Comment puis-je vous aider ?",
             "slug": assistant["slug"],
             "ticketing_enabled": ticketing_enabled,
+            "catalog_enabled": catalog_enabled,
             "ticketing_notice": (
                 "La billetterie est activée pour les événements que l'entreprise a explicitement associés à ce service."
                 if ticketing_enabled else ""
@@ -737,6 +778,27 @@ def public_register_visitor_push_subscription(
     return {"success": True, **result}
 
 
+@router.get("/public/{slug}/catalog")
+def public_assistant_catalog(slug: str):
+    assistant = get_public_assistant(slug)
+    owner_user_id = str(assistant.get("owner_user_id") or "")
+    business_id = str(assistant.get("commerce_business_id") or "")
+    if not business_id or not owner_user_id:
+        return {"success": True, "catalog_enabled": False, "items": [], "events": []}
+    try:
+        items = assistant_catalog_service.list_public_items(business_id)
+    except CommerceError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
+    events = []
+    try:
+        events = _assistant_ticketing_run(
+            assistant_ticketing_service.list_public_events_for_assistant, slug,
+        )
+    except HTTPException:
+        logger.exception("ORIA Assistant public catalog loaded but event projection failed (slug=%s)", slug)
+    return {"success": True, "catalog_enabled": True, "items": items, "events": events}
+
+
 @router.get("/public/{slug}/ticketing/events")
 def public_assistant_ticket_events(slug: str):
     assistant = get_public_assistant(slug)
@@ -842,6 +904,44 @@ def public_get_document(
             "Cache-Control": "private, no-store",
             "X-Content-Type-Options": "nosniff",
         },
+    )
+
+
+@router.get("/public/{slug}/conversations/{conversation_id}/requests")
+def public_list_request_workflows(
+    slug: str,
+    conversation_id: UUID,
+    visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
+):
+    assistant = get_public_assistant(slug)
+    requests = list_visitor_request_workflows(assistant, str(conversation_id), visitor_token or "")
+    return {"success": True, "requests": requests}
+
+
+@router.post("/public/{slug}/conversations/{conversation_id}/requests/{request_id}/payment")
+def public_submit_request_payment(
+    slug: str,
+    conversation_id: UUID,
+    request_id: UUID,
+    payload: VisitorRequestPaymentPayload,
+    visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
+):
+    assistant = get_public_assistant(slug)
+    return submit_visitor_request_payment(
+        assistant, str(conversation_id), visitor_token or "", str(request_id), payload.model_dump(),
+    )
+
+
+@router.post("/public/{slug}/conversations/{conversation_id}/requests/{request_id}/cancel")
+def public_cancel_request_workflow(
+    slug: str,
+    conversation_id: UUID,
+    request_id: UUID,
+    visitor_token: str | None = Header(default=None, alias="x-oria-visitor-token"),
+):
+    assistant = get_public_assistant(slug)
+    return cancel_visitor_request_workflow(
+        assistant, str(conversation_id), visitor_token or "", str(request_id),
     )
 
 

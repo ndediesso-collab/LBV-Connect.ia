@@ -17,6 +17,7 @@ type PublicAssistant = {
   welcome_message: string;
   slug: string;
   ticketing_enabled?: boolean;
+  catalog_enabled?: boolean;
   ticketing_notice?: string;
   banner_url?: string | null;
   visitor_push_public_key?: string | null;
@@ -100,6 +101,45 @@ type PendingRequest = {
   customer_email?: string | null;
   details: Record<string, string>;
 };
+type PublicCatalogItem = {
+  id: string;
+  item_type: "product" | "service";
+  name: string;
+  description: string | null;
+  category: string | null;
+  price_mode: "fixed" | "from" | "on_request";
+  price_amount: number | null;
+  currency: string;
+  price_unit: string;
+  availability_status: "available" | "limited" | "sold_out" | "unavailable" | "on_request";
+  quantity_available: number | null;
+  availability_note: string | null;
+  availability_from: string | null;
+  availability_until: string | null;
+  conditions: string | null;
+  attributes: Record<string, string | number | boolean>;
+  images: Array<{ id: string; image_url: string | null; alt_text?: string | null; is_cover: boolean }>;
+};
+type PublicRequestWorkflow = {
+  id: string;
+  request_type: string;
+  summary: string;
+  created_at: string;
+  workflow: {
+    workflow_status: string;
+    owner_message?: string | null;
+    rejection_reason?: string | null;
+    payment_amount?: number | null;
+    currency?: string | null;
+    payment_instructions?: string | null;
+    payment_due_at?: string | null;
+    payment_method?: string | null;
+    payment_reference?: string | null;
+    payment_submitted_at?: string | null;
+    payment_confirmed_at?: string | null;
+  };
+};
+type RequestPaymentDraft = { payment_method: "airtel_money" | "moov_money" | "cash" | "bank_transfer" | "other"; payment_reference: string; payer_name: string; payer_phone: string };
 
 class PublicApiError extends Error {
   status: number;
@@ -158,6 +198,13 @@ export default function PublicAssistantPage() {
   const [assistant, setAssistant] = useState<PublicAssistant | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [pendingRequest, setPendingRequest] = useState<PendingRequest | null>(null);
+  const [catalogItems, setCatalogItems] = useState<PublicCatalogItem[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogError, setCatalogError] = useState("");
+  const [visitorRequestWorkflows, setVisitorRequestWorkflows] = useState<PublicRequestWorkflow[]>([]);
+  const [requestPaymentDrafts, setRequestPaymentDrafts] = useState<Record<string, RequestPaymentDraft>>({});
+  const [submittingRequestPaymentId, setSubmittingRequestPaymentId] = useState<string | null>(null);
+  const [requestWorkflowNotice, setRequestWorkflowNotice] = useState("");
   const [humanTakeoverActive, setHumanTakeoverActive] = useState(false);
   const [visitorPushEnabled, setVisitorPushEnabled] = useState(false);
   const [visitorPushBusy, setVisitorPushBusy] = useState(false);
@@ -269,6 +316,27 @@ export default function PublicAssistantPage() {
     });
     setTicketingError("");
   }, [fetchPublic, selectedTicketEventSlug, slug]);
+
+  const loadPublicCatalog = useCallback(async () => {
+    setCatalogLoading(true);
+    setCatalogError("");
+    try {
+      const payload = await fetchPublic(`/assistant/public/${encodeURIComponent(slug)}/catalog`);
+      setCatalogItems(Array.isArray(payload.items) ? payload.items as PublicCatalogItem[] : []);
+    } catch (err) {
+      setCatalogError(err instanceof PublicApiError ? err.message : "Le catalogue est momentanément indisponible.");
+    } finally {
+      setCatalogLoading(false);
+    }
+  }, [fetchPublic, slug]);
+
+  const loadVisitorRequestWorkflows = useCallback(async (session: VisitorSession) => {
+    const payload = await fetchPublic(
+      `/assistant/public/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(session.conversation_id)}/requests`,
+      { headers: { "x-oria-visitor-token": session.visitor_token } },
+    );
+    setVisitorRequestWorkflows(Array.isArray(payload.requests) ? payload.requests as PublicRequestWorkflow[] : []);
+  }, [fetchPublic, slug]);
 
   const createVisitorSession = useCallback(async (existingVisitorToken?: string): Promise<VisitorSession> => {
     const started = await fetchPublic(
@@ -394,6 +462,18 @@ export default function PublicAssistantPage() {
   }, [createVisitorSession, fetchPublic, listVisitorConversations, loadMessages, persistVisitorIdentity, slug, storageKey]);
 
   useEffect(() => {
+    if (!assistant?.catalog_enabled || loading) return;
+    void loadPublicCatalog();
+  }, [assistant?.catalog_enabled, loading, loadPublicCatalog]);
+
+  useEffect(() => {
+    if (!visitor || loading) return;
+    void loadVisitorRequestWorkflows(visitor).catch(() => {
+      setVisitorRequestWorkflows([]);
+    });
+  }, [visitor, loading, loadVisitorRequestWorkflows]);
+
+  useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, sending]);
 
@@ -404,6 +484,7 @@ export default function PublicAssistantPage() {
     const refresh = () => {
       if (document.visibilityState === "visible") {
         void loadMessages(visitor).catch(() => { /* keep the current transcript during transient outages */ });
+        void loadVisitorRequestWorkflows(visitor).catch(() => { /* keep previous request status */ });
       }
     };
     const interval = window.setInterval(refresh, 25_000);
@@ -412,7 +493,7 @@ export default function PublicAssistantPage() {
       window.clearInterval(interval);
       window.removeEventListener("focus", refresh);
     };
-  }, [visitor, loading, loadMessages]);
+  }, [visitor, loading, loadMessages, loadVisitorRequestWorkflows]);
 
   useEffect(() => {
     if (!assistant?.ticketing_enabled || !visitor || loading) return;
@@ -480,6 +561,50 @@ export default function PublicAssistantPage() {
       setTicketingError(err instanceof PublicApiError ? err.message : "La commande n'a pas pu être enregistrée. Vérifiez votre connexion puis réessayez.");
     } finally {
       setCreatingTicketOrder(false);
+    }
+  };
+
+  const submitVisitorRequestPayment = async (request: PublicRequestWorkflow) => {
+    if (!visitor || submittingRequestPaymentId) return;
+    const draft = requestPaymentDrafts[request.id] || {
+      payment_method: "airtel_money", payment_reference: "", payer_name: "", payer_phone: "",
+    };
+    if (!draft.payment_reference.trim() || draft.payer_name.trim().length < 2 || !/^\\+[1-9][0-9]{7,14}$/.test(draft.payer_phone.trim())) {
+      setRequestWorkflowNotice("Vérifiez la référence du transfert, le nom du payeur et son numéro au format international.");
+      return;
+    }
+    setSubmittingRequestPaymentId(request.id);
+    setRequestWorkflowNotice("");
+    try {
+      const result = await fetchPublic(
+        `/assistant/public/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(visitor.conversation_id)}/requests/${encodeURIComponent(request.id)}/payment`,
+        {
+          method: "POST",
+          headers: { "x-oria-visitor-token": visitor.visitor_token },
+          body: JSON.stringify({ ...draft, payment_reference: draft.payment_reference.trim(), payer_name: draft.payer_name.trim(), payer_phone: draft.payer_phone.trim() }),
+        },
+      );
+      setRequestWorkflowNotice(String(result.message || "Déclaration enregistrée. Le propriétaire doit vérifier le transfert réel."));
+      await loadVisitorRequestWorkflows(visitor);
+    } catch (err) {
+      setRequestWorkflowNotice(err instanceof PublicApiError ? err.message : "Impossible d'enregistrer la déclaration de paiement.");
+    } finally {
+      setSubmittingRequestPaymentId(null);
+    }
+  };
+
+  const cancelVisitorRequest = async (request: PublicRequestWorkflow) => {
+    if (!visitor) return;
+    setRequestWorkflowNotice("");
+    try {
+      const result = await fetchPublic(
+        `/assistant/public/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(visitor.conversation_id)}/requests/${encodeURIComponent(request.id)}/cancel`,
+        { method: "POST", headers: { "x-oria-visitor-token": visitor.visitor_token }, body: JSON.stringify({}) },
+      );
+      setRequestWorkflowNotice(String(result.message || "Demande annulée."));
+      await loadVisitorRequestWorkflows(visitor);
+    } catch (err) {
+      setRequestWorkflowNotice(err instanceof PublicApiError ? err.message : "Impossible d'annuler cette demande.");
     }
   };
 
@@ -1071,6 +1196,53 @@ export default function PublicAssistantPage() {
               </div>
             ) : assistant ? (
               <>
+                {assistant.catalog_enabled && (
+                  <section className="mx-auto mb-8 w-full max-w-5xl rounded-3xl border border-neutral-200 bg-white p-4 shadow-sm sm:p-6" aria-label="Catalogue de produits et services">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <span className="grid size-11 place-items-center rounded-2xl bg-neutral-950 text-white"><Store size={19} /></span>
+                        <div><p className="text-[10px] font-bold uppercase tracking-[0.16em] text-neutral-500">Offres de l&apos;activité</p><h2 className="text-base font-bold tracking-tight text-neutral-950">Catalogue</h2><p className="mt-1 text-[10px] text-neutral-500">Informations publiées par le propriétaire de cette activité.</p></div>
+                      </div>
+                      <span className="rounded-full border border-neutral-200 px-3 py-1.5 text-[10px] font-semibold text-neutral-600">{catalogItems.length} offre{catalogItems.length > 1 ? "s" : ""}</span>
+                    </div>
+                    {catalogLoading ? <div className="flex items-center justify-center gap-2 py-8 text-xs text-neutral-500"><LoaderCircle size={15} className="animate-spin" /> Chargement du catalogue…</div>
+                      : catalogError ? <p role="alert" className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">{catalogError}</p>
+                      : catalogItems.length === 0 ? <p className="mt-4 rounded-xl bg-neutral-50 p-4 text-xs leading-5 text-neutral-600">Aucun produit ou service n&apos;est publié pour le moment. Vous pouvez poser une question à l&apos;Assistant.</p>
+                      : <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                        {catalogItems.map(item => {
+                          const cover = item.images?.find(image => image.is_cover)?.image_url || item.images?.[0]?.image_url;
+                          const price = item.price_mode === "on_request" || item.price_amount === null
+                            ? "Tarif sur demande"
+                            : (item.price_mode === "from" ? "À partir de " : "") + new Intl.NumberFormat("fr-GA", { maximumFractionDigits: 0 }).format(Number(item.price_amount)) + " " + item.currency + (item.price_unit ? " / " + item.price_unit : "");
+                          const availability = item.availability_status === "available" ? "Disponible"
+                            : item.availability_status === "limited" ? "Stock limité"
+                              : item.availability_status === "sold_out" ? "Épuisé"
+                                : item.availability_status === "unavailable" ? "Temporairement indisponible" : "Sur réservation";
+                          const requestMessage = "Je souhaite faire une demande concernant « " + item.name + " ». Aide-moi à préciser les informations nécessaires (quantité, dates ou options), puis soumets ma demande au propriétaire pour validation avant tout paiement.";
+                          const contactMessage = "Je préfère être contacté par le propriétaire au sujet de « " + item.name + " ». Aide-moi à transmettre mes coordonnées et ma préférence de contact.";
+                          return <article key={item.id} className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+                            {cover && <img src={cover} alt={item.images?.[0]?.alt_text || item.name} className="aspect-[16/9] w-full object-cover" />}
+                            <div className="p-4">
+                              <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-neutral-500">{item.item_type === "product" ? "Produit" : "Service"}{item.category ? " · " + item.category : ""}</p><h3 className="mt-1 text-sm font-bold text-neutral-950">{item.name}</h3></div><span className="rounded-full border border-neutral-200 px-2.5 py-1 text-[10px] font-semibold">{availability}</span></div>
+                              {item.description && <p className="mt-2 whitespace-pre-wrap text-xs leading-5 text-neutral-600">{item.description}</p>}
+                              <p className="mt-3 text-sm font-bold text-neutral-950">{price}</p>
+                              {item.quantity_available !== null && <p className="mt-1 text-[10px] text-neutral-500">Quantité indiquée : {item.quantity_available}</p>}
+                              {item.availability_note && <p className="mt-1 text-[10px] text-neutral-600">{item.availability_note}</p>}
+                              {item.availability_from && <p className="mt-1 text-[10px] text-neutral-500">Disponible à partir du {new Date(item.availability_from).toLocaleString("fr-GA")}</p>}
+                              {item.availability_until && <p className="mt-1 text-[10px] text-neutral-500">Jusqu'au {new Date(item.availability_until).toLocaleString("fr-GA")}</p>}
+                              {item.conditions && <p className="mt-2 rounded-lg bg-neutral-50 p-2 text-[10px] leading-4 text-neutral-600"><strong>Conditions :</strong> {item.conditions}</p>}
+                              {item.attributes && Object.keys(item.attributes).length > 0 && <dl className="mt-2 grid grid-cols-2 gap-2">{Object.entries(item.attributes).map(([key, value]) => <div key={key}><dt className="text-[9px] text-neutral-500">{key}</dt><dd className="text-[11px] font-semibold text-neutral-800">{String(value)}</dd></div>)}</dl>}
+                              <div className="mt-4 flex flex-wrap gap-2">
+                                <button type="button" disabled={!visitor || sending || ["sold_out", "unavailable"].includes(item.availability_status)} onClick={() => { setDraft(requestMessage); inputRef.current?.focus(); }} className="rounded-xl bg-neutral-950 px-3 py-2.5 text-[10px] font-semibold text-white disabled:opacity-40">Faire une demande</button>
+                                <button type="button" disabled={!visitor || sending} onClick={() => { setDraft(contactMessage); inputRef.current?.focus(); }} className="rounded-xl border border-neutral-300 px-3 py-2.5 text-[10px] font-semibold text-neutral-700 disabled:opacity-40">Être contacté</button>
+                              </div>
+                            </div>
+                          </article>;
+                        })}
+                      </div>}
+                  </section>
+                )}
+
                 {assistant.ticketing_enabled && (
                   <section className="mx-auto mb-8 w-full max-w-5xl rounded-3xl border border-neutral-200 bg-white p-4 shadow-sm sm:p-6" aria-label="Événements et billetterie">
                     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1200,12 +1372,47 @@ export default function PublicAssistantPage() {
                     <p className="mt-4 text-[10px] leading-4 text-neutral-500">Les billets avec QR code sont générés uniquement après vérification manuelle du paiement par le marchand. La commande et les places sont gérées par ORIA Commerce.</p>
                   </section>
                 )}
+                {visitorRequestWorkflows.length > 0 && (
+                  <section className="mx-auto mb-6 w-full max-w-5xl rounded-2xl border border-neutral-200 bg-white p-4 shadow-sm sm:p-5" aria-label="Suivi des demandes">
+                    <h2 className="text-sm font-bold text-neutral-950">Suivi de vos demandes</h2>
+                    <p className="mt-1 text-[10px] leading-4 text-neutral-500">Les demandes sont vérifiées par le propriétaire. Un paiement déclaré n&apos;est pas confirmé tant que le transfert n'a pas été contrôlé.</p>
+                    <div className="mt-3 grid gap-3">
+                      {visitorRequestWorkflows.map(request => {
+                        const status = request.workflow.workflow_status;
+                        const draft = requestPaymentDrafts[request.id] || { payment_method: "airtel_money" as const, payment_reference: "", payer_name: "", payer_phone: "" };
+                        const canPay = status === "accepted";
+                        const label = status === "new" ? "Nouvelle · en attente de traitement" : status === "in_verification" ? "En vérification par le propriétaire" : status === "information_requested" ? "Informations complémentaires demandées" : status === "accepted" ? "Acceptée · paiement attendu" : status === "payment_pending" ? "Paiement déclaré · vérification en cours" : status === "paid" ? "Paiement confirmé" : status === "rejected" ? "Demande refusée" : status === "expired" ? "Délai dépassé" : "Demande annulée";
+                        return <article key={request.id} className="rounded-xl border border-neutral-200 p-3">
+                          <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="text-xs font-semibold text-neutral-950">{request.request_type}</p><p className="mt-1 text-[10px] leading-4 text-neutral-500">{request.summary}</p></div><span className="rounded-full border border-neutral-200 px-2.5 py-1 text-[10px] font-semibold">{label}</span></div>
+                          {request.workflow.owner_message && <p className="mt-2 rounded-lg bg-neutral-50 p-2 text-[11px] leading-5 text-neutral-700">{request.workflow.owner_message}</p>}
+                          {request.workflow.rejection_reason && <p className="mt-2 rounded-lg bg-neutral-50 p-2 text-[11px] leading-5 text-neutral-700">Motif : {request.workflow.rejection_reason}</p>}
+                          {canPay && <div className="mt-3 rounded-xl bg-neutral-50 p-3">
+                            {request.workflow.payment_amount !== null && request.workflow.payment_amount !== undefined && <p className="text-xs font-bold text-neutral-950">Montant : {new Intl.NumberFormat("fr-GA").format(Number(request.workflow.payment_amount))} {request.workflow.currency || "XAF"}</p>}
+                            {request.workflow.payment_due_at && <p className="mt-1 text-[10px] text-neutral-500">À régler avant le {new Date(request.workflow.payment_due_at).toLocaleString("fr-GA")}</p>}
+                            {request.workflow.payment_instructions && <p className="mt-2 whitespace-pre-wrap text-[11px] leading-5 text-neutral-700">{request.workflow.payment_instructions}</p>}
+                            <form onSubmit={event => { event.preventDefault(); void submitVisitorRequestPayment(request); }} className="mt-3 grid gap-2 sm:grid-cols-2">
+                              <label className="grid gap-1 text-[10px] font-semibold text-neutral-700">Moyen de paiement<select value={draft.payment_method} onChange={event => setRequestPaymentDrafts(current => ({ ...current, [request.id]: { ...draft, payment_method: event.target.value as RequestPaymentDraft["payment_method"] } }))} className="h-10 rounded-lg border border-neutral-200 bg-white px-2 text-xs font-normal"><option value="airtel_money">Airtel Money</option><option value="moov_money">Moov Money</option><option value="cash">Espèces</option><option value="bank_transfer">Virement bancaire</option><option value="other">Autre</option></select></label>
+                              <label className="grid gap-1 text-[10px] font-semibold text-neutral-700">Référence du transfert<input required maxLength={160} value={draft.payment_reference} onChange={event => setRequestPaymentDrafts(current => ({ ...current, [request.id]: { ...draft, payment_reference: event.target.value } }))} className="h-10 rounded-lg border border-neutral-200 bg-white px-2 text-xs font-normal" placeholder="Référence de transaction" /></label>
+                              <label className="grid gap-1 text-[10px] font-semibold text-neutral-700">Nom du payeur<input required minLength={2} maxLength={160} value={draft.payer_name} onChange={event => setRequestPaymentDrafts(current => ({ ...current, [request.id]: { ...draft, payer_name: event.target.value } }))} className="h-10 rounded-lg border border-neutral-200 bg-white px-2 text-xs font-normal" /></label>
+                              <label className="grid gap-1 text-[10px] font-semibold text-neutral-700">Téléphone du payeur<input required minLength={7} maxLength={40} value={draft.payer_phone} onChange={event => setRequestPaymentDrafts(current => ({ ...current, [request.id]: { ...draft, payer_phone: event.target.value } }))} className="h-10 rounded-lg border border-neutral-200 bg-white px-2 text-xs font-normal" placeholder="+241…" /></label>
+                              <button type="submit" disabled={submittingRequestPaymentId === request.id} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-neutral-950 px-4 text-[10px] font-semibold text-white disabled:opacity-40 sm:col-span-2">{submittingRequestPaymentId === request.id && <LoaderCircle size={12} className="animate-spin" />}Déclarer le paiement effectué</button>
+                            </form>
+                          </div>}
+                          {status === "payment_pending" && <p className="mt-2 text-[11px] leading-5 text-amber-800">Le propriétaire vérifie le transfert. Aucun reçu n&apos;est émis avant confirmation.</p>}
+                          {status === "paid" && <p className="mt-2 text-[11px] font-semibold text-neutral-700">Encaissement confirmé le {request.workflow.payment_confirmed_at ? new Date(request.workflow.payment_confirmed_at).toLocaleString("fr-GA") : "récemment"}.</p>}
+                          {["new", "in_verification", "information_requested", "accepted"].includes(status) && <button type="button" onClick={() => void cancelVisitorRequest(request)} className="mt-3 rounded-lg border border-neutral-200 px-3 py-2 text-[10px] font-semibold text-neutral-600">Annuler cette demande</button>}
+                        </article>;
+                      })}
+                    </div>
+                    {requestWorkflowNotice && <p role="status" className="mt-3 rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-[11px] leading-5 text-neutral-700">{requestWorkflowNotice}</p>}
+                  </section>
+                )}
                 {messages.length === 0 && (
                   <>
                     <div className="oria-welcome-block">
                       <div className="oria-welcome-mark"><ActivityIcon size={19} strokeWidth={1.7} /></div>
                       <h1>Bienvenue chez {assistant.name}</h1>
-                      <p>{assistant.description || `Je suis l'assistant officiel de ${assistant.name}. Posez-moi votre question concernant ses services.`}</p>
+                      <p>{assistant.description || `Je suis l&apos;assistant officiel de ${assistant.name}. Posez-moi votre question concernant ses services.`}</p>
                       <div className="oria-welcome-note"><Check size={13} /> Réponses basées sur les informations de l&apos;entreprise</div>
                     </div>
                     <div className="oria-suggestions" aria-label="Questions suggérées">

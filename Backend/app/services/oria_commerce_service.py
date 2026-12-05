@@ -141,7 +141,11 @@ class OriaCommerceService:
         status: str | None = None, limit: int = 25, offset: int = 0,
         search: str | None = None, assistant_id: str | None = None,
     ) -> list[dict[str, Any]]:
-        if status not in {None, "pending", "new", "in_progress", "treated", "cancelled"}:
+        if status not in {
+            None, "pending", "new", "in_progress", "treated", "cancelled",
+            "in_verification", "information_requested", "accepted",
+            "payment_pending", "paid", "rejected", "expired",
+        }:
             raise CommerceError(422, "Statut de demande assistant invalide.")
         if not 1 <= int(limit) <= 100 or not 0 <= int(offset) <= 100000:
             raise CommerceError(422, "Pagination des demandes assistant invalide.")
@@ -188,6 +192,28 @@ class OriaCommerceService:
             except Exception:
                 for row in data:
                     row["email_delivery"] = None
+
+        # The phase 6 workflow is returned separately from the legacy request status.
+        for row in data:
+            workflow_status = row.get("workflow_status") or "new"
+            row["workflow"] = {
+                "request_id": row.get("id"),
+                "workflow_status": workflow_status,
+                "owner_message": row.get("owner_message"),
+                "rejection_reason": row.get("rejection_reason"),
+                "payment_amount": row.get("payment_amount"),
+                "currency": row.get("currency"),
+                "payment_instructions": row.get("payment_instructions"),
+                "payment_due_at": row.get("payment_due_at"),
+                "accepted_at": row.get("accepted_at"),
+                "payment_method": row.get("payment_method"),
+                "payment_reference": row.get("payment_reference"),
+                "payer_name": row.get("payer_name"),
+                "payer_phone": row.get("payer_phone"),
+                "payment_submitted_at": row.get("payment_submitted_at"),
+                "payment_confirmed_at": row.get("payment_confirmed_at"),
+                "payment_confirmed_by_user_id": row.get("payment_confirmed_by_user_id"),
+            }
         return data
 
     def get_context(self, user_id: str, business_id: str) -> dict[str, Any]:
