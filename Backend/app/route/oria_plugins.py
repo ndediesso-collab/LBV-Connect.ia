@@ -97,7 +97,12 @@ def plugin_oauth_callback(
     error: str | None = None,
 ):
     if error:
-        # Do not reflect provider-supplied error strings into a redirect or page.
+        # Log only the provider and the presence of a denial; never echo the
+        # provider-supplied query value or any OAuth code/state into logs.
+        logger.warning(
+            "ORIA Plugins OAuth authorization denied provider=%s",
+            provider,
+        )
         return RedirectResponse(
             frontend_plugins_url(status="error", provider=provider, reason="authorization_denied"),
             status_code=303,
@@ -115,8 +120,12 @@ def plugin_oauth_callback(
             status_code=303,
         )
     except Exception as exc:
-        logger.warning(
-            "ORIA Plugins OAuth callback failed for provider=%s error_type=%s",
+        # The callback intentionally keeps the browser response generic.
+        # The traceback is server-side only and lets us distinguish token
+        # exchange, PKCE, provider identity and vault persistence failures.
+        # OAuth code, state, access tokens and client secrets are never logged.
+        logger.exception(
+            "ORIA Plugins OAuth callback failed provider=%s error_type=%s",
             provider,
             type(exc).__name__,
         )
