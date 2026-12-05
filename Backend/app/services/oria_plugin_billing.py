@@ -63,6 +63,31 @@ class OriaPluginBillingExtension:
         self.web_enabled = bool(web_enabled)
         self.interrupted_reason: str | None = None
         self.extensions_count = 0
+        self.completed_actions: list[tuple[str, str]] = []
+
+    def record_tool_result(self, tool_name: str, result: Any) -> None:
+        """Keep a concise, non-sensitive trace for a graceful stop message."""
+        if len(self.completed_actions) >= 8:
+            return
+        name = " ".join(str(tool_name or "plugin").replace("_", " ").split())[:70]
+        if isinstance(result, dict) and result.get("success") is True:
+            status = "résultat obtenu"
+        elif isinstance(result, dict) and result.get("success") is False:
+            status = "action non aboutie"
+        else:
+            status = "résultat reçu"
+        self.completed_actions.append((name, status))
+
+    def _completed_actions_text(self) -> str:
+        if not self.completed_actions:
+            return (
+                "\\n\\nAucune action de plugin n'a été confirmée avant cet arrêt."
+            )
+        lines = [
+            f"- {name} : {status}"
+            for name, status in self.completed_actions
+        ]
+        return "\\n\\nÉtapes traitées avant l'arrêt :\\n" + "\\n".join(lines)
 
     @property
     def interrupted(self) -> bool:
@@ -74,24 +99,26 @@ class OriaPluginBillingExtension:
             return (
                 "J'ai pu effectuer une partie de votre demande, mais je me suis "
                 "arrêté car le budget d'utilisation de l'IA associé à votre pack "
-                "ne permet plus de réserver le prochain appel. Les résultats et "
-                "actions déjà réalisés sont conservés dans cette réponse. "
-                "Vous pourrez poursuivre après le renouvellement ou le changement "
-                "de pack."
+                "ne permet plus de réserver le prochain appel. Vous trouverez "
+                "ci-dessous les étapes déjà traitées. Vous pourrez me demander "
+                "de poursuivre après le renouvellement ou le changement de pack."
+                + self._completed_actions_text()
             )
         if self.interrupted_reason == "tool_limit":
             return (
                 "J'ai atteint la limite de sécurité des actions de plugins pour "
-                "ce message. Voici les résultats déjà obtenus. Vous pouvez me "
+                "ce message. Voici les étapes déjà traitées. Vous pouvez me "
                 "demander de poursuivre avec un nouveau message en précisant "
                 "l'étape restante."
+                + self._completed_actions_text()
             )
         return (
             "J'ai pu effectuer une partie de votre demande, mais je me suis "
             "arrêté car votre solde ne permet plus de réserver les crédits "
-            "nécessaires au prochain appel IA. Les résultats et actions déjà "
-            "réalisés sont conservés dans cette réponse. Rechargez votre pack "
-            "puis envoyez-moi la suite de votre demande pour continuer."
+            "nécessaires au prochain appel IA. Voici les étapes déjà traitées. "
+            "Rechargez votre pack puis envoyez-moi la suite de votre demande "
+            "pour continuer."
+            + self._completed_actions_text()
         )
 
     def mark_interrupted(self, reason: str = "credits") -> None:
