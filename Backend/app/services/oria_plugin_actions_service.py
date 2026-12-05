@@ -739,9 +739,7 @@ def _execute_external_claimed_action(
         "render.deploy_service": RENDER_DEPLOY_RUN_SCOPE,
     }
     tool_name = action_name.replace(".", "_")
-    audit_id = _external_audit_start(
-        user_id=user_id, provider=provider, tool_name=tool_name
-    )
+    audit_id: str | None = None
     finalized = False
 
     def finish(*, succeeded: bool, uncertain: bool = False, summary: dict[str, Any] | None = None) -> None:
@@ -753,6 +751,11 @@ def _execute_external_claimed_action(
         finalized = True
 
     try:
+        # A claimed action must be closed even if audit persistence fails.
+        # The provider call stays strictly after the durable audit start.
+        audit_id = _external_audit_start(
+            user_id=user_id, provider=provider, tool_name=tool_name
+        )
         _, token = _connected_action_token(
             user_id=user_id, provider=provider,
             required_scope=required_scopes.get(action_name),
@@ -779,11 +782,13 @@ def _execute_external_claimed_action(
         try:
             finish(succeeded=True, summary=summary)
         except Exception as exc:
-            _external_audit_finish(audit_id, status="error", error_code="local_finalization_failed")
+            if audit_id is not None:
+                _external_audit_finish(audit_id, status="error", error_code="local_finalization_failed")
             raise PluginActionExecutionUncertain(
                 "Le fournisseur a peut-être exécuté l'action, mais ORIA n'a pas pu enregistrer le résultat. Vérifie l'historique du fournisseur avant de recommencer."
             ) from exc
-        _external_audit_finish(audit_id, status="success")
+        if audit_id is not None:
+            _external_audit_finish(audit_id, status="success")
         return summary
     except PluginActionExecutionUncertain as exc:
         if not finalized:
@@ -791,7 +796,8 @@ def _execute_external_claimed_action(
                 finish(succeeded=False, uncertain=True, summary={"error_code": "provider_outcome_uncertain"})
             except Exception:
                 pass
-        _external_audit_finish(audit_id, status="error", error_code="provider_outcome_uncertain")
+        if audit_id is not None:
+            _external_audit_finish(audit_id, status="error", error_code="provider_outcome_uncertain")
         raise
     except Exception as exc:
         if not finalized:
@@ -799,7 +805,8 @@ def _execute_external_claimed_action(
                 finish(succeeded=False, summary={"error_code": type(exc).__name__[:80]})
             except Exception:
                 pass
-        _external_audit_finish(audit_id, status="error", error_code=type(exc).__name__[:80])
+        if audit_id is not None:
+            _external_audit_finish(audit_id, status="error", error_code=type(exc).__name__[:80])
         if isinstance(exc, PluginActionApprovalError):
             raise
         raise PluginActionExecutionError(
