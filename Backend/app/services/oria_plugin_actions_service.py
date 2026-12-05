@@ -427,9 +427,9 @@ def prepare_supabase_ddl_action(
     )
     metadata = connection.get("metadata") if isinstance(connection.get("metadata"), dict) else {}
     project_refs = metadata.get("project_refs")
-    if isinstance(project_refs, list) and project_ref not in project_refs:
+    if not isinstance(project_refs, list) or project_ref not in project_refs:
         raise PluginActionExecutionError(
-            "Ce projet n'est pas inclus dans l'autorisation Supabase. Réautorise l'application en sélectionnant ce projet."
+            "ORIA ne peut pas vérifier que ce projet est inclus dans l'autorisation Supabase. Réautorise le connecteur avec la sélection de projets activée."
         )
     normalized = {"project_ref": project_ref, "query": statement}
     preview = {
@@ -450,10 +450,6 @@ def prepare_render_deploy_action(
 ) -> dict[str, Any]:
     if not isinstance(arguments, dict):
         raise ValueError("La demande de déploiement Render est invalide.")
-    _connected_action_token(
-        user_id=user_id, provider="render",
-        required_scope=RENDER_DEPLOY_WRITE_SCOPE,
-    )
     service_id = arguments.get("service_id")
     if not isinstance(service_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{5,128}", service_id) is None:
         raise ValueError("L'identifiant du service Render est invalide.")
@@ -463,6 +459,10 @@ def prepare_render_deploy_action(
         or re.fullmatch(r"[0-9a-fA-F]{7,64}", commit_id) is None
     ):
         raise ValueError("Le SHA de commit Render doit contenir de 7 à 64 caractères hexadécimaux.")
+    _connected_action_token(
+        user_id=user_id, provider="render",
+        required_scope=RENDER_DEPLOY_WRITE_SCOPE,
+    )
     normalized = {"service_id": service_id, "commit_id": commit_id}
     preview = {
         "title": "Lancer un déploiement Render",
@@ -676,7 +676,7 @@ def _execute_supabase_ddl(
     connection = credentials._connection_row(str(user_id), "supabase") or {}
     metadata = connection.get("metadata") if isinstance(connection.get("metadata"), dict) else {}
     project_refs = metadata.get("project_refs")
-    if isinstance(project_refs, list) and project_ref not in project_refs:
+    if not isinstance(project_refs, list) or project_ref not in project_refs:
         raise PluginActionExecutionError("Ce projet n'est plus inclus dans l'autorisation Supabase.")
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
     response = _provider_json_request(

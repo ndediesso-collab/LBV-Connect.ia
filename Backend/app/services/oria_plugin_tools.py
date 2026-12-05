@@ -43,8 +43,8 @@ _PROVIDER_INTENTS = {
 
 
 _WRITE_ACTION_INTENT = re.compile(
-    r"\b(cr[eé]\w*|ajout\w*|modifi\w*|chang\w*|ecri\w*|écri\w*|"
-    r"pouss\w*|publ\w*|commit\w*|push|d[eé]plo\w*|lanc\w*|"
+    r"\b(cr[eé]\w*|ouvr\w*|ajout\w*|modifi\w*|chang\w*|ecri\w*|écri\w*|"
+    r"pouss\w*|publ\w*|commit\w*|push|d[eé]plo\w*|lanc\w*|relanc\w*|"
     r"deploy|create|add|change|modify|write|push|commit|deploy|open)\b",
     re.IGNORECASE,
 )

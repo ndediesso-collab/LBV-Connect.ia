@@ -235,7 +235,10 @@ def create_oauth_authorization_url(
     if purpose:
         connection = _connection_row(str(user_id), provider)
         if not connection or connection.get("status") != "connected":
-            raise PluginCredentialError("Connecte d'abord ce fournisseur avant d'étendre ses permissions.")
+            provider_label = {"google": "Gmail", "github": "GitHub", "supabase": "Supabase"}.get(provider, provider)
+            raise PluginCredentialError(
+                f"Connecte d'abord {provider_label} avant d'étendre ses permissions."
+            )
 
     config = _provider_config(provider)
     state = secrets.token_urlsafe(32)
@@ -624,9 +627,7 @@ def complete_oauth_callback(
                     "project_refs": sorted(set(project_refs)),
                     "project_access": "selected",
                 }
-            else:
-                metadata = {**metadata, "project_refs": None, "project_access": "all"}
-
+        
         stage = "persist_encrypted_connection"
         credentials = {
             "access_token": str(token["access_token"]),
