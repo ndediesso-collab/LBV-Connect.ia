@@ -236,6 +236,7 @@ def test_supabase_oauth_callback_persists_connection_after_identity_check(monkey
             {"project_count": 2},
         ),
     )
+    monkeypatch.setattr(plugins, "_connection_row", lambda user_id, provider: None)
 
     def fake_save(**kwargs):
         calls["save"] = kwargs
