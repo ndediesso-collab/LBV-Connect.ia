@@ -260,7 +260,8 @@ export default function OriaActivityOperationsPage() {
       setConfirmFields({ payment_reference: "", note: "" });
       if (payload.payment.document_access_url) {
         const path = payload.payment.document_access_url;
-        setDocumentAccessUrl(/^https?:\\/\\//i.test(path) ? path : API_URL + (path.startsWith("/") ? path : "/" + path));
+        const absoluteUrl = path.startsWith("https://") || path.startsWith("http://");
+        setDocumentAccessUrl(absoluteUrl ? path : API_URL + (path.startsWith("/") ? path : "/" + path));
       } else {
         setDocumentAccessUrl("");
       }
