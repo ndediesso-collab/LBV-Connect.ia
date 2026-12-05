@@ -693,10 +693,10 @@ class OpenRouterChatService:
                             plugin_billing.mark_interrupted("tool_limit")
                             tool_limit_reached = True
                             break
-                        result: dict[str, Any] = {
-                            "success": False,
-                            "error": "Limite d'appels d'outils atteinte pour ce message.",
-                        }
+                        raise OpenRouterBillingUncertainError(
+                            "Limite locale d'actions Plugins atteinte sans contrôle de facturation.",
+                            request_id=request_id,
+                        )
                     elif name not in allowed_tool_names:
                         result = {
                             "success": False,
