@@ -833,6 +833,10 @@ class OpenRouterChatService:
             yield {
                 "type": "usage", "usage": result.get("usage"),
                 "provider_usage": result.get("provider_usage"),
+                # Conserver le détail de CHAQUE appel IA payant pour le
+                # calculateur de crédits : l'agrégat seul ne permet pas de
+                # vérifier les request_id ni le coût individuel des tours.
+                "provider_usage_parts": result.get("provider_usage_parts"),
                 "provider_cost_usd": result.get("provider_cost_usd"),
                 "web_search_calls": result.get("web_search_calls"),
                 "model": result.get("model") or model,
