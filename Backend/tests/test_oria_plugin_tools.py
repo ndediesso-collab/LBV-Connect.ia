@@ -378,3 +378,58 @@ def test_supabase_inspect_table_returns_columns_constraints_and_rls_policies(mon
     assert result["columns"][0]["column_name"] == "id"
     assert result["constraints"][0]["name"] == "customers_pkey"
     assert result["policies"][0]["policyname"] == "owner_select"
+
+
+def test_gmail_read_thread_returns_all_message_bodies_in_order(monkeypatch):
+    executor = OriaPluginToolExecutor("user-1")
+    monkeypatch.setattr(executor, "_connection_credentials", lambda provider: {"access_token": "test-token"})
+    monkeypatch.setattr(executor, "_audit_start", lambda provider, name: "audit-1")
+    monkeypatch.setattr(executor, "_audit_finish", lambda audit_id, **kwargs: None)
+    responses = iter([
+        {
+            "id": "thread-1",
+            "historyId": "history-1",
+            "messages": [
+                {
+                    "id": "message-1", "internalDate": "1760000000000", "snippet": "First message",
+                    "payload": {
+                        "mimeType": "text/plain",
+                        "headers": [{"name": "Subject", "value": "Question"}],
+                        "body": {"data": base64.urlsafe_b64encode(b"First body").decode("ascii").rstrip("=")},
+                    },
+                },
+                {
+                    "id": "message-2", "internalDate": "1760000001000", "snippet": "Second message",
+                    "payload": {
+                        "mimeType": "text/plain",
+                        "headers": [{"name": "From", "value": "reply@example.com"}],
+                        "body": {"data": base64.urlsafe_b64encode(b"Second body").decode("ascii").rstrip("=")},
+                    },
+                },
+            ],
+        }
+    ])
+    monkeypatch.setattr(plugins, "_http_json", lambda *args, **kwargs: next(responses))
+
+    result = executor.execute("gmail_read_thread", {"thread_id": "thread-1"})
+
+    assert result["success"] is True
+    assert result["message_count"] == 2
+    assert [message["body_text"] for message in result["messages"]] == ["First body", "Second body"]
+    assert result["messages"][0]["headers"]["subject"] == "Question"
+
+
+def test_gmail_read_thread_rejects_invalid_thread_id_before_provider_request(monkeypatch):
+    executor = OriaPluginToolExecutor("user-1")
+    monkeypatch.setattr(executor, "_audit_start", lambda provider, name: "audit-1")
+    monkeypatch.setattr(executor, "_audit_finish", lambda audit_id, **kwargs: None)
+    called = {"value": False}
+    def fake_http(*args, **kwargs):
+        called["value"] = True
+        return {}
+    monkeypatch.setattr(plugins, "_http_json", fake_http)
+
+    result = executor.execute("gmail_read_thread", {"thread_id": "bad/id"})
+
+    assert result["success"] is False
+    assert called["value"] is False

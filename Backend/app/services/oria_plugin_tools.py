@@ -101,6 +101,15 @@ _TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
         },
         ["message_id"],
     ),
+    "gmail_read_thread": _tool_schema(
+        "gmail_read_thread",
+        "Lit une conversation Gmail complète avec les messages, expéditeurs, dates, objets et contenus texte. "
+        "Lecture seule ; retourne au maximum 25 messages.",
+        {
+            "thread_id": {"type": "string", "description": "Identifiant Gmail du fil de discussion."},
+        },
+        ["thread_id"],
+    ),
     "github_list_public_repositories": _tool_schema(
         "github_list_public_repositories",
         "Liste au maximum 10 dépôts GitHub publics récemment mis à jour. "
@@ -208,6 +217,7 @@ _TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
 _TOOL_PROVIDER = {
     "gmail_search_messages": "google",
     "gmail_read_message": "google",
+    "gmail_read_thread": "google",
     "github_list_public_repositories": "github",
     "github_get_repository": "github",
     "github_list_repository_files": "github",
@@ -385,6 +395,47 @@ class OriaPluginToolExecutor:
             "snippet": str(result.get("snippet") or "")[:1000],
             "headers": safe_headers,
             "body_text": self._decode_gmail_body(payload),
+        }
+
+    def _gmail_read_thread(self, token: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        thread_id = arguments.get("thread_id")
+        if not isinstance(thread_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,200}", thread_id) is None:
+            raise ValueError("L'identifiant Gmail du fil est invalide.")
+        result = plugins._http_json(
+            "GET",
+            f"https://gmail.googleapis.com/gmail/v1/users/me/threads/{thread_id}",
+            headers=self._headers("google", token),
+            params={"format": "full"},
+        )
+        if not isinstance(result, dict):
+            raise RuntimeError("Gmail n'a pas retourné de conversation valide.")
+        raw_messages = result.get("messages") or []
+        messages = []
+        for message in raw_messages[:25]:
+            if not isinstance(message, dict):
+                continue
+            payload = message.get("payload") if isinstance(message.get("payload"), dict) else {}
+            raw_headers = payload.get("headers") if isinstance(payload.get("headers"), list) else []
+            wanted = {"subject", "from", "to", "cc", "date"}
+            headers = {
+                str(item.get("name") or "").lower(): str(item.get("value") or "")[:500]
+                for item in raw_headers
+                if isinstance(item, dict) and str(item.get("name") or "").lower() in wanted
+            }
+            messages.append({
+                "id": str(message.get("id") or "")[:200],
+                "internal_date": message.get("internalDate"),
+                "snippet": str(message.get("snippet") or "")[:1000],
+                "headers": headers,
+                "body_text": self._decode_gmail_body(payload),
+            })
+        return {
+            "success": True,
+            "thread_id": str(result.get("id") or thread_id),
+            "history_id": str(result.get("historyId") or "")[:100],
+            "message_count": len(messages),
+            "truncated": len(raw_messages) > 25,
+            "messages": messages,
         }
 
     def _github_repositories(self, token: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -770,7 +821,7 @@ class OriaPluginToolExecutor:
             headers=self._headers("render", token),
             params={
                 "ownerId": owner_id,
-                "resource": service_id,
+                "resource": [service_id],
                 "startTime": start_time.isoformat(),
                 "endTime": end_time.isoformat(),
                 "direction": "backward",
@@ -821,6 +872,8 @@ class OriaPluginToolExecutor:
                 result = self._gmail_search(token, arguments)
             elif tool_name == "gmail_read_message":
                 result = self._gmail_read(token, arguments)
+            elif tool_name == "gmail_read_thread":
+                result = self._gmail_read_thread(token, arguments)
             elif tool_name == "github_list_public_repositories":
                 result = self._github_repositories(token, arguments)
             elif tool_name == "github_get_repository":
