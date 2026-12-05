@@ -394,6 +394,154 @@ class OriaPluginToolExecutor:
             })
         return {"success": True, "username": username, "count": len(safe_repositories), "repositories": safe_repositories}
 
+    @staticmethod
+    def _github_repository_parts(value: Any) -> tuple[str, str]:
+        if not isinstance(value, str) or len(value) > 120:
+            raise ValueError("Le dépôt GitHub doit être au format propriétaire/nom.")
+        parts = value.strip().split("/")
+        if len(parts) != 2 or any(re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", part) is None for part in parts):
+            raise ValueError("Le dépôt GitHub doit être au format propriétaire/nom.")
+        return parts[0], parts[1]
+
+    @staticmethod
+    def _github_sensitive_path(path: str) -> bool:
+        blocked_names = {
+            ".env", ".env.local", ".env.production", ".env.development",
+            "id_rsa", "id_ed25519", "credentials.json", "service-account.json",
+            "secrets.json", ".npmrc", ".pypirc", "known_hosts",
+        }
+        parts = [part.lower() for part in path.replace("\\", "/").split("/") if part]
+        return any(
+            part in blocked_names or part.startswith(".env.")
+            or part.endswith((".pem", ".key", ".p12", ".pfx", ".jks"))
+            for part in parts
+        )
+
+    @staticmethod
+    def _redact_repository_content(content: str) -> str:
+        patterns = [
+            (r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----", "[REDACTED_PRIVATE_KEY]"),
+            (r"\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b", "[REDACTED_OPENAI_KEY]"),
+            (r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b", "[REDACTED_GITHUB_TOKEN]"),
+            (r"\bgithub_pat_[A-Za-z0-9_]{20,}\b", "[REDACTED_GITHUB_TOKEN]"),
+            (r"\bAKIA[0-9A-Z]{16}\b", "[REDACTED_AWS_KEY]"),
+            (r"""(?i)(\b(?:service_role|client_secret|api_key|access_token|refresh_token|password)\b\s*[:=]\s*['"])[^'"]{8,}(['"])""", r"\1[REDACTED]\2"),
+        ]
+        redacted = content
+        for pattern, replacement in patterns:
+            redacted = re.sub(pattern, replacement, redacted)
+        return redacted[:40_000]
+
+    def _github_get_repository(self, token: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        owner, name = self._github_repository_parts(arguments.get("repository"))
+        result = plugins._http_json(
+            "GET", f"https://api.github.com/repos/{owner}/{name}",
+            headers=self._headers("github", token),
+        )
+        if not isinstance(result, dict) or result.get("private") is True:
+            raise ValueError("Ce connecteur GitHub V2 donne accès uniquement aux dépôts publics.")
+        return {
+            "success": True,
+            "repository": str(result.get("full_name") or f"{owner}/{name}")[:200],
+            "description": str(result.get("description") or "")[:1000],
+            "url": str(result.get("html_url") or "")[:500],
+            "default_branch": str(result.get("default_branch") or "main")[:200],
+            "language": str(result.get("language") or "")[:100],
+            "visibility": str(result.get("visibility") or "public")[:40],
+            "archived": result.get("archived") is True,
+            "stars": int(result.get("stargazers_count") or 0),
+            "updated_at": result.get("updated_at"),
+            "topics": [str(item)[:80] for item in (result.get("topics") or [])[:20]],
+        }
+
+    def _github_list_repository_files(self, token: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        owner, name = self._github_repository_parts(arguments.get("repository"))
+        repo = plugins._http_json(
+            "GET", f"https://api.github.com/repos/{owner}/{name}",
+            headers=self._headers("github", token),
+        )
+        if not isinstance(repo, dict) or repo.get("private") is True:
+            raise ValueError("Ce connecteur GitHub V2 donne accès uniquement aux dépôts publics.")
+        ref = arguments.get("ref") or repo.get("default_branch") or "main"
+        path = arguments.get("path") or ""
+        if not isinstance(ref, str) or len(ref) > 200 or re.search(r"[\x00-\x20]", ref):
+            raise ValueError("La référence GitHub est invalide.")
+        if not isinstance(path, str) or len(path) > 500 or path.startswith("/") or ".." in path.split("/"):
+            raise ValueError("Le chemin de dossier GitHub est invalide.")
+        tree = plugins._http_json(
+            "GET",
+            f"https://api.github.com/repos/{owner}/{name}/git/trees/{url_quote(ref, safe='')}",
+            headers=self._headers("github", token),
+            params={"recursive": "1"},
+        )
+        if not isinstance(tree, dict):
+            raise ValueError("L'arborescence GitHub est indisponible.")
+        prefix = path.strip("/")
+        entries = []
+        for item in tree.get("tree") or []:
+            if not isinstance(item, dict):
+                continue
+            item_path = str(item.get("path") or "")
+            if prefix and not (item_path == prefix or item_path.startswith(prefix + "/")):
+                continue
+            if self._github_sensitive_path(item_path):
+                continue
+            entries.append({
+                "path": item_path[:500],
+                "type": str(item.get("type") or "")[:20],
+                "size": int(item.get("size") or 0),
+            })
+        total = len(entries)
+        return {
+            "success": True, "repository": f"{owner}/{name}",
+            "ref": str(ref)[:200], "path": prefix or "/",
+            "count": min(total, 100),
+            "truncated": bool(tree.get("truncated")) or total > 100,
+            "files": entries[:100],
+        }
+
+    def _github_read_repository_file(self, token: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        owner, name = self._github_repository_parts(arguments.get("repository"))
+        path, ref = arguments.get("path"), arguments.get("ref")
+        if not isinstance(path, str) or not path.strip() or len(path) > 500 or path.startswith("/") or ".." in path.split("/"):
+            raise ValueError("Le chemin du fichier GitHub est invalide.")
+        if self._github_sensitive_path(path):
+            raise ValueError("Ce type de fichier sensible ne peut pas être transmis au modèle.")
+        repo = plugins._http_json(
+            "GET", f"https://api.github.com/repos/{owner}/{name}",
+            headers=self._headers("github", token),
+        )
+        if not isinstance(repo, dict) or repo.get("private") is True:
+            raise ValueError("Ce connecteur GitHub V2 donne accès uniquement aux dépôts publics.")
+        resolved_ref = ref or repo.get("default_branch") or "main"
+        if not isinstance(resolved_ref, str) or len(resolved_ref) > 200 or re.search(r"[\x00-\x20]", resolved_ref):
+            raise ValueError("La référence GitHub est invalide.")
+        result = plugins._http_json(
+            "GET",
+            f"https://api.github.com/repos/{owner}/{name}/contents/{url_quote(path, safe='/')}",
+            headers=self._headers("github", token),
+            params={"ref": resolved_ref},
+        )
+        if not isinstance(result, dict) or result.get("type") != "file":
+            raise ValueError("Le chemin demandé ne désigne pas un fichier.")
+        size = int(result.get("size") or 0)
+        if size > 512_000:
+            raise ValueError("Le fichier dépasse la limite de lecture de 512 Ko.")
+        if result.get("encoding") != "base64" or not isinstance(result.get("content"), str):
+            raise ValueError("GitHub n'a pas fourni un contenu texte décodable.")
+        try:
+            raw = base64.b64decode(result["content"].replace("\n", ""))
+            decoded = raw.decode("utf-8")
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise ValueError("Le fichier demandé n'est pas un fichier texte UTF-8.") from exc
+        safe_content = self._redact_repository_content(decoded)
+        return {
+            "success": True, "repository": f"{owner}/{name}",
+            "path": str(result.get("path") or path)[:500],
+            "ref": str(resolved_ref)[:200], "size_bytes": size,
+            "content": safe_content, "truncated": len(decoded) > len(safe_content),
+        }
+
     def _supabase_projects(self, token: str) -> dict[str, Any]:
         result = plugins._http_json(
             "GET", "https://api.supabase.com/v1/projects",
@@ -412,6 +560,116 @@ class OriaPluginToolExecutor:
                 "created_at": project.get("created_at"),
             })
         return {"success": True, "count": len(safe_projects), "projects": safe_projects}
+
+    @staticmethod
+    def _supabase_project_ref(value: Any) -> str:
+        if not isinstance(value, str) or re.fullmatch(r"[a-z0-9]{10,30}", value) is None:
+            raise ValueError("La référence du projet Supabase est invalide.")
+        return value
+
+    @staticmethod
+    def _supabase_identifier(value: Any, label: str) -> str:
+        if not isinstance(value, str) or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", value) is None:
+            raise ValueError(f"Le nom de {label} est invalide.")
+        return value
+
+    def _supabase_readonly_query(self, token: str, project_ref: str, query: str) -> list[dict[str, Any]]:
+        project_ref = self._supabase_project_ref(project_ref)
+        if not isinstance(query, str) or not query.strip() or len(query) > 12_000:
+            raise ValueError("La requête SQL est vide ou trop volumineuse.")
+        statement = query.strip()
+        if statement.endswith(";"):
+            statement = statement[:-1].rstrip()
+        if ";" in statement:
+            raise ValueError("Une seule instruction SQL est autorisée.")
+        if re.match(r"(?is)^(select|with)\b", statement) is None:
+            raise ValueError("Seules les requêtes SELECT et WITH en lecture seule sont autorisées.")
+        forbidden = r"(?i)\b(insert|update|delete|merge|drop|alter|create|truncate|copy|grant|revoke|call|do|vacuum|analyze|refresh|comment|set|reset|discard|prepare|execute|into)\b"
+        if re.search(forbidden, statement):
+            raise ValueError("La requête contient une instruction interdite en mode lecture seule.")
+        dangerous_functions = r"(?i)\b(pg_sleep|pg_notify|nextval|setval|dblink|lo_import|lo_export)\s*\("
+        if re.search(dangerous_functions, statement):
+            raise ValueError("Cette fonction PostgreSQL n'est pas autorisée depuis Oria Plugins.")
+        bounded_query = f"SELECT * FROM ({statement}) AS oria_readonly_result LIMIT 100"
+        result = plugins._http_json(
+            "POST",
+            f"https://api.supabase.com/v1/projects/{project_ref}/database/query/read-only",
+            headers=self._headers("supabase", token),
+            json={"query": bounded_query},
+        )
+        if isinstance(result, list):
+            rows = result
+        elif isinstance(result, dict):
+            rows = result.get("data") or result.get("rows") or result.get("result") or []
+        else:
+            rows = []
+        if isinstance(rows, dict):
+            rows = [rows]
+        return [item for item in rows[:100] if isinstance(item, dict)] if isinstance(rows, list) else []
+
+    def _supabase_list_tables(self, token: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        project_ref = self._supabase_project_ref(arguments.get("project_ref"))
+        schema = arguments.get("schema") or "public"
+        schema = self._supabase_identifier(schema, "schéma")
+        escaped_schema = schema.replace("'", "''")
+        rows = self._supabase_readonly_query(
+            token, project_ref,
+            "SELECT table_schema, table_name, table_type "
+            "FROM information_schema.tables "
+            f"WHERE table_schema = '{escaped_schema}' "
+            "AND table_type IN ('BASE TABLE', 'VIEW') "
+            "ORDER BY table_name LIMIT 100",
+        )
+        tables = [{
+            "schema": str(row.get("table_schema") or schema)[:63],
+            "name": str(row.get("table_name") or "")[:63],
+            "type": str(row.get("table_type") or "")[:40],
+        } for row in rows]
+        return {"success": True, "project_ref": project_ref, "schema": schema, "count": len(tables), "tables": tables}
+
+    def _supabase_inspect_table(self, token: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        project_ref = self._supabase_project_ref(arguments.get("project_ref"))
+        schema = self._supabase_identifier(arguments.get("schema"), "schéma")
+        table = self._supabase_identifier(arguments.get("table_name"), "table")
+        esc_schema, esc_table = schema.replace("'", "''"), table.replace("'", "''")
+        columns = self._supabase_readonly_query(
+            token, project_ref,
+            "SELECT column_name, data_type, udt_name, is_nullable, column_default, "
+            "character_maximum_length, ordinal_position "
+            "FROM information_schema.columns "
+            f"WHERE table_schema = '{esc_schema}' AND table_name = '{esc_table}' "
+            "ORDER BY ordinal_position LIMIT 100",
+        )
+        constraints = self._supabase_readonly_query(
+            token, project_ref,
+            "SELECT c.conname AS name, c.contype AS type, pg_get_constraintdef(c.oid) AS definition "
+            "FROM pg_catalog.pg_constraint c "
+            "JOIN pg_catalog.pg_class t ON t.oid = c.conrelid "
+            "JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace "
+            f"WHERE n.nspname = '{esc_schema}' AND t.relname = '{esc_table}' "
+            "ORDER BY c.conname LIMIT 100",
+        )
+        policies = self._supabase_readonly_query(
+            token, project_ref,
+            "SELECT policyname, permissive, roles, cmd, qual AS using_expression, "
+            "with_check AS check_expression FROM pg_catalog.pg_policies "
+            f"WHERE schemaname = '{esc_schema}' AND tablename = '{esc_table}' "
+            "ORDER BY policyname LIMIT 100",
+        )
+        rls_rows = self._supabase_readonly_query(
+            token, project_ref,
+            "SELECT c.relrowsecurity AS rls_enabled, c.relforcerowsecurity AS force_rls "
+            "FROM pg_catalog.pg_class c "
+            "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+            f"WHERE n.nspname = '{esc_schema}' AND c.relname = '{esc_table}' LIMIT 1",
+        )
+        return {
+            "success": True, "project_ref": project_ref,
+            "schema": schema, "table": table,
+            "exists": bool(columns or constraints or rls_rows),
+            "rls": rls_rows[0] if rls_rows else {"rls_enabled": False, "force_rls": False},
+            "columns": columns, "constraints": constraints, "policies": policies,
+        }
 
     def _render_services(self, token: str) -> dict[str, Any]:
         result = plugins._http_json(
@@ -457,8 +715,23 @@ class OriaPluginToolExecutor:
                 result = self._gmail_read(token, arguments)
             elif tool_name == "github_list_public_repositories":
                 result = self._github_repositories(token, arguments)
+            elif tool_name == "github_get_repository":
+                result = self._github_get_repository(token, arguments)
+            elif tool_name == "github_list_repository_files":
+                result = self._github_list_repository_files(token, arguments)
+            elif tool_name == "github_read_repository_file":
+                result = self._github_read_repository_file(token, arguments)
             elif tool_name == "supabase_list_projects":
                 result = self._supabase_projects(token)
+            elif tool_name == "supabase_list_tables":
+                result = self._supabase_list_tables(token, arguments)
+            elif tool_name == "supabase_inspect_table":
+                result = self._supabase_inspect_table(token, arguments)
+            elif tool_name == "supabase_readonly_query":
+                rows = self._supabase_readonly_query(
+                    token, arguments.get("project_ref"), arguments.get("query")
+                )
+                result = {"success": True, "count": len(rows), "rows": rows}
             elif tool_name == "render_list_services":
                 result = self._render_services(token)
             else:

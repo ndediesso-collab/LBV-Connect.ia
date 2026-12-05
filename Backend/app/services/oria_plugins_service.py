@@ -268,11 +268,12 @@ def _http_json(
     headers: dict[str, str] | None = None,
     data: dict[str, Any] | None = None,
     params: dict[str, Any] | None = None,
+    json: dict[str, Any] | None = None,
 ) -> Any:
     try:
         with httpx.Client(timeout=HTTP_TIMEOUT_SECONDS, follow_redirects=False) as client:
             response = client.request(
-                method, url, headers=headers, data=data, params=params
+                method, url, headers=headers, data=data, params=params, json=json
             )
             response.raise_for_status()
             if not response.content:
