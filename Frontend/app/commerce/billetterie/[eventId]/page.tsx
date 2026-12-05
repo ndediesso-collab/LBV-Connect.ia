@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 import { useParams } from "next/navigation";
 import {
   ArrowLeft, Check, Clipboard, Download, ExternalLink, LoaderCircle, Plus,
-  ScanLine, Ticket, XCircle,
+  ScanLine, XCircle,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
@@ -104,7 +104,7 @@ export default function TicketingEventPage() {
     }
   }, [api, eventId]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
   async function createTicketType(formEvent: React.FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
@@ -350,7 +350,7 @@ export default function TicketingEventPage() {
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {event.status === "draft" && (
-                    <button disabled={busy || types.length === 0} onClick={() => void setStatus("published")} className="rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-40">Publier l'événement</button>
+                    <button disabled={busy || types.length === 0} onClick={() => void setStatus("published")} className="rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-40">Publier l&apos;événement</button>
                   )}
                   {event.status === "published" && (
                     <>

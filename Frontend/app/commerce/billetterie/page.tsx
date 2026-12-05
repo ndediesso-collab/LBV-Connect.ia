@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ArrowLeft, CalendarDays, LoaderCircle, MapPin, Plus, Ticket, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
@@ -102,7 +102,7 @@ export default function TicketingHomePage() {
   useEffect(() => {
     if (!businessId) return;
     let active = true;
-    void loadEvents(businessId).catch(err => {
+    void Promise.resolve().then(() => loadEvents(businessId)).catch(err => {
       if (active) setError(err instanceof Error ? err.message : "Impossible de charger les événements.");
     });
     return () => { active = false; };
@@ -153,10 +153,10 @@ export default function TicketingHomePage() {
 
         <header className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted">Ventes et contrôle d'accès</p>
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted">Ventes et contrôle d&apos;accès</p>
             <h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">Billetterie</h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
-              Crée un événement, configure tes billets et partage un lien d'achat. Les commandes utilisent le même moteur avec ou sans assistant IA.
+              Crée un événement, configure tes billets et partage un lien d&apos;achat. Les commandes utilisent le même moteur avec ou sans assistant IA.
             </p>
           </div>
           <button
@@ -217,7 +217,7 @@ export default function TicketingHomePage() {
                   <span className="inline-flex items-center gap-1.5"><Ticket size={14} /> {item.tickets_sold || 0} billets vendus</span>
                   <span className="inline-flex items-center gap-1.5"><Users size={14} /> {item.paid_orders || 0} commandes payées</span>
                 </div>
-                <p className="mt-4 text-xs font-semibold text-foreground opacity-70 group-hover:opacity-100">Gérer l'événement →</p>
+                <p className="mt-4 text-xs font-semibold text-foreground opacity-70 group-hover:opacity-100">Gérer l&apos;événement →</p>
               </Link>
             ))}
           </div>
@@ -234,7 +234,7 @@ export default function TicketingHomePage() {
                 <button type="button" onClick={() => setShowCreate(false)} className="rounded-lg border border-border px-3 py-1.5 text-xs">Fermer</button>
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
-                <label className="grid gap-1.5 text-xs font-semibold sm:col-span-2">Nom de l'événement
+                <label className="grid gap-1.5 text-xs font-semibold sm:col-span-2">Nom de l&apos;événement
                   <input required maxLength={180} value={form.title} onChange={e => setForm(v => ({ ...v, title: e.target.value }))} placeholder="Ex. After School Party" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
                 </label>
                 <label className="grid gap-1.5 text-xs font-semibold sm:col-span-2">Description
@@ -243,7 +243,7 @@ export default function TicketingHomePage() {
                 <label className="grid gap-1.5 text-xs font-semibold sm:col-span-2">Lieu
                   <input required maxLength={220} value={form.venue} onChange={e => setForm(v => ({ ...v, venue: e.target.value }))} placeholder="Nom du lieu et adresse" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
                 </label>
-                <label className="grid gap-1.5 text-xs font-semibold">Début de l'événement
+                <label className="grid gap-1.5 text-xs font-semibold">Début de l&apos;événement
                   <input required type="datetime-local" value={form.starts_at} onChange={e => setDate("starts_at", e.target.value)} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
                 </label>
                 <label className="grid gap-1.5 text-xs font-semibold">Fin (facultatif)
@@ -258,7 +258,7 @@ export default function TicketingHomePage() {
               </div>
               <div className="my-6 border-t border-border pt-5">
                 <h3 className="text-sm font-semibold">Paiement mobile money</h3>
-                <p className="mt-1 text-xs leading-5 text-muted">Les acheteurs transfèrent sur ces numéros. Tu vérifies l'encaissement dans ton compte Airtel Money ou Moov Money avant de valider la commande.</p>
+                <p className="mt-1 text-xs leading-5 text-muted">Les acheteurs transfèrent sur ces numéros. Tu vérifies l&apos;encaissement dans ton compte Airtel Money ou Moov Money avant de valider la commande.</p>
                 <div className="mt-4 grid gap-3 sm:grid-cols-2">
                   <label className="grid gap-1.5 text-xs font-semibold">Numéro Airtel Money
                     <input maxLength={24} value={form.airtel_money_number} onChange={e => setForm(v => ({ ...v, airtel_money_number: e.target.value }))} placeholder="+241…" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
@@ -274,7 +274,7 @@ export default function TicketingHomePage() {
               <div className="flex justify-end gap-2">
                 <button type="button" onClick={() => setShowCreate(false)} className="rounded-xl border border-border px-4 py-2.5 text-xs font-semibold">Annuler</button>
                 <button disabled={saving || !form.title.trim() || !form.venue.trim() || !form.starts_at} type="submit" className="inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-50">
-                  {saving ? <LoaderCircle size={14} className="animate-spin" /> : <Plus size={14} />} Créer l'événement
+                  {saving ? <LoaderCircle size={14} className="animate-spin" /> : <Plus size={14} />} Créer l&apos;événement
                 </button>
               </div>
             </form>

@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useParams } from "next/navigation";
-import { CalendarDays, CheckCircle2, LoaderCircle, MapPin, Ticket, Wallet } from "lucide-react";
+import { CalendarDays, CheckCircle2, LoaderCircle, MapPin, Ticket } from "lucide-react";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
 
@@ -201,7 +201,7 @@ export default function PublicEventPurchasePage() {
     return <main className="grid min-h-screen place-items-center bg-background text-muted"><LoaderCircle className="animate-spin" size={24} /></main>;
   }
   if (!event) {
-    return <main className="grid min-h-screen place-items-center bg-background px-5 text-center"><div><h1 className="text-2xl font-semibold">Événement introuvable</h1><p className="mt-2 text-sm text-muted">Ce lien n'est plus disponible.</p></div></main>;
+    return <main className="grid min-h-screen place-items-center bg-background px-5 text-center"><div><h1 className="text-2xl font-semibold">Événement introuvable</h1><p className="mt-2 text-sm text-muted">Ce lien n&apos;est plus disponible.</p></div></main>;
   }
 
   return (
@@ -218,7 +218,7 @@ export default function PublicEventPurchasePage() {
           <div className="mt-7 border-t border-border pt-5">
             <h2 className="font-semibold">Informations importantes</h2>
             <p className="mt-2 text-sm leading-6 text-muted">
-              Choisis tes billets, indique ton numéro de téléphone et règle ton achat avec Airtel Money ou Moov Money. Le billet QR est émis après vérification du paiement par l'organisateur.
+              Choisis tes billets, indique ton numéro de téléphone et règle ton achat avec Airtel Money ou Moov Money. Le billet QR est émis après vérification du paiement par l&apos;organisateur.
             </p>
           </div>
         </section>
@@ -230,7 +230,7 @@ export default function PublicEventPurchasePage() {
           {!order ? (
             <form onSubmit={createOrder}>
               <h2 className="text-xl font-semibold">Réserver mes billets</h2>
-              <p className="mt-1 text-xs text-muted">Aucun compte ORIA n'est nécessaire.</p>
+              <p className="mt-1 text-xs text-muted">Aucun compte ORIA n&apos;est nécessaire.</p>
               <div className="mt-5 grid gap-3">
                 <label className="grid gap-1.5 text-xs font-semibold">Type de billet
                   <select value={selectedType} onChange={e => setSelectedType(e.target.value)} required className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal">
@@ -283,7 +283,7 @@ export default function PublicEventPurchasePage() {
               <button disabled={saving || !chosenType || chosenType.available < 1 || payerName.trim().length < 2 || !/^\\+[1-9][0-9]{7,14}$/.test(payerPhone.trim())} className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-foreground px-4 py-3.5 text-sm font-semibold text-background disabled:opacity-40">
                 {saving ? <LoaderCircle size={16} className="animate-spin" /> : <Ticket size={16} />} Continuer vers le paiement
               </button>
-              <p className="mt-3 text-center text-[10px] leading-5 text-muted">Le billet n'est pas émis tant que le paiement n'a pas été vérifié.</p>
+              <p className="mt-3 text-center text-[10px] leading-5 text-muted">Le billet n&apos;est pas émis tant que le paiement n&apos;a pas été vérifié.</p>
             </form>
           ) : (
             <div>
@@ -345,7 +345,7 @@ export default function PublicEventPurchasePage() {
               {paid && (
                 <div className="mt-5 rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-emerald-900">
                   <h3 className="font-semibold">Paiement confirmé !</h3>
-                  <p className="mt-1 text-xs leading-5">Tes billets électroniques sont prêts. Télécharge le PDF et présente le QR code à l'entrée.</p>
+                  <p className="mt-1 text-xs leading-5">Tes billets électroniques sont prêts. Télécharge le PDF et présente le QR code à l&apos;entrée.</p>
                   <a href={`${API_URL}/public/commerce/orders/${encodeURIComponent(accessToken)}/tickets.pdf`} className="mt-4 inline-flex w-full items-center justify-center rounded-xl bg-emerald-800 px-4 py-3 text-sm font-semibold text-white">Télécharger mes billets PDF</a>
                   <a href={`${API_URL}/public/commerce/orders/${encodeURIComponent(accessToken)}/receipt.pdf`} className="mt-2 inline-flex w-full items-center justify-center rounded-xl border border-emerald-300 bg-white px-4 py-3 text-sm font-semibold text-emerald-900">Télécharger mon reçu de paiement</a>
                   <div className="mt-3 space-y-2">
