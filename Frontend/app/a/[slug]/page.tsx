@@ -1232,18 +1232,7 @@ export function PublicAssistantPage({ view = "chat" }: { view?: PublicAssistantV
           )}
 
 
-              {assistant.ticketing_enabled && (
-                <Link href={`/a/${encodeURIComponent(slug)}/billetterie`} className="group flex items-center gap-3 rounded-2xl border border-neutral-200 bg-white px-4 py-3 text-left shadow-sm transition hover:border-neutral-400 hover:shadow-md">
-                  <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-neutral-950 text-white"><Ticket size={17} /></span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-xs font-bold text-neutral-950">Acheter des billets</span>
-                    <span className="mt-0.5 block text-[10px] text-neutral-500">Événements et réservations</span>
-                  </span>
-                  <ArrowRight size={15} className="shrink-0 text-neutral-400 transition group-hover:translate-x-0.5 group-hover:text-neutral-900" />
-                </Link>
-              )}
-            </nav>
-          )}
+
 
           <section className="oria-conversation" ref={conversationRef} aria-live="polite">
             {loading ? (
