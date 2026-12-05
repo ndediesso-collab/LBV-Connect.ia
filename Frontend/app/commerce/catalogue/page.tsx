@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { ArrowLeft, Check, Eye, EyeOff, ImagePlus, LoaderCircle, Package, Plus, RefreshCw, Save, Search, Trash2, X } from "lucide-react";
+import { Check, Eye, EyeOff, ImagePlus, LoaderCircle, Package, Plus, RefreshCw, Save, Search, Trash2, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
