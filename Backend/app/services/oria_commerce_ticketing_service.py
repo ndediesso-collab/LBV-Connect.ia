@@ -20,6 +20,7 @@ from app.services.oria_commerce_service import CommerceError
 
 PAYMENT_METHODS = {"airtel_money", "moov_money", "cash", "other"}
 ONLINE_PAYMENT_METHODS = {"airtel_money", "moov_money"}
+TICKET_BANNER_BUCKET = "oria-commerce-ticket-banners"
 
 
 def _uuid(value: object, field: str) -> str:
@@ -97,6 +98,21 @@ class OriaCommerceTicketingService:
             raise CommerceError(503, "Réponse de liste de billetterie invalide.")
         return data
 
+    def _with_banner_url(self, event: dict[str, Any]) -> dict[str, Any]:
+        path = str(event.get("banner_storage_path") or "").strip()
+        if not path:
+            event["banner_url"] = None
+            return event
+        try:
+            value = self.client.storage.from_(TICKET_BANNER_BUCKET).get_public_url(path)
+            if isinstance(value, dict):
+                nested = value.get("data") if isinstance(value.get("data"), dict) else {}
+                value = value.get("publicUrl") or value.get("public_url") or nested.get("publicUrl")
+            event["banner_url"] = str(value) if value else None
+        except Exception:
+            event["banner_url"] = None
+        return event
+
     def create_event(self, user_id: str, business_id: str, fields: Mapping[str, Any]) -> dict[str, Any]:
         title = str(fields.get("title", "")).strip()
         if not title:
@@ -118,10 +134,11 @@ class OriaCommerceTicketingService:
         })
 
     def get_event(self, user_id: str, event_id: str) -> dict[str, Any]:
-        return self._object("oria_commerce_event_get_v1", {
+        event = self._object("oria_commerce_event_get_v1", {
             "p_user_id": _uuid(user_id, "utilisateur"),
             "p_event_id": _uuid(event_id, "événement"),
         })
+        return self._with_banner_url(event)
 
     def list_events(self, user_id: str, business_id: str) -> list[dict[str, Any]]:
         return self._list("oria_commerce_event_list_v1", {
@@ -144,6 +161,16 @@ class OriaCommerceTicketingService:
             "p_moov_money_number": fields.get("moov_money_number") or None,
             "p_payment_instructions": fields.get("payment_instructions") or None,
         })
+
+    def set_event_banner_path(
+        self, user_id: str, event_id: str, storage_path: str | None,
+    ) -> dict[str, Any]:
+        result = self._object("oria_commerce_event_banner_set_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_event_id": _uuid(event_id, "événement"),
+            "p_banner_storage_path": storage_path,
+        })
+        return self._with_banner_url(result)
 
     def set_event_status(self, user_id: str, event_id: str, status: str) -> dict[str, Any]:
         if status not in {"draft", "published", "cancelled", "completed"}:
@@ -173,7 +200,24 @@ class OriaCommerceTicketingService:
     def get_public_event(self, slug: str) -> dict[str, Any]:
         if not re.fullmatch(r"[a-z0-9-]{3,100}", slug or ""):
             raise CommerceError(404, "Événement introuvable.")
-        return self._object("oria_commerce_event_public_get_v1", {"p_slug": slug})
+        event = self._object("oria_commerce_event_public_get_v1", {"p_slug": slug})
+        # The public event RPC deliberately returns only checkout fields. Resolve the
+        # banner path separately so storage keys never become part of the public API.
+        try:
+            response = (
+                self.client.table("oria_commerce_events")
+                .select("banner_storage_path")
+                .eq("slug", slug)
+                .eq("status", "published")
+                .limit(1)
+                .execute()
+            )
+            rows = getattr(response, "data", None) or []
+            path = rows[0].get("banner_storage_path") if rows and isinstance(rows[0], dict) else None
+        except Exception:
+            path = None
+        event["banner_url"] = self._with_banner_url({"banner_storage_path": path}).get("banner_url")
+        return event
 
     def create_public_order(self, slug: str, fields: Mapping[str, Any]) -> dict[str, Any]:
         method = fields.get("payment_method")
