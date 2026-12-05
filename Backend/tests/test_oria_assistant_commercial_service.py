@@ -111,6 +111,24 @@ def _db():
     })
 
 
+
+@pytest.fixture(autouse=True)
+def _eligible_assistant_pack_for_existing_analytics_tests(monkeypatch):
+    # These tests verify aggregation with a Pro/Business owner. Separate tests
+    # below verify that the plan gate rejects other packs before reading data.
+    monkeypatch.setattr(service, "assistant_commercial_pack_eligible", lambda _owner: True)
+
+
+def test_assistant_commercial_summary_rejects_ineligible_pack_before_reading(monkeypatch):
+    monkeypatch.setattr(service, "assistant_commercial_pack_eligible", lambda _owner: False)
+    monkeypatch.setattr(service, "supabase", _db())
+    with pytest.raises(HTTPException) as exc:
+        service.get_owner_commercial_summary(
+            "owner-1", start_date="2026-11-01", end_date="2026-11-30", compare=False,
+        )
+    assert exc.value.status_code == 403
+
+
 def test_summary_counts_completed_ai_runs_and_distinguishes_technical_confirmations(monkeypatch):
     monkeypatch.setattr(service, "supabase", _db())
     result = service.get_owner_commercial_summary(
