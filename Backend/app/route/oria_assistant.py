@@ -263,6 +263,7 @@ class AssistantCommercialReportPayload(BaseModel):
     start_date: date
     end_date: date
     assistant_id: UUID | None = None
+    business_id: UUID | None = None
     model: str = Field(min_length=1, max_length=120)
 
 
@@ -557,6 +558,15 @@ def owner_update_commercial_sale(
 
 
 # ORIA_COMMERCIAL_CHANTIER2: moteur statistique, catalogue et rapports IA
+@router.get("/commercial/access")
+def owner_commercial_access(owner_user_id: str = Depends(_owner_headers)):
+    """Expose the server-verified Assistant entitlement; never trust a frontend pack id."""
+    return {
+        "success": True,
+        "assistant_eligible": assistant_ticketing_pack_eligible(owner_user_id),
+    }
+
+
 @router.get("/commercial/models")
 def owner_commercial_model_options(owner_user_id: str = Depends(_owner_headers)):
     return get_owner_commercial_model_options(owner_user_id)
@@ -600,6 +610,7 @@ async def owner_generate_commercial_report(
         owner_user_id, start_date=payload.start_date.isoformat(),
         end_date=payload.end_date.isoformat(), model=payload.model,
         assistant_id=str(payload.assistant_id) if payload.assistant_id else None,
+        business_id=str(payload.business_id) if payload.business_id else None,
     )
 
 
