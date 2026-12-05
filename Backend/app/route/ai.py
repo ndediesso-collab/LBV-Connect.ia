@@ -5335,11 +5335,6 @@ async def chat(
             raise HTTPException(status_code=502, detail=str(error)) from error
 
         try:
-            if plugin_billing is not None and final_billing.credits > plugin_billing.total_reserved_credits:
-                raise RuntimeError(
-                    "Le coût réel dépasse la réservation autorisée ; rapprochement requis."
-                )
-
             result, trials_remaining = _settle_chat_reservation(
                 repository=repository,
                 wallet_before_reservation=wallet,
@@ -8397,6 +8392,10 @@ async def chat_stream(
                     usage=final_usage,
                     web_search_calls=(final_web_search_calls or 0),
                 )
+                if plugin_billing is not None and billing.credits > plugin_billing.total_reserved_credits:
+                    raise RuntimeError(
+                        "Le coût réel dépasse la réservation autorisée ; rapprochement requis."
+                    )
                 cost = billing.credits
             except RuntimeError as error:
                 if status_active:
