@@ -36,6 +36,9 @@ type ApiResponse<T> = T & { success: boolean };
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ||
   "https://lbv-connect-api.onrender.com";
+const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
+const GITHUB_WRITE_SCOPE = "public_repo";
+const SUPABASE_DATABASE_WRITE_SCOPE = "database:write";
 
 const PROVIDERS: Array<{
   id: Provider;
@@ -49,7 +52,7 @@ const PROVIDERS: Array<{
     title: "Gmail",
     subtitle: "Google",
     description:
-      "Connectez votre boîte Gmail pour permettre à ORIA de consulter les messages autorisés. La lecture seule est activée dans cette première version.",
+      "Connectez Gmail en lecture seule. L'envoi peut être autorisé séparément, puis chaque e-mail préparé par ORIA devra être confirmé dans le chat.",
     icon: Mail,
   },
   {
@@ -57,7 +60,7 @@ const PROVIDERS: Array<{
     title: "GitHub",
     subtitle: "Développement",
     description:
-      "Connectez votre compte GitHub. L'accès aux dépôts privés sera accordé séparément, dépôt par dépôt, avec une GitHub App.",
+      "Connectez GitHub en lecture seule. Vous pouvez autoriser séparément l'écriture sur les dépôts publics ; chaque commit et chaque Pull Request nécessitent une confirmation.",
     icon: GitBranch,
   },
   {
@@ -65,7 +68,7 @@ const PROVIDERS: Array<{
     title: "Supabase",
     subtitle: "Base de données",
     description:
-      "Autorisez ORIA à consulter les projets Supabase inclus dans les permissions de votre application OAuth.",
+      "Autorisez ORIA à consulter les projets Supabase. Database: Write peut être activé séparément pour des changements de structure SQL non destructifs, toujours confirmés.",
     icon: ShieldCheck,
   },
   {
@@ -73,7 +76,7 @@ const PROVIDERS: Array<{
     title: "Render",
     subtitle: "Hébergement",
     description:
-      "Ajoutez une clé API Render limitée à votre espace de travail. La première version utilise uniquement les accès de consultation.",
+      "Ajoutez une clé API Render limitée à votre workspace. Les déploiements manuels peuvent être activés séparément avec le droit Deploys: Run et restent soumis à confirmation.",
     icon: PlugZap,
   },
 ];
@@ -90,6 +93,7 @@ export default function OriaPluginsSettingsPage() {
   const [loading, setLoading] = useState(true);
   const [busyProvider, setBusyProvider] = useState<Provider | null>(null);
   const [renderKey, setRenderKey] = useState("");
+  const [renderDeployEnabled, setRenderDeployEnabled] = useState(false);
   const [showRenderForm, setShowRenderForm] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -122,7 +126,19 @@ export default function OriaPluginsSettingsPage() {
         connectFailed: "Impossible de connecter ce fournisseur.",
         disconnectConfirm: "Voulez-vous vraiment déconnecter ce compte ?",
         noPermission:
-          "Les actions d'envoi, de modification ou de déploiement demanderont toujours une confirmation explicite.",
+          "Les actions sensibles restent bloquées sans permission dédiée et confirmation explicite.",
+        authorizeSend: "Autoriser l'envoi Gmail",
+        sendAllowed: "Permission d'envoi Gmail activée. Chaque e-mail restera soumis à confirmation dans le chat.",
+        sendPermissionInfo: "Cette permission permet uniquement à ORIA d'envoyer un e-mail après confirmation explicite. Elle n'autorise pas la lecture ou la modification supplémentaire de la boîte.",
+        authorizeGithubWrite: "Autoriser les écritures GitHub",
+        githubWriteAllowed: "Écriture autorisée sur les dépôts publics. Chaque commit et chaque Pull Request attendent une confirmation.",
+        githubWriteInfo: "L'accès en écriture est séparé et limité aux dépôts publics avec public_repo. Les dépôts privés restent exclus.",
+        authorizeSupabaseWrite: "Autoriser Database: Write",
+        supabaseWriteAllowed: "Permission Database: Write activée. ORIA ne propose que des changements de structure SQL non destructifs, avec confirmation.",
+        supabaseWriteInfo: "La permission Database: Write doit être activée dans l'application OAuth Supabase, puis autorisée à nouveau ici.",
+        renderDeploy: "Autoriser les déploiements manuels depuis ORIA",
+        renderDeployInfo: "La clé Render doit inclure le droit Deploys: Run. Ce droit permet aussi l'annulation et le rollback côté Render ; ORIA ne propose actuellement que le lancement manuel, toujours confirmé.",
+        renderDeployAllowed: "Les déploiements manuels sont activés et restent soumis à confirmation.",
         noConnections: "Aucune connexion n'est encore configurée.",
       }
     : {
@@ -152,7 +168,19 @@ export default function OriaPluginsSettingsPage() {
         connectFailed: "Unable to connect this provider.",
         disconnectConfirm: "Are you sure you want to disconnect this account?",
         noPermission:
-          "Sending, changing data or deploying services will always require your explicit confirmation.",
+          "Sensitive actions remain blocked without a dedicated permission and explicit confirmation.",
+        authorizeSend: "Authorize Gmail sending",
+        sendAllowed: "Gmail send permission is enabled. Every email will still require confirmation in chat.",
+        sendPermissionInfo: "This permission only lets ORIA send an email after explicit confirmation. It does not add mailbox reading or editing access.",
+        authorizeGithubWrite: "Authorize GitHub writes",
+        githubWriteAllowed: "Public-repository writes are enabled. Every commit and pull request requires confirmation.",
+        githubWriteInfo: "Write access is separate and limited to public repositories through public_repo. Private repositories remain excluded.",
+        authorizeSupabaseWrite: "Authorize Database: Write",
+        supabaseWriteAllowed: "Database: Write is enabled. ORIA only proposes non-destructive SQL schema changes with confirmation.",
+        supabaseWriteInfo: "Enable Database: Write in your Supabase OAuth app, then authorize it again here.",
+        renderDeploy: "Allow manual deploys from ORIA",
+        renderDeployInfo: "Your Render API key must include Deploys: Run. This permission also allows cancellation and rollback on Render; ORIA currently exposes only confirmed manual deployment.",
+        renderDeployAllowed: "Manual deploys are enabled and still require confirmation.",
         noConnections: "No connection has been configured yet.",
       };
 
@@ -248,6 +276,54 @@ export default function OriaPluginsSettingsPage() {
     }
   }
 
+  async function upgradeGmailSend() {
+    setBusyProvider("google");
+    setError("");
+    setSuccess("");
+    try {
+      const result = await request<ApiResponse<{ authorization_url: string }>>(
+        "/google/send-scope/start",
+        { method: "POST" },
+      );
+      window.location.assign(result.authorization_url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.connectFailed);
+      setBusyProvider(null);
+    }
+  }
+
+  async function upgradeGithubWrite() {
+    setBusyProvider("github");
+    setError("");
+    setSuccess("");
+    try {
+      const result = await request<ApiResponse<{ authorization_url: string }>>(
+        "/github/write-scope/start",
+        { method: "POST" },
+      );
+      window.location.assign(result.authorization_url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.connectFailed);
+      setBusyProvider(null);
+    }
+  }
+
+  async function upgradeSupabaseWrite() {
+    setBusyProvider("supabase");
+    setError("");
+    setSuccess("");
+    try {
+      const result = await request<ApiResponse<{ authorization_url: string }>>(
+        "/supabase/write-scope/start",
+        { method: "POST" },
+      );
+      window.location.assign(result.authorization_url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.connectFailed);
+      setBusyProvider(null);
+    }
+  }
+
   async function saveRenderKey() {
     if (!renderKey.trim()) return;
     setBusyProvider("render");
@@ -257,7 +333,7 @@ export default function OriaPluginsSettingsPage() {
         "/render/connect",
         {
           method: "POST",
-          body: JSON.stringify({ api_key: renderKey.trim() }),
+          body: JSON.stringify({ api_key: renderKey.trim(), allow_deploys: renderDeployEnabled }),
         },
       );
       setRenderKey("");
@@ -368,6 +444,14 @@ export default function OriaPluginsSettingsPage() {
               const connection = connectionByProvider.get(provider.id);
               const connected = connection?.status === "connected";
               const busy = busyProvider === provider.id;
+              const gmailSendAllowed = connection?.provider === "google" &&
+                connection.scopes?.includes(GMAIL_SEND_SCOPE) === true;
+              const githubWriteAllowed = connection?.provider === "github" &&
+                connection.scopes?.includes(GITHUB_WRITE_SCOPE) === true;
+              const supabaseWriteAllowed = connection?.provider === "supabase" &&
+                connection.scopes?.includes(SUPABASE_DATABASE_WRITE_SCOPE) === true;
+              const renderDeployAllowed = connection?.provider === "render" &&
+                connection.scopes?.includes("deploys:run") === true;
               const Icon = provider.icon;
 
               return (
@@ -401,6 +485,24 @@ export default function OriaPluginsSettingsPage() {
                             : ""}
                         </p>
                       ) : null}
+                      {provider.id === "google" && connected ? (
+                        <p className="mt-2 text-xs leading-5 text-muted">
+                          {gmailSendAllowed ? t.sendAllowed : t.sendPermissionInfo}
+                        </p>
+                      ) : null}
+                      {provider.id === "github" && connected ? (
+                        <p className="mt-2 text-xs leading-5 text-muted">
+                          {githubWriteAllowed ? t.githubWriteAllowed : t.githubWriteInfo}
+                        </p>
+                      ) : null}
+                      {provider.id === "supabase" && connected ? (
+                        <p className="mt-2 text-xs leading-5 text-muted">
+                          {supabaseWriteAllowed ? t.supabaseWriteAllowed : t.supabaseWriteInfo}
+                        </p>
+                      ) : null}
+                      {provider.id === "render" && connected && renderDeployAllowed ? (
+                        <p className="mt-2 text-xs leading-5 text-muted">{t.renderDeployAllowed}</p>
+                      ) : null}
                     </div>
                   </div>
 
@@ -418,6 +520,18 @@ export default function OriaPluginsSettingsPage() {
                         placeholder={t.keyPlaceholder}
                         className="h-11 w-full rounded-xl border border-border bg-background px-3.5 text-sm outline-none focus:border-border-strong"
                       />
+                      <label className="mt-3 flex items-start gap-2 text-xs leading-5 text-muted-strong">
+                        <input
+                          type="checkbox"
+                          checked={renderDeployEnabled}
+                          onChange={(event) => setRenderDeployEnabled(event.target.checked)}
+                          className="mt-1"
+                        />
+                        <span>
+                          <span className="block font-medium text-foreground">{t.renderDeploy}</span>
+                          <span>{t.renderDeployInfo}</span>
+                        </span>
+                      </label>
                       <div className="mt-3 flex flex-wrap gap-2">
                         <button
                           type="button"
@@ -458,6 +572,39 @@ export default function OriaPluginsSettingsPage() {
                       )
                     ) : (
                       <>
+                        {provider.id === "google" && !gmailSendAllowed ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void upgradeGmailSend()}
+                            className="inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-40"
+                          >
+                            {busy ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />}
+                            {t.authorizeSend}
+                          </button>
+                        ) : null}
+                        {provider.id === "github" && !githubWriteAllowed ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void upgradeGithubWrite()}
+                            className="inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-40"
+                          >
+                            {busy ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />}
+                            {t.authorizeGithubWrite}
+                          </button>
+                        ) : null}
+                        {provider.id === "supabase" && !supabaseWriteAllowed ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void upgradeSupabaseWrite()}
+                            className="inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-40"
+                          >
+                            {busy ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />}
+                            {t.authorizeSupabaseWrite}
+                          </button>
+                        ) : null}
                         <button
                           type="button"
                           disabled={busy}
@@ -468,7 +615,10 @@ export default function OriaPluginsSettingsPage() {
                           {busy ? t.testing : t.test}
                         </button>
                         {provider.id === "render" ? (
-                          <button type="button" onClick={() => setShowRenderForm(true)} className="rounded-xl border border-border px-4 py-2.5 text-xs">
+                          <button type="button" onClick={() => {
+                            setRenderDeployEnabled(renderDeployAllowed);
+                            setShowRenderForm(true);
+                          }} className="rounded-xl border border-border px-4 py-2.5 text-xs">
                             {t.reconnect}
                           </button>
                         ) : null}

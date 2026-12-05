@@ -4194,6 +4194,47 @@ def _estimate_chat_input_tokens(
     return min(max(1, estimated_tokens), MAX_CHAT_INPUT_TOKENS)
 
 
+def _oria_plugin_tools_available(*, plugin_user_id: str | None, message: str) -> bool:
+    if not plugin_user_id or not plugin_tools_requested(message):
+        return False
+    try:
+        from app.services.oria_plugin_tools import OriaPluginToolExecutor
+        return bool(OriaPluginToolExecutor(plugin_user_id).tools_for_message(message))
+    except Exception:
+        logging.getLogger(__name__).exception("ORIA_PLUGIN_RESERVATION_DISCOVERY_FAILED")
+        return False
+
+
+def _create_plugin_billing_extension(
+    *,
+    repository,
+    user_id: str,
+    reservation_id: str,
+    provider: str,
+    model: str,
+    max_output_tokens: int,
+    initial_reserved_credits: int,
+    message: str,
+    history: list[dict[str, str]],
+    attachments: list[ChatAttachment],
+    web: bool,
+):
+    """Crée le contrôle incrémental uniquement si des outils connectés sont disponibles."""
+    if not _oria_plugin_tools_available(plugin_user_id=user_id, message=message):
+        return None
+    from app.services.oria_plugin_billing import OriaPluginBillingExtension
+    return OriaPluginBillingExtension(
+        repository=repository,
+        user_id=user_id,
+        reservation_id=reservation_id,
+        provider=provider,
+        model=model,
+        max_output_tokens=max_output_tokens,
+        initial_reserved_credits=initial_reserved_credits,
+        web_enabled=web,
+    )
+
+
 def _reserve_chat_credits(
     *,
     repository,
@@ -4207,6 +4248,7 @@ def _reserve_chat_credits(
     reasoning_mode: str = "balanced",
     document_types: tuple[str, ...] = (),
     streaming: bool = False,
+    plugin_user_id: str | None = None,
 ) -> tuple[str, int, int]:
     """Quote paid chat using the output limit actually enforced upstream."""
     estimated_input_tokens = _estimate_chat_input_tokens(
@@ -4221,15 +4263,15 @@ def _reserve_chat_credits(
         reasoning_mode=reasoning_mode, web=web, attachment_count=len(attachments),
         document_types=tuple(document_types),
     )
-    # WebSocket may restart/steer up to three times on one reservation.
-    # Reserve more than the single provider response when streaming.
-    if streaming:
-        # Même avant un redémarrage/steering, une seule provision peut couvrir
-        # plusieurs réponses. Ne PAS activer de plafond réduit sur ce parcours.
+    plugin_execution = _oria_plugin_tools_available(
+        plugin_user_id=plugin_user_id, message=message,
+    )
+    # Les chats ordinaires conservent leur enveloppe de streaming historique.
+    # Un agent Plugins commence par réserver UN appel fournisseur ; chaque
+    # continuation ajoute ensuite sa propre provision avant de partir.
+    if streaming and not plugin_execution:
         provider_cap = credit_costs_config.MAX_CHAT_OUTPUT_TOKENS
-        quoted_cap = provider_cap
-    else:
-        quoted_cap = provider_cap
+    quoted_cap = provider_cap
     try:
         reserved_amount, estimated_api_xaf = TokenBillingService.estimate_reservation(
             model=model,
@@ -4238,6 +4280,8 @@ def _reserve_chat_credits(
             web_enabled=web,
             include_api_cost=True,
         )
+        # La réservation initiale ne couvre qu'un appel. Les appels suivants
+        # sont pré-autorisés progressivement sur cette même réservation.
     except TokenBillingError as error:
         raise HTTPException(
             status_code=400,
@@ -4448,6 +4492,7 @@ def _oria_openrouter_service() -> OpenRouterChatService:
             "reasoning_efforts": efforts,
             "web_search": True,
             "images": True,
+            "tool_calling": True,
         }
     return OpenRouterChatService(capabilities_by_model=capabilities)
 
@@ -4456,7 +4501,8 @@ def _oria_openrouter_preflight(*, service: OpenRouterChatService,
                                selection, message: str, history,
                                attachments: list[ChatAttachment], web: bool,
                                reasoning_mode: str, visual_mode: bool,
-                               document_types: tuple[str, ...], stream: bool):
+                               document_types: tuple[str, ...], stream: bool,
+                               plugin_user_id: str | None = None):
     """Bloque les fonctions non validées AVANT toute réservation payante."""
     payload_attachments = _attachments_for_openai(attachments)
     from app.services.oria_paid_chat_quote import paid_output_tokens
@@ -4475,6 +4521,7 @@ def _oria_openrouter_preflight(*, service: OpenRouterChatService,
             web=web, reasoning_mode=reasoning_mode, visual_mode=visual_mode,
             artifact_types=document_types, stream=stream,
             max_completion_tokens=provider_cap,
+            plugin_user_id=plugin_user_id,
         )
         quote = OpenRouterTokenBillingService.estimate_reservation(
             provider_model=selection.api_model,
@@ -4482,6 +4529,8 @@ def _oria_openrouter_preflight(*, service: OpenRouterChatService,
             max_output_tokens=provider_cap,
             web_enabled=web,
         )
+        # Une seule réponse fournisseur est provisionnée au départ.
+        # Chaque continuation Plugins étend cette même réservation avant l'appel.
     except (OpenRouterUnsupportedFeatureError, ValueError, TokenBillingError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return quote, payload_attachments
@@ -4554,11 +4603,21 @@ async def _oria_openrouter_execute_classic(*, service, selection, repository,
                                             history, web: bool, reasoning_mode: str,
                                             visual_mode: bool, is_trial_model: bool,
                                             reservation_id: str | None = None,
-                                            document_types: tuple[str, ...] = ()):
+                                            document_types: tuple[str, ...] = (),
+                                            plugin_user_id: str | None = None,
+                                            plugin_billing=None):
     """Une seule tentative, une seule réservation ; aucun retry payant caché."""
     reservation_id = reservation_id or _oria_openrouter_reserve(
         repository=repository, uid=uid, action=action, quote=quote,
     )
+    if plugin_billing is None:
+        plugin_billing = _create_plugin_billing_extension(
+            repository=repository, user_id=uid, reservation_id=reservation_id,
+            provider="openrouter", model=selection.api_model,
+            max_output_tokens=quote.max_output_tokens,
+            initial_reserved_credits=quote.reserved_credits,
+            message=message, history=history, attachments=attachments, web=web,
+        )
     try:
         response = await asyncio.to_thread(
             service.chat, model=selection.api_model, message=message,
@@ -4566,6 +4625,8 @@ async def _oria_openrouter_execute_classic(*, service, selection, repository,
             reasoning_mode=reasoning_mode, visual_mode=visual_mode,
             artifact_types=document_types,
             max_completion_tokens=quote.max_output_tokens,
+            plugin_user_id=plugin_user_id,
+            plugin_billing=plugin_billing,
         )
     except Exception as exc:
         raise _oria_openrouter_reconcile_error(
@@ -4578,7 +4639,11 @@ async def _oria_openrouter_execute_classic(*, service, selection, repository,
         raise HTTPException(status_code=503, detail=(
             "Usage ou coût OpenRouter manquant : rapprochement financier nécessaire."
         )) from exc
-    if billing.credits > quote.reserved_credits:
+    reserved_total = (
+        plugin_billing.total_reserved_credits
+        if plugin_billing is not None else quote.reserved_credits
+    )
+    if billing.credits > reserved_total:
         # On ne déclenche pas un débit non autorisé par le devis.
         raise HTTPException(status_code=503, detail=(
             "Coût fournisseur supérieur à la provision : rapprochement financier nécessaire."
@@ -4613,7 +4678,8 @@ async def _oria_openrouter_stream_route(*, selection, repository, wallet, uid: s
                                         artifact_requests, document_types,
                                         source_message_id, conversation_id,
                                         route_started_at: float,
-                                        is_trial_model: bool):
+                                        is_trial_model: bool,
+                                        plugin_user_id: str | None = None):
     """SSE OpenRouter : smart restart différé, sans dette fournisseur masquée.
 
     À la différence de response.steer chez OpenAI, OpenRouter ne modifie pas
@@ -4624,7 +4690,12 @@ async def _oria_openrouter_stream_route(*, selection, repository, wallet, uid: s
     Jamais de restart implicite, ni de tentative gratuite, ni de pièce jointe
    /document créée pendant une tentative qui doit être remplacée.
     """
-    live_modify = not bool(document_types) and not is_trial_model
+    plugin_execution = _oria_plugin_tools_available(
+        plugin_user_id=plugin_user_id, message=message,
+    )
+    # Les agents Plugins gardent une boucle sous une seule réservation ;
+    # pas de smart-restart parallèle sur ce même tour.
+    live_modify = not bool(document_types) and not is_trial_model and not plugin_execution
     try:
         service = _oria_openrouter_service()
         generation_message = (message if document_types else
@@ -4634,11 +4705,19 @@ async def _oria_openrouter_stream_route(*, selection, repository, wallet, uid: s
             history=history, attachments=attachments, web=web,
             reasoning_mode=reasoning_mode, visual_mode=visual_mode,
             document_types=document_types, stream=True,
+            plugin_user_id=plugin_user_id,
         )
     except OpenRouterChatError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     reservation_id = _oria_openrouter_reserve(
         repository=repository, uid=uid, action=action, quote=quote,
+    )
+    plugin_billing = _create_plugin_billing_extension(
+        repository=repository, user_id=uid, reservation_id=reservation_id,
+        provider="openrouter", model=selection.api_model,
+        max_output_tokens=quote.max_output_tokens,
+        initial_reserved_credits=quote.reserved_credits,
+        message=generation_message, history=history, attachments=attachments, web=web,
     )
     try:
         state = _register_active_generation(
@@ -4680,6 +4759,7 @@ async def _oria_openrouter_stream_route(*, selection, repository, wallet, uid: s
                 "generation_id": generation_id, "attempt_id": attempt_id,
                 "reasoning_mode": reasoning_mode, "reservation_id": reservation_id,
                 "reserved_credits": quote.reserved_credits, "transport": "http",
+                "plugin_billing_warning": plugin_billing is not None,
                 "live_modify": live_modify,
                 "live_modify_strategy": "deferred_restart" if live_modify else None,
                 "artifact_requests": artifact_requests,
@@ -4708,6 +4788,8 @@ async def _oria_openrouter_stream_route(*, selection, repository, wallet, uid: s
                     reasoning_mode=current_mode, visual_mode=visual_mode,
                     artifact_types=document_types, generation_id=attempt_id,
                     max_completion_tokens=current_quote.max_output_tokens,
+                    plugin_user_id=plugin_user_id,
+                    plugin_billing=plugin_billing,
                 )
                 while True:
                     if state.stop_requested:
@@ -4750,7 +4832,11 @@ async def _oria_openrouter_stream_route(*, selection, repository, wallet, uid: s
                 if usage_result is None or (not document_types and not full_response.strip()):
                     raise OpenRouterBillingUncertainError("Résultat OpenRouter incomplet.")
                 billing = OpenRouterTokenBillingService.calculate(usage_result)
-                if billing.credits > current_quote.reserved_credits:
+                reserved_total = (
+                    plugin_billing.total_reserved_credits
+                    if plugin_billing is not None else current_quote.reserved_credits
+                )
+                if billing.credits > reserved_total:
                     raise OpenRouterBillingUncertainError("Coût supérieur à la provision autorisée.")
                 result, remaining = _settle_chat_reservation(
                     repository=repository, wallet_before_reservation=current_wallet,
@@ -4806,7 +4892,7 @@ async def _oria_openrouter_stream_route(*, selection, repository, wallet, uid: s
                                 attachments=attachments, web=web,
                                 reasoning_mode=requested_mode,
                                 visual_mode=visual_mode, document_types=document_types,
-                                stream=True,
+                                stream=True, plugin_user_id=plugin_user_id,
                             )
                             # Réservation indépendante : chaque tentative payante
                             # possède sa propre ligne Supabase et son coût final.
@@ -5131,11 +5217,6 @@ async def chat(
     )
 
     selection = _oria_chat_selection(model, wallet, is_trial_model)
-    if selection.provider is ChatProvider.OPENROUTER and plugin_tools_requested(message):
-        raise HTTPException(
-            status_code=409,
-            detail="Les connexions externes ORIA Plugins nécessitent le fournisseur OpenAI actif.",
-        )
     provider_api_model = selection.api_model
     if selection.provider is ChatProvider.OPENROUTER:
         generation_message = (message if document_types else
@@ -5148,6 +5229,7 @@ async def chat(
                 attachments=attachments, web=web,
                 reasoning_mode=reasoning_mode, visual_mode=visual_mode,
                 document_types=document_types, stream=False,
+                plugin_user_id=authenticated_user_id,
             )
         except OpenRouterChatError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -5158,6 +5240,7 @@ async def chat(
             history=history, web=web, reasoning_mode=reasoning_mode,
             visual_mode=visual_mode, is_trial_model=is_trial_model,
             document_types=document_types,
+            plugin_user_id=authenticated_user_id,
         )
         if openai_response.get("finish_reason") not in {"stop", "end_turn", None}:
             openai_response["status"] = "incomplete"
@@ -5166,7 +5249,7 @@ async def chat(
         if citation_text:
             response_text += citation_text
     else:
-        reservation_id, _reserved_amount, paid_output_cap = _reserve_chat_credits(
+        reservation_id, reserved_amount, paid_output_cap = _reserve_chat_credits(
             repository=repository,
             authenticated_user_id=authenticated_user_id,
             action=action,
@@ -5176,6 +5259,13 @@ async def chat(
             attachments=attachments,
             web=web,
             reasoning_mode=reasoning_mode, document_types=document_types,
+            plugin_user_id=authenticated_user_id,
+        )
+        plugin_billing = _create_plugin_billing_extension(
+            repository=repository, user_id=authenticated_user_id,
+            reservation_id=reservation_id, provider="openai", model=model,
+            max_output_tokens=paid_output_cap, initial_reserved_credits=reserved_amount,
+            message=message, history=history, attachments=attachments, web=web,
         )
 
         openai_service = OpenAIService()
@@ -5192,20 +5282,40 @@ async def chat(
                 artifact_types=document_types,
                 max_output_tokens=paid_output_cap,
                 plugin_user_id=authenticated_user_id,
+                plugin_billing=plugin_billing,
             )
         except Exception as error:
-            try:
-                _release_chat_reservation(
-                    repository=repository,
-                    authenticated_user_id=authenticated_user_id,
-                    reservation_id=reservation_id,
+            # Un tour Plugins peut avoir déjà consommé une ou plusieurs réponses
+            # OpenAI payantes avant d'échouer. Dans ce cas, ne jamais libérer la
+            # réservation globale : garder les crédits bloqués pour rapprochement.
+            from app.services.oria_plugin_tools import plugin_tools_requested
+            if plugin_tools_requested(message):
+                logging.getLogger(__name__).error(
+                    "ORIA_OPENAI_PLUGIN_BILLING_RECONCILIATION reservation=%s error_type=%s",
+                    reservation_id,
+                    type(error).__name__,
                 )
-            except Exception:
-                pass
+            else:
+                try:
+                    _release_chat_reservation(
+                        repository=repository,
+                        authenticated_user_id=authenticated_user_id,
+                        reservation_id=reservation_id,
+                    )
+                except Exception:
+                    logging.getLogger(__name__).exception(
+                        "ORIA_OPENAI_CHAT_RESERVATION_RELEASE_FAILED reservation=%s",
+                        reservation_id,
+                    )
 
             raise HTTPException(
                 status_code=502,
-                detail=f"Impossible de contacter le service IA : {error}",
+                detail=(
+                    "Le traitement IA a échoué. La réservation est conservée "
+                    "pour vérification de la consommation."
+                    if plugin_tools_requested(message)
+                    else f"Impossible de contacter le service IA : {error}"
+                ),
             ) from error
 
         try:
@@ -5215,6 +5325,10 @@ async def chat(
                 web=web,
                 document_types=document_types,
             )
+            if plugin_billing is not None and cost > plugin_billing.total_reserved_credits:
+                raise RuntimeError(
+                    "Le coût réel dépasse la réservation autorisée ; rapprochement requis."
+                )
         except RuntimeError as error:
             # L'appel fournisseur a déjà abouti. On ne libère pas aveuglément une
             # réservation si l'usage final est inexploitable : l'API a pu facturer.
@@ -7646,11 +7760,6 @@ async def chat_stream(
     prepare_ms = (perf_counter() - prepare_started_at) * 1000
 
     selection = _oria_chat_selection(model, wallet, is_trial_model)
-    if selection.provider is ChatProvider.OPENROUTER and plugin_tools_requested(message):
-        raise HTTPException(
-            status_code=409,
-            detail="Les connexions externes ORIA Plugins nécessitent le fournisseur OpenAI actif.",
-        )
     if selection.provider is ChatProvider.OPENROUTER:
         return await _oria_openrouter_stream_route(
             selection=selection, repository=repository, wallet=wallet,
@@ -7661,6 +7770,7 @@ async def chat_stream(
             document_types=document_types, source_message_id=source_message_id,
             conversation_id=conversation_id, route_started_at=route_started_at,
             is_trial_model=is_trial_model,
+            plugin_user_id=authenticated_user_id,
         )
 
     reserve_started_at = perf_counter()
@@ -7675,6 +7785,13 @@ async def chat_stream(
         attachments=attachments,
         web=web, reasoning_mode=reasoning_mode,
         document_types=document_types, streaming=True,
+        plugin_user_id=authenticated_user_id,
+    )
+    plugin_billing = _create_plugin_billing_extension(
+        repository=repository, user_id=authenticated_user_id,
+        reservation_id=reservation_id, provider="openai", model=model,
+        max_output_tokens=paid_output_cap, initial_reserved_credits=reserved_amount,
+        message=message, history=history, attachments=attachments, web=web,
     )
 
     reserve_ms = (perf_counter() - reserve_started_at) * 1000
@@ -7764,6 +7881,7 @@ async def chat_stream(
                     "reservation_id": reservation_id,
                     "reserved_credits": reserved_amount,
                     "transport": transport,
+                    "plugin_billing_warning": plugin_billing is not None,
                     "live_modify": websocket_available,
                     "artifact_requests": artifact_requests,
                     "timing": {
@@ -7986,6 +8104,7 @@ async def chat_stream(
                         artifact_types=document_types,
                         max_output_tokens=paid_output_cap,
                         plugin_user_id=authenticated_user_id,
+                        plugin_billing=plugin_billing,
                     )
 
                     for item in stream_result:
@@ -8273,6 +8392,10 @@ async def chat_stream(
                     usage=final_usage,
                     web_search_calls=(final_web_search_calls or 0),
                 )
+                if plugin_billing is not None and billing.credits > plugin_billing.total_reserved_credits:
+                    raise RuntimeError(
+                        "Le coût réel dépasse la réservation autorisée ; rapprochement requis."
+                    )
                 cost = billing.credits
             except RuntimeError as error:
                 if status_active:

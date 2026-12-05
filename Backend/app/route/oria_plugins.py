@@ -8,6 +8,12 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from app.route.ai import _authenticate_chat_user
+from app.services import oria_plugin_actions_service as action_approvals
+from app.services.oria_plugin_actions_service import (
+    PluginActionExecutionError,
+    PluginActionExecutionUncertain,
+    execute_claimed_action,
+)
 from app.services.oria_plugins_service import (
     PluginConfigurationError,
     PluginCredentialError,
@@ -32,6 +38,7 @@ OAuthProvider = Literal["google", "github", "supabase"]
 
 class RenderConnectionPayload(BaseModel):
     api_key: str = Field(min_length=20, max_length=4096)
+    allow_deploys: bool = False
 
 
 def _user_id(
@@ -58,6 +65,55 @@ def _raise_plugin_error(exc: Exception) -> None:
         status_code=503,
         detail="Le service de connexion ORIA Plugins est momentanément indisponible.",
     ) from exc
+
+
+@router.post("/github/write-scope/start")
+def start_github_write_scope_upgrade(
+    user_id: str | None = Header(default=None, alias="user-id"),
+    authorization: str | None = Header(default=None, alias="authorization"),
+):
+    uid = _user_id(user_id, authorization)
+    try:
+        authorization_url = create_oauth_authorization_url(
+            user_id=uid, provider="github",
+            purpose="github_public_repo_write_upgrade",
+        )
+        return {"success": True, "authorization_url": authorization_url}
+    except Exception as exc:
+        _raise_plugin_error(exc)
+
+
+@router.post("/supabase/write-scope/start")
+def start_supabase_database_write_scope_upgrade(
+    user_id: str | None = Header(default=None, alias="user-id"),
+    authorization: str | None = Header(default=None, alias="authorization"),
+):
+    uid = _user_id(user_id, authorization)
+    try:
+        authorization_url = create_oauth_authorization_url(
+            user_id=uid, provider="supabase",
+            purpose="supabase_database_write_upgrade",
+        )
+        return {"success": True, "authorization_url": authorization_url}
+    except Exception as exc:
+        _raise_plugin_error(exc)
+
+
+@router.post("/google/send-scope/start")
+def start_gmail_send_scope_upgrade(
+    user_id: str | None = Header(default=None, alias="user-id"),
+    authorization: str | None = Header(default=None, alias="authorization"),
+):
+    uid = _user_id(user_id, authorization)
+    try:
+        authorization_url = create_oauth_authorization_url(
+            user_id=uid,
+            provider="google",
+            purpose="gmail_send_scope_upgrade",
+        )
+        return {"success": True, "authorization_url": authorization_url}
+    except Exception as exc:
+        _raise_plugin_error(exc)
 
 
 @router.get("/connections")
@@ -152,7 +208,7 @@ def connect_render_plugin(
 ):
     uid = _user_id(user_id, authorization)
     try:
-        connect_render(user_id=uid, api_key=payload.api_key)
+        connect_render(user_id=uid, api_key=payload.api_key, allow_deploys=payload.allow_deploys)
         return {
             "success": True,
             "connection": {
@@ -195,3 +251,87 @@ def disconnect_plugin(
         return {"success": True, "disconnected": provider}
     except Exception as exc:
         _raise_plugin_error(exc)
+
+
+def _raise_action_approval_error(exc: Exception) -> None:
+    if isinstance(exc, action_approvals.PluginActionNotAvailable):
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if isinstance(exc, PluginActionExecutionUncertain):
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if isinstance(exc, PluginActionExecutionError):
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if isinstance(exc, (ValueError,)):
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if isinstance(exc, action_approvals.PluginActionConfigurationError):
+        logger.exception("ORIA Plugins action approval store unavailable", exc_info=exc)
+        raise HTTPException(
+            status_code=503,
+            detail="Le service de confirmation ORIA Plugins est momentanément indisponible.",
+        ) from exc
+    logger.exception("ORIA Plugins action approval failed", exc_info=exc)
+    raise HTTPException(
+        status_code=503,
+        detail="La confirmation ORIA Plugins n'a pas pu être traitée.",
+    ) from exc
+
+
+@router.get("/actions/pending")
+def get_pending_plugin_actions(
+    user_id: str | None = Header(default=None, alias="user-id"),
+    authorization: str | None = Header(default=None, alias="authorization"),
+):
+    """List only the authenticated user's unexpired proposals."""
+    uid = _user_id(user_id, authorization)
+    try:
+        return {
+            "success": True,
+            "actions": action_approvals.list_pending_actions(user_id=uid),
+        }
+    except Exception as exc:
+        _raise_action_approval_error(exc)
+
+
+@router.post("/actions/{action_id}/confirm")
+def confirm_plugin_action(
+    action_id: str,
+    user_id: str | None = Header(default=None, alias="user-id"),
+    authorization: str | None = Header(default=None, alias="authorization"),
+):
+    """Explicit user confirmation followed by one atomic execution claim."""
+    uid = _user_id(user_id, authorization)
+    try:
+        claimed = action_approvals.confirm_and_claim_pending_action(
+            action_id=action_id,
+            user_id=uid,
+        )
+        result = execute_claimed_action(action=claimed, user_id=uid)
+        return {
+            "success": True,
+            "action": {
+                "id": claimed["id"],
+                "provider": claimed["provider"],
+                "action_name": claimed["action_name"],
+                "status": "succeeded",
+            },
+            "execution": "succeeded",
+            "result": result,
+        }
+    except Exception as exc:
+        _raise_action_approval_error(exc)
+
+
+@router.post("/actions/{action_id}/cancel")
+def cancel_plugin_action(
+    action_id: str,
+    user_id: str | None = Header(default=None, alias="user-id"),
+    authorization: str | None = Header(default=None, alias="authorization"),
+):
+    uid = _user_id(user_id, authorization)
+    try:
+        action_approvals.cancel_pending_action(
+            action_id=action_id,
+            user_id=uid,
+        )
+        return {"success": True, "cancelled": True}
+    except Exception as exc:
+        _raise_action_approval_error(exc)

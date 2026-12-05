@@ -41,6 +41,7 @@ import { createClient } from "@/lib/supabase/client";
 import type { ChatMessage, Conversation } from "@/types/lbv";
 import { OriaMathBlock, OriaMathInline } from "@/components/oria-math/OriaMathRenderer";
 import { OriaRichMessage } from "@/components/oria-chat/OriaRichMessage"; // ORIA_COLLAB_P10_SHARED_RICH_RENDERER
+import OriaPluginActionApprovals from "@/components/oria-chat/OriaPluginActionApprovals";
 
 // Moteur avance charge uniquement si une reponse contient un bloc visuel.
 // Le composant historique reste disponible comme solution de secours.
@@ -3522,6 +3523,7 @@ export default function ChatPage() {
 
   const [error, setError] =
     useState<string | null>(null);
+  const [pluginBillingWarning, setPluginBillingWarning] = useState(false);
 
   // Artifacts du Chat (PDF, DOCX, code, etc.) : indépendants du Mini-Studio.
   // Cette collection doit rester dans le Chat pour le streaming,
@@ -5702,6 +5704,7 @@ export default function ChatPage() {
     }
     const now = new Date().toISOString();
     setError(null);
+    setPluginBillingWarning(false);
     setIsThinking(true);
     const freeController = new AbortController();
     requestAbortRef.current = freeController;
@@ -6428,6 +6431,9 @@ export default function ChatPage() {
             eventName ===
             "start"
           ) {
+            if (eventData.plugin_billing_warning === true) {
+              setPluginBillingWarning(true);
+            }
             const liveModify =
               Boolean(
                 eventData.live_modify,
@@ -7550,11 +7556,24 @@ export default function ChatPage() {
 
         <div className="flex w-full min-w-0 max-w-full flex-1 flex-col px-3 pb-3 sm:px-8 sm:pb-4">
           <div className="relative mx-auto flex w-full min-w-0 max-w-full flex-1 flex-col">
+            {pluginBillingWarning && (
+              <div role="note" className="mx-auto mt-4 w-full max-w-3xl rounded-xl border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-xs leading-relaxed text-muted-strong">
+                <p className="mb-1 font-semibold text-foreground">
+                  {language === "fr" ? "Attention à la consommation de crédits" : "Attention: credit consumption"}
+                </p>
+                {language === "fr"
+                  ? "Les appels successifs de l'agent IA pendant une exécution avec plugins peuvent consommer une part importante, voire la totalité, des crédits de votre pack. Oria vérifie votre solde avant chaque nouvel appel et s'arrête proprement si une réservation supplémentaire n'est plus possible."
+                  : "Successive AI-agent calls during a plugin execution may use a significant part, or even all, of your pack credits. Oria checks your balance before each additional call and stops cleanly when another reservation is no longer possible."}
+              </div>
+            )}
+
             {error && (
               <div className="mx-auto mt-4 w-full max-w-3xl rounded-2xl border border-border bg-surface-secondary px-4 py-3 text-sm text-muted-strong">
                 {localizeFrontendError(error, language)}
               </div>
             )}
+
+            <OriaPluginActionApprovals language={language} />
 
             {/* ==================================================
                 EMPTY STATE
