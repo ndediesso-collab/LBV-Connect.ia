@@ -726,6 +726,10 @@ class OpenRouterChatService:
                     })
 
                 if not assistant_tool_calls:
+                    if tool_limit_reached and plugin_billing is not None:
+                        final_content = plugin_billing.stop_message
+                        final_finish_reason = "oria_tool_limit"
+                        break
                     raise OpenRouterBillingUncertainError(
                         "Appel d'outil OpenRouter incomplet.", request_id=request_id,
                     )
