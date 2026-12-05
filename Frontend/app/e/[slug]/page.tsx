@@ -15,7 +15,7 @@ type PublicEvent = {
   starts_at: string; ends_at: string | null; timezone: string; currency: string;
   sales_open_at: string | null; sales_close_at: string | null;
   airtel_money_number: string | null; moov_money_number: string | null;
-  payment_instructions: string | null; ticket_types: TicketType[];
+  payment_instructions: string | null; banner_url?: string | null; ticket_types: TicketType[];
 };
 type PublicOrder = {
   order: {
@@ -215,6 +215,15 @@ export default function PublicEventPurchasePage() {
     <main className="min-h-screen bg-background px-4 py-7 text-foreground sm:px-6 sm:py-10">
       <div className="mx-auto grid max-w-6xl items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(420px,0.92fr)] lg:gap-7">
         <div className="grid gap-4">
+          {event.banner_url && (
+            <div className="overflow-hidden rounded-[2rem] border border-border bg-surface shadow-sm">
+              <img
+                src={event.banner_url}
+                alt={"Bannière de " + event.title}
+                className="h-36 w-full object-cover sm:h-48 lg:h-56"
+              />
+            </div>
+          )}
           <section className="relative isolate self-start overflow-hidden rounded-[2rem] bg-gradient-to-br from-neutral-950 via-neutral-900 to-amber-950 p-6 text-white shadow-xl sm:p-9">
             <div aria-hidden="true" className="pointer-events-none absolute -right-7 -top-8 -z-10 rotate-[-16deg] text-white/[0.07]">
               <Ticket size={230} strokeWidth={1.1} />
