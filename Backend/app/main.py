@@ -19,6 +19,7 @@ from app.route.oria_commerce import router as oria_commerce_router
 from app.route.oria_commerce_customers import router as oria_commerce_customers_router
 from app.route.oria_commerce_catalog import router as oria_commerce_catalog_router
 from app.route.oria_commerce_operations import router as oria_commerce_operations_router
+from app.route.oria_commerce_analytics import router as oria_commerce_analytics_router
 from app.route.oria_commerce_ticketing import router as oria_commerce_ticketing_router, public_router as oria_commerce_public_ticketing_router
 from app.route.oria_whatsapp import router as oria_whatsapp_router
 from app.route.collab_profiles import router as collab_profiles_router
@@ -199,6 +200,7 @@ app.include_router(oria_commerce_router)
 app.include_router(oria_commerce_customers_router)
 app.include_router(oria_commerce_catalog_router)
 app.include_router(oria_commerce_operations_router)
+app.include_router(oria_commerce_analytics_router)
 app.include_router(oria_commerce_ticketing_router)
 app.include_router(oria_commerce_public_ticketing_router)
 app.include_router(oria_whatsapp_router)
