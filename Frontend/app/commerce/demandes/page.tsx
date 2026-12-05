@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { Bot, Check, Clock3, CreditCard, LoaderCircle, Mail, RefreshCw, Search, UserRound, X } from "lucide-react";
+import { Bot, Check, Clock3, CreditCard, LoaderCircle, Mail, RefreshCw, Search, UserRound } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
@@ -386,7 +386,7 @@ export default function CommerceAssistantRequestsPage() {
         {notice && <p role="status" className="mb-5 rounded-xl border border-border bg-surface-secondary px-4 py-3 text-sm">{notice}</p>}
         <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted">ORIA Activité · Demandes de l'Assistant</p>
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted">ORIA Activité · Demandes de l&apos;Assistant</p>
             <h1 className="mt-2 text-2xl font-semibold tracking-tight">Demandes reçues par l&apos;assistant</h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">Cette vue affiche les demandes déjà enregistrées par ORIA Assistant et reliées à vos fiches clients Commerce. Elle ne crée pas de copie supplémentaire.</p>
           </div>
@@ -595,7 +595,7 @@ export default function CommerceAssistantRequestsPage() {
                     ) : !selected.merchant_validated_at ? (
                       <>
                         <p className="text-sm font-semibold">Publication des documents</p>
-                        <p className="mt-1 text-xs leading-5 text-muted">Cette validation autorise uniquement la publication d'un PDF dans la conversation. Elle ne vaut ni acceptation commerciale ni confirmation d'encaissement ; ces décisions se gèrent séparément ci-dessus.</p>
+                        <p className="mt-1 text-xs leading-5 text-muted">Cette validation autorise uniquement la publication d&apos;un PDF dans la conversation. Elle ne vaut ni acceptation commerciale ni confirmation d&apos;encaissement ; ces décisions se gèrent séparément ci-dessus.</p>
                         <button type="button" onClick={() => void validateRequest()} disabled={saving || selected.workflow?.workflow_status === "cancelled" || selected.workflow?.workflow_status === "rejected" || selected.workflow?.workflow_status === "expired"} className="mt-3 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-50">{saving ? "Validation…" : "J’ai vérifié : valider manuellement"}</button>
                       </>
                     ) : (
@@ -621,7 +621,7 @@ export default function CommerceAssistantRequestsPage() {
                     )}
                   </div>
                   <div className="mt-5"><h3 className="text-sm font-semibold">Historique de la conversation</h3><div className="mt-3 max-h-[360px] space-y-3 overflow-y-auto rounded-xl border border-border bg-background p-3">{(selected.messages || []).length === 0 ? <p className="p-3 text-xs text-muted">Aucun message disponible.</p> : selected.messages?.map(message => <div key={message.id} className={`max-w-[92%] rounded-xl p-3 text-xs leading-5 ${message.role === "user" ? "ml-auto bg-foreground text-background" : "bg-surface-secondary text-foreground"}`}><p className="mb-1 text-[10px] font-semibold opacity-60">{message.role === "user" ? "Client" : selected.assistant_name}</p><p className="whitespace-pre-wrap">{message.content}</p></div>)}</div></div>
-                  <p className="mt-4 text-[11px] leading-5 text-muted">La demande, la décision commerciale et le paiement sont suivis séparément. Un paiement déclaré par le client reste en attente jusqu'à sa vérification réelle par le propriétaire.</p>
+                  <p className="mt-4 text-[11px] leading-5 text-muted">La demande, la décision commerciale et le paiement sont suivis séparément. Un paiement déclaré par le client reste en attente jusqu&apos;à sa vérification réelle par le propriétaire.</p>
                 </div>}
             </section>
           </div>
