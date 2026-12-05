@@ -81,13 +81,13 @@ class OriaPluginBillingExtension:
     def _completed_actions_text(self) -> str:
         if not self.completed_actions:
             return (
-                "\\n\\nAucune action de plugin n'a été confirmée avant cet arrêt."
+                "\n\nAucune action de plugin n'a été confirmée avant cet arrêt."
             )
         lines = [
             f"- {name} : {status}"
             for name, status in self.completed_actions
         ]
-        return "\\n\\nÉtapes traitées avant l'arrêt :\\n" + "\\n".join(lines)
+        return "\n\nÉtapes traitées avant l'arrêt :\n" + "\n".join(lines)
 
     @property
     def interrupted(self) -> bool:
