@@ -1,210 +1,183 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
-import {
-  ArrowLeft, CheckCircle2, Download, FileText, LoaderCircle, Plus, RefreshCw,
-  Wallet, XCircle,
-} from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ArrowLeft, CheckCircle2, CircleDollarSign, Download, FileText, LoaderCircle, Mail, Plus, RefreshCw, Wallet } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
 
 type Business = { id: string; name: string; currency: string; member_role?: string };
-type Customer = { id: string; display_name: string; status: string };
+type Customer = { id: string; display_name: string; company_name?: string | null; status: string };
 type Operation = {
-  id: string;
-  reference: string;
-  customer_id: string;
-  customer_name?: string;
-  operation_type: string;
-  title: string;
-  status: string;
-  currency: string;
-  total_amount: number;
-  occurred_at: string;
-  amount_paid?: number;
-  balance_due?: number;
+  id: string; business_id: string; customer_id: string; reference: string;
+  operation_type: string; title: string; description?: string | null; status: string;
+  currency: string; total_amount: number; amount_paid: number; balance_due: number;
+  payment_status?: string; occurred_at: string; created_at: string;
 };
 type Payment = {
-  id: string;
-  direction: "payment" | "refund";
-  amount: number;
-  currency: string;
-  payment_method: string;
-  status: string;
-  payment_reference?: string | null;
-  created_at?: string;
-  confirmed_at?: string | null;
-  note?: string | null;
+  id: string; operation_id: string; direction: string; amount: number;
+  currency: string; payment_method: string; status: string;
+  payment_reference?: string | null; note?: string | null; confirmed_at?: string | null;
+  rejected_at?: string | null; rejection_reason?: string | null; created_at: string;
 };
 type Document = {
-  id: string;
-  document_type: string;
-  document_number: string;
-  status: string;
-  payment_id?: string | null;
-  created_at?: string;
-};
-type OperationDetail = Operation & { items?: Array<{ name: string; quantity: number; unit_price: number; line_total: number }> };
-
-const TYPE_LABELS: Record<string, string> = {
-  sale: "Vente", rental: "Location", service: "Prestation",
-  reservation: "Réservation", ticketing: "Billetterie", other: "Autre",
-};
-const STATUS_LABELS: Record<string, string> = {
-  draft: "Brouillon", confirmed: "Confirmée", in_progress: "En cours",
-  completed: "Terminée", cancelled: "Annulée",
-};
-const PAYMENT_LABELS: Record<string, string> = {
-  airtel_money: "Airtel Money", moov_money: "Moov Money", cash: "Espèces",
-  bank_transfer: "Virement", card: "Carte", cheque: "Chèque", other: "Autre",
+  id: string; document_type: string; document_number: string; title: string;
+  status: string; amount: number; currency: string; created_at: string;
 };
 
-function money(value: number | string | null | undefined, currency: string) {
-  const amount = Number(value ?? 0);
-  return Number.isFinite(amount)
-    ? new Intl.NumberFormat("fr-GA", { maximumFractionDigits: 0 }).format(amount) + " " + currency
-    : "—";
+function money(amount: number | string | null | undefined, currency: string) {
+  const numeric = Number(amount || 0);
+  return new Intl.NumberFormat("fr-GA", { maximumFractionDigits: 0 }).format(Number.isFinite(numeric) ? numeric : 0) + " " + currency;
 }
 function dateLabel(value?: string | null) {
   if (!value) return "—";
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime())
-    ? value
-    : new Intl.DateTimeFormat("fr-GA", { dateStyle: "medium", timeStyle: "short" }).format(parsed);
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat("fr-GA", { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
+const operationLabels: Record<string, string> = {
+  sale: "Vente", rental: "Location", service: "Prestation", reservation: "Réservation", ticketing: "Billetterie", other: "Autre",
+};
+const statusLabels: Record<string, string> = {
+  draft: "Brouillon", confirmed: "Confirmée", in_progress: "En cours", completed: "Terminée", cancelled: "Annulée",
+};
+const paymentStatusLabels: Record<string, string> = {
+  unpaid: "Non réglée", partially_paid: "Partiellement réglée", paid: "Payée", refunded: "Remboursée", cancelled: "Annulée",
+};
+const methodLabels: Record<string, string> = {
+  airtel_money: "Airtel Money", moov_money: "Moov Money", cash: "Espèces",
+  bank_transfer: "Virement", card: "Carte bancaire", cheque: "Chèque", other: "Autre",
+};
 
-export default function ActivityOperationsPage() {
-  const router = useRouter();
+export default function OriaActivityOperationsPage() {
   const supabase = useMemo(() => createClient(), []);
   const [businesses, setBusinesses] = useState<Business[]>([]);
   const [businessId, setBusinessId] = useState("");
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [operations, setOperations] = useState<Operation[]>([]);
-  const [selectedId, setSelectedId] = useState("");
-  const [detail, setDetail] = useState<OperationDetail | null>(null);
+  const [selected, setSelected] = useState<Operation | null>(null);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [documents, setDocuments] = useState<Document[]>([]);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [showCreate, setShowCreate] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [showCreate, setShowCreate] = useState(false);
+  const [filter, setFilter] = useState("all");
+  const [search, setSearch] = useState("");
   const [operationForm, setOperationForm] = useState({
     customer_id: "", operation_type: "sale", title: "", description: "",
-    item_name: "", quantity: "1", unit_price: "0",
+    item_type: "product", item_name: "", quantity: "1", unit_price: "",
   });
   const [paymentForm, setPaymentForm] = useState({
     amount: "", payment_method: "airtel_money", payment_reference: "", note: "",
   });
+  const [confirmingPayment, setConfirmingPayment] = useState("");
+  const [confirmFields, setConfirmFields] = useState({ payment_reference: "", note: "" });
 
   const api = useCallback(async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session?.access_token) throw new Error("Session ORIA expirée. Reconnecte-toi.");
+    const result = await supabase.auth.getSession();
+    const session = result.data.session;
+    if (!session || !session.access_token) throw new Error("Session ORIA expirée. Reconnecte-toi.");
     const headers = new Headers(init.headers);
-    headers.set("Content-Type", "application/json");
-    headers.set("Authorization", `Bearer ${session.access_token}`);
+    headers.set("Authorization", "Bearer " + session.access_token);
+    if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
     const response = await fetch(API_URL + path, { ...init, headers, cache: "no-store" });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : "Une erreur est survenue.");
     return payload as T;
   }, [supabase]);
 
-  const loadBusinesses = useCallback(async () => {
-    const payload = await api<{ businesses: Business[] }>("/commerce/activities");
-    const rows = Array.isArray(payload.businesses) ? payload.businesses : [];
-    setBusinesses(rows);
-    setBusinessId(current => rows.some(item => item.id === current) ? current : rows[0]?.id || "");
+  const loadOperations = useCallback(async (id: string, status = filter) => {
+    if (!id) { setOperations([]); return; }
+    const query = status === "all" ? "" : "?status=" + encodeURIComponent(status);
+    const payload = await api<{ operations: Operation[] }>("/commerce/businesses/" + id + "/operations" + query);
+    setOperations(Array.isArray(payload.operations) ? payload.operations : []);
+  }, [api, filter]);
+
+  const loadCustomers = useCallback(async (id: string) => {
+    if (!id) { setCustomers([]); return; }
+    const payload = await api<{ customers: Customer[] }>("/commerce/businesses/" + id + "/customers?limit=100&offset=0&status=customer");
+    const customersPayload = Array.isArray(payload.customers) ? payload.customers : [];
+    const prospectPayload = await api<{ customers: Customer[] }>("/commerce/businesses/" + id + "/customers?limit=100&offset=0&status=lead");
+    const prospects = Array.isArray(prospectPayload.customers) ? prospectPayload.customers : [];
+    setCustomers(customersPayload.concat(prospects));
   }, [api]);
 
-  const loadOperations = useCallback(async () => {
-    if (!businessId) { setOperations([]); setSelectedId(""); return; }
-    const payload = await api<{ operations: Operation[] }>(
-      `/commerce/businesses/${businessId}/operations?limit=100&offset=0`,
-    );
-    const rows = Array.isArray(payload.operations) ? payload.operations : [];
-    setOperations(rows);
-    setSelectedId(current => rows.some(item => item.id === current) ? current : rows[0]?.id || "");
-  }, [api, businessId]);
-
-  const loadCustomers = useCallback(async () => {
-    if (!businessId) { setCustomers([]); return; }
-    const payload = await api<{ customers: Customer[] }>(
-      `/commerce/businesses/${businessId}/customers?limit=100&offset=0&status=customer`,
-    );
-    const rows = Array.isArray(payload.customers) ? payload.customers : [];
-    setCustomers(rows);
-    setOperationForm(current => ({
-      ...current,
-      customer_id: rows.some(item => item.id === current.customer_id) ? current.customer_id : rows[0]?.id || "",
-    }));
-  }, [api, businessId]);
-
-  const loadDetail = useCallback(async (operationId: string) => {
-    if (!businessId || !operationId) {
-      setDetail(null); setPayments([]); setDocuments([]);
-      return;
-    }
-    const [operationPayload, paymentPayload, documentPayload] = await Promise.all([
-      api<{ operation: OperationDetail }>(`/commerce/businesses/${businessId}/operations/${operationId}`),
-      api<{ payments: Payment[] }>(`/commerce/businesses/${businessId}/operations/${operationId}/payments`),
-      api<{ documents: Document[] }>(`/commerce/businesses/${businessId}/operations/${operationId}/documents`),
+  const loadDetails = useCallback(async (id: string, operationId: string) => {
+    const [detail, paymentPayload, documentPayload] = await Promise.all([
+      api<{ operation: Operation }>("/commerce/businesses/" + id + "/operations/" + operationId),
+      api<{ payments: Payment[] }>("/commerce/businesses/" + id + "/operations/" + operationId + "/payments"),
+      api<{ documents: Document[] }>("/commerce/businesses/" + id + "/operations/" + operationId + "/documents"),
     ]);
-    setDetail(operationPayload.operation);
+    setSelected(detail.operation);
     setPayments(Array.isArray(paymentPayload.payments) ? paymentPayload.payments : []);
     setDocuments(Array.isArray(documentPayload.documents) ? documentPayload.documents : []);
-  }, [api, businessId]);
+  }, [api]);
 
-  const refresh = useCallback(async () => {
-    if (!businessId) return;
+  const reload = useCallback(async (id = businessId) => {
+    if (!id) return;
     setError("");
-    await Promise.all([loadOperations(), loadCustomers()]);
-  }, [businessId, loadCustomers, loadOperations]);
+    setLoading(true);
+    try {
+      await Promise.all([loadCustomers(id), loadOperations(id)]);
+      if (selected && selected.business_id === id) await loadDetails(id, selected.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de charger les opérations.");
+    } finally {
+      setLoading(false);
+    }
+  }, [businessId, selected, loadCustomers, loadOperations, loadDetails]);
 
   useEffect(() => {
     let active = true;
-    void Promise.resolve().then(loadBusinesses)
-      .catch(err => { if (active) setError(err instanceof Error ? err.message : "Impossible de charger les activités."); })
+    void api<{ businesses: Business[] }>("/commerce/businesses").then(payload => {
+      if (!active) return;
+      const rows = Array.isArray(payload.businesses) ? payload.businesses : [];
+      setBusinesses(rows);
+      setBusinessId(rows[0] ? rows[0].id : "");
+    }).catch(err => {
+      if (active) setError(err instanceof Error ? err.message : "Impossible de charger les activités.");
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [api]);
+
+  useEffect(() => {
+    if (!businessId) return;
+    let active = true;
+    setSelected(null);
+    setPayments([]);
+    setDocuments([]);
+    setLoading(true);
+    Promise.all([loadCustomers(businessId), loadOperations(businessId, filter)])
+      .catch(err => { if (active) setError(err instanceof Error ? err.message : "Impossible de charger les opérations."); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [loadBusinesses]);
+  }, [businessId, filter, loadCustomers, loadOperations]);
 
-  useEffect(() => {
-    if (!businessId) return;
-    let active = true;
-    void Promise.resolve().then(refresh).catch(err => {
-      if (active) setError(err instanceof Error ? err.message : "Impossible de charger les opérations.");
-    });
-    return () => { active = false; };
-  }, [businessId, refresh]);
+  const business = businesses.find(row => row.id === businessId);
+  const canWrite = Boolean(business && business.member_role !== "reader");
+  const filtered = operations.filter(row => {
+    const term = search.trim().toLowerCase();
+    if (!term) return true;
+    return [row.reference, row.title, row.operation_type].some(value => String(value || "").toLowerCase().includes(term));
+  });
 
-  useEffect(() => {
-    if (!selectedId) { setDetail(null); setPayments([]); setDocuments([]); return; }
-    let active = true;
-    void Promise.resolve().then(() => loadDetail(selectedId)).catch(err => {
-      if (active) setError(err instanceof Error ? err.message : "Impossible de charger le détail de l'opération.");
-    });
-    return () => { active = false; };
-  }, [loadDetail, selectedId]);
-
-  const selectedBusiness = businesses.find(item => item.id === businessId) || null;
-  const canWrite = Boolean(selectedBusiness?.member_role && selectedBusiness.member_role !== "reader");
-  const balance = detail?.balance_due ?? Math.max(
-    0,
-    Number(detail?.total_amount || 0) - payments
-      .filter(item => item.status === "confirmed")
-      .reduce((sum, item) => sum + (item.direction === "refund" ? -Number(item.amount) : Number(item.amount)), 0),
-  );
-
-  async function createOperation(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!businessId || !canWrite) return;
-    setBusy(true); setError(""); setNotice("");
+  const createOperation = async () => {
+    if (!businessId || !operationForm.customer_id || !operationForm.title.trim() || !operationForm.item_name.trim()) {
+      setError("Sélectionne un client et renseigne l'objet de l'opération et sa première ligne.");
+      return;
+    }
+    const quantity = Number(operationForm.quantity);
+    const unitPrice = Number(operationForm.unit_price);
+    if (!Number.isFinite(quantity) || quantity <= 0 || !Number.isSafeInteger(unitPrice) || unitPrice < 0) {
+      setError("Vérifie la quantité et le prix unitaire.");
+      return;
+    }
+    setSaving(true);
+    setError("");
     try {
-      if (!operationForm.customer_id) throw new Error("Ajoute d'abord une fiche client.");
-      await api(`/commerce/businesses/${businessId}/operations`, {
+      const payload = await api<{ operation: Operation }>("/commerce/businesses/" + businessId + "/operations", {
         method: "POST",
         body: JSON.stringify({
           customer_id: operationForm.customer_id,
@@ -213,284 +186,287 @@ export default function ActivityOperationsPage() {
           description: operationForm.description.trim() || null,
           status: "confirmed",
           source: "manual",
-          occurred_at: new Date().toISOString(),
           items: [{
-            item_type: operationForm.operation_type === "rental" ? "rental" : operationForm.operation_type === "service" ? "service" : "product",
-            name: operationForm.item_name.trim() || operationForm.title.trim(),
-            quantity: Number(operationForm.quantity),
-            unit_price: Number(operationForm.unit_price),
+            item_type: operationForm.item_type,
+            name: operationForm.item_name.trim(),
+            quantity,
+            unit_price: unitPrice,
           }],
         }),
       });
       setShowCreate(false);
-      setOperationForm(current => ({
-        ...current, title: "", description: "", item_name: "", quantity: "1", unit_price: "0",
-      }));
-      setNotice("Opération créée. Aucun encaissement n'est comptabilisé avant confirmation d'un paiement.");
-      await loadOperations();
+      setOperationForm({ customer_id: "", operation_type: "sale", title: "", description: "", item_type: "product", item_name: "", quantity: "1", unit_price: "" });
+      await loadOperations(businessId);
+      await loadDetails(businessId, payload.operation.id);
+      setNotice("Opération enregistrée. Aucun encaissement n'est comptabilisé tant qu'un paiement n'a pas été confirmé.");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Impossible de créer l'opération.");
-    } finally { setBusy(false); }
-  }
+      setError(err instanceof Error ? err.message : "Impossible d'enregistrer l'opération.");
+    } finally {
+      setSaving(false);
+    }
+  };
 
-  async function createPayment(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!businessId || !detail || !canWrite) return;
-    setBusy(true); setError(""); setNotice("");
+  const createPayment = async () => {
+    if (!businessId || !selected) return;
+    const amount = Number(paymentForm.amount);
+    if (!Number.isSafeInteger(amount) || amount <= 0 || amount > Number(selected.balance_due)) {
+      setError("Le montant doit être positif et ne pas dépasser le solde restant.");
+      return;
+    }
+    setSaving(true);
+    setError("");
     try {
-      await api(`/commerce/businesses/${businessId}/operations/${detail.id}/payments`, {
+      const mobile = paymentForm.payment_method === "airtel_money" || paymentForm.payment_method === "moov_money";
+      await api("/commerce/businesses/" + businessId + "/operations/" + selected.id + "/payments", {
         method: "POST",
         body: JSON.stringify({
-          amount: Number(paymentForm.amount),
+          direction: "payment",
+          amount,
           payment_method: paymentForm.payment_method,
-          status: "pending",
+          status: mobile ? "submitted" : "pending",
           payment_reference: paymentForm.payment_reference.trim() || null,
           note: paymentForm.note.trim() || null,
-          direction: "payment",
           source: "manual",
         }),
       });
       setPaymentForm({ amount: "", payment_method: "airtel_money", payment_reference: "", note: "" });
-      setNotice("Versement enregistré en attente. Confirme-le uniquement après avoir vérifié la réception réelle.");
-      await loadDetail(detail.id);
-      await loadOperations();
+      await loadDetails(businessId, selected.id);
+      await loadOperations(businessId);
+      setNotice("Versement enregistré en attente de vérification. Il n'est pas encore compté comme encaissé.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossible d'enregistrer le versement.");
-    } finally { setBusy(false); }
-  }
+    } finally {
+      setSaving(false);
+    }
+  };
 
-  async function confirmPayment(payment: Payment) {
-    if (!businessId || !canWrite) return;
-    if (!window.confirm("Confirmer cet encaissement après vérification réelle du transfert ?")) return;
-    setBusy(true); setError(""); setNotice("");
-    try {
-      const note = window.prompt("Note de vérification (facultatif) :") || "";
-      await api(`/commerce/businesses/${businessId}/payments/${payment.id}/confirm`, {
-        method: "POST",
-        body: JSON.stringify({ payment_reference: payment.payment_reference || null, note: note.trim() || null }),
-      });
-      setNotice("Encaissement confirmé. Le reçu correspondant est maintenant disponible.");
-      await loadDetail(detail!.id);
-      await loadOperations();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Impossible de confirmer l'encaissement.");
-    } finally { setBusy(false); }
-  }
-
-  async function rejectPayment(payment: Payment) {
-    if (!businessId || !canWrite) return;
-    const reason = window.prompt("Motif du rejet :") || "";
-    if (!reason.trim()) return;
-    setBusy(true); setError(""); setNotice("");
-    try {
-      await api(`/commerce/businesses/${businessId}/payments/${payment.id}/reject`, {
-        method: "POST", body: JSON.stringify({ reason: reason.trim() }),
-      });
-      setNotice("Versement rejeté. Il ne compte pas dans les encaissements.");
-      await loadDetail(detail!.id);
-      await loadOperations();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Impossible de rejeter ce versement.");
-    } finally { setBusy(false); }
-  }
-
-  async function downloadDocument(document: Document) {
+  const confirmPayment = async (paymentId: string) => {
     if (!businessId) return;
-    setBusy(true); setError("");
+    setSaving(true);
+    setError("");
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session?.access_token) throw new Error("Session ORIA expirée.");
-      const response = await fetch(
-        `${API_URL}/commerce/businesses/${businessId}/documents/${document.id}/pdf`,
-        { headers: { Authorization: `Bearer ${session.access_token}` }, cache: "no-store" },
+      const payload = await api<{ payment: { document?: { document_number?: string }; document_generation_pending?: boolean } }>(
+        "/commerce/businesses/" + businessId + "/payments/" + paymentId + "/confirm",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            payment_reference: confirmFields.payment_reference.trim() || null,
+            note: confirmFields.note.trim() || null,
+          }),
+        },
       );
-      if (!response.ok) {
-        const payload = await response.json().catch(() => ({}));
-        throw new Error(payload.detail || "Téléchargement impossible.");
+      setConfirmingPayment("");
+      setConfirmFields({ payment_reference: "", note: "" });
+      if (selected) {
+        await loadDetails(businessId, selected.id);
+        await loadOperations(businessId);
       }
+      setNotice(payload.payment.document_generation_pending
+        ? "Paiement confirmé. Le reçu est enregistré, mais son PDF doit être généré lors du téléchargement."
+        : "Paiement confirmé. Le reçu correspondant est disponible dans les documents.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de confirmer le paiement.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const downloadDocument = async (documentId: string, filename: string) => {
+    if (!businessId) return;
+    setError("");
+    try {
+      const result = await supabase.auth.getSession();
+      const token = result.data.session?.access_token;
+      if (!token) throw new Error("Session ORIA expirée.");
+      const response = await fetch(API_URL + "/commerce/businesses/" + businessId + "/documents/" + documentId + "/pdf", {
+        headers: { Authorization: "Bearer " + token },
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error("Le PDF n'est pas disponible.");
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
-      const anchor = window.document.createElement("a");
+      const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = (document.document_number || "recu-oria") + ".pdf";
-      window.document.body.appendChild(anchor);
+      anchor.download = filename + ".pdf";
+      document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
       URL.revokeObjectURL(url);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Impossible de télécharger ce document.");
-    } finally { setBusy(false); }
-  }
+      setError(err instanceof Error ? err.message : "Téléchargement indisponible.");
+    }
+  };
 
-  async function emailDocument(document: Document) {
+  const sendReceiptEmail = async (documentId: string) => {
     if (!businessId) return;
-    const recipient_email = window.prompt("Adresse e-mail du client (laisser vide pour utiliser celle de sa fiche) :") || null;
-    setBusy(true); setError(""); setNotice("");
+    setSaving(true);
+    setError("");
     try {
-      const result = await api<{ delivery: { status: string; detail?: string } }>(
-        `/commerce/businesses/${businessId}/documents/${document.id}/send-email`,
-        { method: "POST", body: JSON.stringify({ recipient_email }) },
+      const payload = await api<{ delivery: { status: string; detail?: string; recipient?: string } }>(
+        "/commerce/businesses/" + businessId + "/documents/" + documentId + "/send-email",
+        { method: "POST", body: JSON.stringify({ recipient_email: null }) },
       );
-      setNotice(result.delivery?.status === "sent" ? "Reçu envoyé par e-mail." : result.delivery?.detail || "L'envoi e-mail n'a pas abouti.");
+      setNotice(payload.delivery.status === "sent" || payload.delivery.status === "already_sent"
+        ? "E-mail envoyé ou déjà transmis au destinataire."
+        : (payload.delivery.detail || "État de la livraison : " + payload.delivery.status));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Impossible d'envoyer le reçu.");
-    } finally { setBusy(false); }
-  }
-
-  if (loading) {
-    return <main className="grid min-h-screen place-items-center text-muted"><LoaderCircle className="animate-spin" size={24} /></main>;
-  }
+      setError(err instanceof Error ? err.message : "Échec de l'envoi du reçu.");
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
-    <main className="min-h-screen bg-background px-4 py-6 text-foreground sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-7xl">
-        <Link href="/commerce" className="inline-flex items-center gap-2 text-sm text-muted hover:text-foreground"><ArrowLeft size={16} /> Retour à l&apos;activité</Link>
-        <header className="mt-5 flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.15em] text-muted">ORIA Activité</p>
-            <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">Opérations, paiements et reçus</h1>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">Enregistre les ventes, locations et prestations. Chaque encaissement reste en attente jusqu&apos;à sa confirmation réelle.</p>
+    <main className="min-h-screen bg-background text-foreground">
+      <header className="sticky top-0 z-30 border-b border-border bg-background/90 backdrop-blur-xl">
+        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <div className="flex min-w-0 items-center gap-3">
+            <Link href="/commerce" aria-label="Retour à ORIA Activité" className="grid size-9 shrink-0 place-items-center rounded-xl border border-border hover:bg-surface-secondary"><ArrowLeft size={17} /></Link>
+            <div className="grid size-9 shrink-0 place-items-center rounded-xl bg-foreground text-background"><Wallet size={18} /></div>
+            <div><p className="text-sm font-semibold">ORIA <span className="font-normal text-muted">/ Activité</span></p><p className="text-[11px] text-muted">Opérations commerciales et paiements</p></div>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => void refresh()} disabled={!businessId || busy} className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-xs font-semibold"><RefreshCw size={14} /> Actualiser</button>
-            <button type="button" onClick={() => setShowCreate(true)} disabled={!businessId || !canWrite || busy} className="inline-flex items-center gap-2 rounded-xl bg-foreground px-3 py-2.5 text-xs font-semibold text-background disabled:opacity-40"><Plus size={14} /> Nouvelle opération</button>
-          </div>
-        </header>
-
-        <div className="mt-5 flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-surface p-4">
-          <label className="grid min-w-[220px] flex-1 gap-1 text-[10px] font-semibold text-muted">Activité sélectionnée
-            <select value={businessId} onChange={event => { setBusinessId(event.target.value); setSelectedId(""); }} className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground">
-              {businesses.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          <div className="flex items-center gap-2">
+            <Link href="/commerce/bilan-commercial" className="hidden rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary sm:inline-flex">Bilan commercial</Link>
+            <select aria-label="Activité sélectionnée" value={businessId} onChange={event => setBusinessId(event.target.value)} className="max-w-[180px] rounded-xl border border-border bg-surface px-3 py-2 text-xs font-semibold">
+              {businesses.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
             </select>
-          </label>
-          {selectedBusiness && <span className="rounded-full border border-border px-3 py-2 text-[10px] text-muted">{selectedBusiness.currency} · {selectedBusiness.member_role || "membre"}</span>}
+          </div>
+        </div>
+      </header>
+
+      <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:py-8">
+        <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+          <div><p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-muted">GESTION MANUELLE DISPONIBLE</p><h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">Opérations</h1><p className="mt-1 text-sm text-muted">Enregistre les ventes, locations, prestations et réservations. Les encaissements ne sont comptés qu'après confirmation.</p></div>
+          <div className="flex gap-2">
+            <button type="button" onClick={() => void reload()} disabled={loading || !businessId} className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-xs font-semibold hover:bg-surface-secondary disabled:opacity-50"><RefreshCw size={14} /> Actualiser</button>
+            {canWrite && <button type="button" onClick={() => setShowCreate(value => !value)} disabled={!customers.length} className="inline-flex items-center gap-2 rounded-xl bg-foreground px-3 py-2.5 text-xs font-semibold text-background disabled:opacity-50"><Plus size={15} /> Nouvelle opération</button>}
+          </div>
         </div>
 
-        {error && <div role="alert" className="mt-4 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>}
-        {notice && <div role="status" className="mt-4 rounded-xl border border-border bg-surface-secondary px-4 py-3 text-sm">{notice}</div>}
+        {error && <div role="alert" className="mb-4 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>}
+        {notice && <div role="status" className="mb-4 rounded-xl border border-border bg-surface px-4 py-3 text-sm text-muted-strong">{notice}</div>}
 
-        {!businessId ? (
-          <section className="mt-6 rounded-2xl border border-dashed border-border bg-surface p-8 text-center">
-            <h2 className="font-semibold">Aucune activité enregistrée</h2>
-            <p className="mt-2 text-sm text-muted">Crée d&apos;abord ton activité et ajoute au moins un client.</p>
-            <Link href="/commerce" className="mt-4 inline-flex rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background">Créer mon activité</Link>
-          </section>
-        ) : (
-          <div className="mt-5 grid gap-4 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-            <section className="overflow-hidden rounded-2xl border border-border bg-surface">
-              <div className="flex items-center justify-between border-b border-border px-4 py-3">
-                <div><h2 className="text-sm font-semibold">Registre des opérations</h2><p className="mt-1 text-[10px] text-muted">{operations.length} opération(s) chargée(s)</p></div>
-                <Wallet size={17} className="text-muted" />
-              </div>
-              <div className="max-h-[720px] divide-y divide-border overflow-y-auto">
-                {operations.map(operation => (
-                  <button type="button" key={operation.id} onClick={() => setSelectedId(operation.id)} className={`w-full p-4 text-left transition hover:bg-surface-secondary ${selectedId === operation.id ? "bg-surface-secondary" : ""}`}>
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0"><p className="truncate text-sm font-semibold">{operation.title}</p><p className="mt-1 truncate text-[11px] text-muted">{operation.reference} · {TYPE_LABELS[operation.operation_type] || operation.operation_type}</p></div>
-                      <span className="shrink-0 rounded-full border border-border px-2 py-1 text-[9px] text-muted">{STATUS_LABELS[operation.status] || operation.status}</span>
-                    </div>
-                    <div className="mt-3 flex items-center justify-between gap-2"><span className="text-[10px] text-muted">{dateLabel(operation.occurred_at)}</span><strong className="text-sm tabular-nums">{money(operation.total_amount, operation.currency || selectedBusiness?.currency || "XAF")}</strong></div>
-                    {operation.balance_due !== undefined && <p className="mt-1 text-[10px] text-muted">Reste : {money(operation.balance_due, operation.currency || "XAF")}</p>}
-                  </button>
-                ))}
-                {operations.length === 0 && <div className="px-5 py-12 text-center"><p className="text-sm font-medium">Aucune opération</p><p className="mt-2 text-xs text-muted">Crée ta première vente, location ou prestation.</p></div>}
-              </div>
-            </section>
-
-            <section className="min-w-0 rounded-2xl border border-border bg-surface p-4 sm:p-5">
-              {!detail ? (
-                <div className="grid min-h-[300px] place-items-center text-center text-sm text-muted">Sélectionne une opération pour consulter ses paiements et documents.</div>
-              ) : (
-                <>
-                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
-                    <div><p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">Dossier commercial</p><h2 className="mt-1 text-xl font-semibold">{detail.title}</h2><p className="mt-1 text-xs text-muted">{detail.reference} · {TYPE_LABELS[detail.operation_type] || detail.operation_type}</p></div>
-                    <span className="rounded-full border border-border px-3 py-1.5 text-[10px] font-semibold">{STATUS_LABELS[detail.status] || detail.status}</span>
-                  </div>
-                  <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
-                    <div className="rounded-xl bg-surface-secondary p-3"><p className="text-[10px] text-muted">Montant total</p><p className="mt-1 text-lg font-semibold tabular-nums">{money(detail.total_amount, detail.currency)}</p></div>
-                    <div className="rounded-xl bg-surface-secondary p-3"><p className="text-[10px] text-muted">Encaissements nets confirmés</p><p className="mt-1 text-lg font-semibold tabular-nums">{money(Number(detail.total_amount || 0) - balance, detail.currency)}</p></div>
-                    <div className="rounded-xl bg-surface-secondary p-3 col-span-2 sm:col-span-1"><p className="text-[10px] text-muted">Solde restant</p><p className="mt-1 text-lg font-semibold tabular-nums">{money(balance, detail.currency)}</p></div>
-                  </div>
-
-                  {detail.items && detail.items.length > 0 && <div className="mt-4"><h3 className="text-xs font-semibold">Détail de l&apos;opération</h3><div className="mt-2 divide-y divide-border rounded-xl border border-border">{detail.items.map((item, index) => <div key={index} className="flex justify-between gap-3 p-3 text-xs"><span>{item.name} · {item.quantity} × {money(item.unit_price, detail.currency)}</span><strong>{money(item.line_total, detail.currency)}</strong></div>)}</div></div>}
-
-                  <div className="mt-6">
-                    <div className="flex items-center justify-between gap-3"><h3 className="text-sm font-semibold">Versements</h3><span className="text-[10px] text-muted">Confirmation manuelle</span></div>
-                    <div className="mt-3 divide-y divide-border rounded-xl border border-border">
-                      {payments.map(payment => (
-                        <div key={payment.id} className="p-3">
-                          <div className="flex flex-wrap items-center justify-between gap-2"><div><p className="text-sm font-semibold">{money(payment.amount, payment.currency)} · {PAYMENT_LABELS[payment.payment_method] || payment.payment_method}</p><p className="mt-1 text-[10px] text-muted">{payment.direction === "refund" ? "Remboursement" : "Versement"} · {dateLabel(payment.confirmed_at || payment.created_at)}</p></div><span className="rounded-full border border-border px-2 py-1 text-[9px]">{payment.status === "confirmed" ? "Confirmé" : payment.status === "rejected" ? "Rejeté" : "À vérifier"}</span></div>
-                          {payment.status !== "confirmed" && payment.status !== "rejected" && payment.direction === "payment" && canWrite && <div className="mt-3 flex flex-wrap gap-2"><button type="button" disabled={busy} onClick={() => void confirmPayment(payment)} className="inline-flex items-center gap-1 rounded-lg bg-foreground px-3 py-2 text-[10px] font-semibold text-background disabled:opacity-40"><CheckCircle2 size={13} /> Confirmer encaissé</button><button type="button" disabled={busy} onClick={() => void rejectPayment(payment)} className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-2 text-[10px] disabled:opacity-40"><XCircle size={13} /> Rejeter</button></div>}
-                        </div>
-                      ))}
-                      {payments.length === 0 && <p className="p-4 text-xs text-muted">Aucun versement enregistré.</p>}
-                    </div>
-                    {canWrite && <form onSubmit={createPayment} className="mt-3 grid gap-3 rounded-xl border border-border p-3 sm:grid-cols-2">
-                      <label className="grid gap-1 text-[10px] font-semibold text-muted">Montant versé
-                        <input required type="number" min="1" step="1" value={paymentForm.amount} onChange={event => setPaymentForm(value => ({ ...value, amount: event.target.value }))} className="rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground" placeholder="Ex. 30000" />
-                      </label>
-                      <label className="grid gap-1 text-[10px] font-semibold text-muted">Moyen de paiement
-                        <select value={paymentForm.payment_method} onChange={event => setPaymentForm(value => ({ ...value, payment_method: event.target.value }))} className="rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground">{Object.entries(PAYMENT_LABELS).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select>
-                      </label>
-                      <label className="grid gap-1 text-[10px] font-semibold text-muted">Référence de paiement (facultatif)
-                        <input maxLength={120} value={paymentForm.payment_reference} onChange={event => setPaymentForm(value => ({ ...value, payment_reference: event.target.value }))} className="rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground" />
-                      </label>
-                      <label className="grid gap-1 text-[10px] font-semibold text-muted">Note (facultatif)
-                        <input maxLength={2000} value={paymentForm.note} onChange={event => setPaymentForm(value => ({ ...value, note: event.target.value }))} className="rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground" />
-                      </label>
-                      <button disabled={busy || !paymentForm.amount} className="rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-40 sm:col-span-2">Ajouter un versement en attente</button>
-                    </form>}
-                  </div>
-
-                  <div className="mt-6">
-                    <h3 className="text-sm font-semibold">Reçus et documents</h3>
-                    <div className="mt-3 divide-y divide-border rounded-xl border border-border">
-                      {documents.filter(document => document.status !== "revoked").map(document => (
-                        <div key={document.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
-                          <div><p className="text-xs font-semibold">{document.document_type === "receipt" ? "Reçu de paiement" : document.document_type}</p><p className="mt-1 text-[10px] text-muted">{document.document_number} · {dateLabel(document.created_at)}</p></div>
-                          <div className="flex gap-2"><button type="button" disabled={busy} onClick={() => void downloadDocument(document)} className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-2 text-[10px] font-semibold"><Download size={13} /> PDF</button>{document.document_type === "receipt" && <button type="button" disabled={busy} onClick={() => void emailDocument(document)} className="rounded-lg border border-border px-3 py-2 text-[10px] font-semibold disabled:opacity-40">E-mail</button>}</div>
-                        </div>
-                      ))}
-                      {documents.filter(document => document.status !== "revoked").length === 0 && <p className="p-4 text-xs text-muted">Aucun reçu pour le moment. Un reçu apparaît après confirmation d&apos;un versement.</p>}
-                    </div>
-                  </div>
-                </>
-              )}
-            </section>
+        {showCreate && <section className="mb-5 rounded-2xl border border-border bg-surface p-4 sm:p-5">
+          <div className="mb-4 flex items-center justify-between"><h2 className="font-semibold">Créer une opération</h2><button type="button" onClick={() => setShowCreate(false)} className="text-xs text-muted">Fermer</button></div>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            <label className="grid gap-1 text-xs font-medium">Client
+              <select value={operationForm.customer_id} onChange={event => setOperationForm(prev => ({ ...prev, customer_id: event.target.value }))} className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm">
+                <option value="">Sélectionner un client</option>{customers.map(row => <option key={row.id} value={row.id}>{row.display_name}</option>)}
+              </select>
+            </label>
+            <label className="grid gap-1 text-xs font-medium">Type d'opération
+              <select value={operationForm.operation_type} onChange={event => setOperationForm(prev => ({ ...prev, operation_type: event.target.value }))} className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm">
+                <option value="sale">Vente</option><option value="rental">Location</option><option value="service">Prestation</option><option value="reservation">Réservation</option><option value="other">Autre</option>
+              </select>
+            </label>
+            <label className="grid gap-1 text-xs font-medium">Intitulé
+              <input value={operationForm.title} onChange={event => setOperationForm(prev => ({ ...prev, title: event.target.value }))} maxLength={180} className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm" placeholder="Ex. Location Toyota Corolla" />
+            </label>
+            <label className="grid gap-1 text-xs font-medium">Ligne catalogue / prestation
+              <input value={operationForm.item_name} onChange={event => setOperationForm(prev => ({ ...prev, item_name: event.target.value }))} maxLength={180} className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm" placeholder="Ex. Toyota Corolla — 3 jours" />
+            </label>
+            <label className="grid gap-1 text-xs font-medium">Type de ligne
+              <select value={operationForm.item_type} onChange={event => setOperationForm(prev => ({ ...prev, item_type: event.target.value }))} className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm">
+                <option value="product">Produit</option><option value="service">Service</option><option value="rental">Location</option><option value="other">Autre</option>
+              </select>
+            </label>
+            <label className="grid gap-1 text-xs font-medium">Description (facultatif)
+              <input value={operationForm.description} onChange={event => setOperationForm(prev => ({ ...prev, description: event.target.value }))} maxLength={5000} className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm" placeholder="Informations complémentaires" />
+            </label>
+            <label className="grid gap-1 text-xs font-medium">Quantité
+              <input type="number" min="0.001" step="0.001" value={operationForm.quantity} onChange={event => setOperationForm(prev => ({ ...prev, quantity: event.target.value }))} className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm" />
+            </label>
+            <label className="grid gap-1 text-xs font-medium">Prix unitaire ({business?.currency || "XAF"})
+              <input type="number" min="0" step="1" value={operationForm.unit_price} onChange={event => setOperationForm(prev => ({ ...prev, unit_price: event.target.value }))} className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm" />
+            </label>
           </div>
-        )}
+          <div className="mt-4 flex justify-end"><button type="button" disabled={saving} onClick={() => void createOperation()} className="rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-50">{saving ? "Enregistrement…" : "Enregistrer l'opération"}</button></div>
+        </section>}
 
-        {showCreate && <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4">
-          <form onSubmit={createOperation} className="w-full max-w-xl rounded-2xl border border-border bg-surface p-5 shadow-2xl">
-            <div className="flex items-start justify-between gap-3"><div><h2 className="text-lg font-semibold">Nouvelle opération</h2><p className="mt-1 text-xs text-muted">La création enregistre une opération commerciale, pas un encaissement.</p></div><button type="button" onClick={() => setShowCreate(false)} className="rounded-lg border border-border px-3 py-1.5 text-xs">Fermer</button></div>
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              <label className="grid gap-1 text-[10px] font-semibold text-muted sm:col-span-2">Client
-                <select required value={operationForm.customer_id} onChange={event => setOperationForm(value => ({ ...value, customer_id: event.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm text-foreground"><option value="">Choisir un client</option>{customers.map(customer => <option key={customer.id} value={customer.id}>{customer.display_name}</option>)}</select>
-              </label>
-              <label className="grid gap-1 text-[10px] font-semibold text-muted">Type d&apos;opération
-                <select value={operationForm.operation_type} onChange={event => setOperationForm(value => ({ ...value, operation_type: event.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm text-foreground">{Object.entries(TYPE_LABELS).filter(([key]) => key !== "ticketing").map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select>
-              </label>
-              <label className="grid gap-1 text-[10px] font-semibold text-muted">Intitulé
-                <input required maxLength={180} value={operationForm.title} onChange={event => setOperationForm(value => ({ ...value, title: event.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm text-foreground" placeholder="Ex. Location Toyota Corolla" />
-              </label>
-              <label className="grid gap-1 text-[10px] font-semibold text-muted sm:col-span-2">Article ou prestation
-                <input maxLength={180} value={operationForm.item_name} onChange={event => setOperationForm(value => ({ ...value, item_name: event.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm text-foreground" placeholder="Ex. Location pour 3 jours" />
-              </label>
-              <label className="grid gap-1 text-[10px] font-semibold text-muted">Quantité
-                <input required type="number" min="0.001" step="0.001" value={operationForm.quantity} onChange={event => setOperationForm(value => ({ ...value, quantity: event.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm text-foreground" />
-              </label>
-              <label className="grid gap-1 text-[10px] font-semibold text-muted">Prix unitaire ({selectedBusiness?.currency || "XAF"})
-                <input required type="number" min="0" step="1" value={operationForm.unit_price} onChange={event => setOperationForm(value => ({ ...value, unit_price: event.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm text-foreground" />
-              </label>
-              <label className="grid gap-1 text-[10px] font-semibold text-muted sm:col-span-2">Description (facultatif)
-                <textarea maxLength={5000} rows={2} value={operationForm.description} onChange={event => setOperationForm(value => ({ ...value, description: event.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm text-foreground" />
-              </label>
+        <div className="grid gap-5 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
+          <section className="rounded-2xl border border-border bg-surface p-4 sm:p-5">
+            <div className="mb-4 flex flex-wrap gap-3">
+              <input value={search} onChange={event => setSearch(event.target.value)} placeholder="Rechercher une opération" className="min-w-[160px] flex-1 rounded-xl border border-border bg-background px-3 py-2 text-sm" />
+              <select value={filter} onChange={event => setFilter(event.target.value)} className="rounded-xl border border-border bg-background px-3 py-2 text-xs">
+                <option value="all">Tous les statuts</option><option value="draft">Brouillon</option><option value="confirmed">Confirmées</option><option value="in_progress">En cours</option><option value="completed">Terminées</option><option value="cancelled">Annulées</option>
+              </select>
             </div>
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-3"><p className="text-[10px] text-muted">Total estimé : {money(Number(operationForm.quantity || 0) * Number(operationForm.unit_price || 0), selectedBusiness?.currency || "XAF")}</p><button disabled={busy || !customers.length} className="rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-40">{busy ? "Enregistrement…" : "Créer l'opération"}</button></div>
-            {!customers.length && <p className="mt-3 text-xs text-muted">Aucun client n&apos;est disponible. <Link href="/commerce" className="underline">Créer une fiche client</Link> avant de poursuivre.</p>}
-          </form>
-        </div>}
+            {loading ? <div className="flex min-h-40 items-center justify-center gap-2 text-sm text-muted"><LoaderCircle size={16} className="animate-spin" /> Chargement…</div> :
+              <div className="space-y-2">
+                {filtered.map(row => <button key={row.id} type="button" onClick={() => void loadDetails(businessId, row.id).catch(err => setError(err instanceof Error ? err.message : "Impossible d'ouvrir l'opération."))} className={"w-full rounded-xl border p-3 text-left transition hover:bg-surface-secondary " + (selected?.id === row.id ? "border-foreground" : "border-border")}>
+                  <div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="truncate text-sm font-semibold">{row.title}</p><p className="mt-1 text-[11px] text-muted">{row.reference} · {operationLabels[row.operation_type] || "Opération"} · {statusLabels[row.status] || row.status}</p></div><span className="shrink-0 text-sm font-semibold tabular-nums">{money(row.total_amount, row.currency)}</span></div>
+                  <div className="mt-3 flex flex-wrap gap-3 text-[10px] text-muted"><span>{money(row.amount_paid, row.currency)} encaissés</span><span>{money(row.balance_due, row.currency)} restants</span><span>{paymentStatusLabels[row.payment_status || "unpaid"] || row.payment_status}</span></div>
+                </button>)}
+                {!filtered.length && <div className="rounded-xl bg-surface-secondary p-5 text-center text-sm text-muted">Aucune opération. Crée ta première opération pour commencer.</div>}
+              </div>}
+          </section>
+
+          <section className="rounded-2xl border border-border bg-surface p-4 sm:p-5">
+            {!selected ? <div className="grid min-h-64 place-items-center text-center text-sm text-muted"><div><CircleDollarSign size={28} className="mx-auto mb-3 opacity-60" /><p>Sélectionne une opération pour voir les paiements et les reçus.</p></div></div> : <>
+              <div className="border-b border-border pb-4">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">{selected.reference}</p>
+                <h2 className="mt-1 text-lg font-semibold">{selected.title}</h2>
+                <p className="mt-1 text-xs text-muted">{operationLabels[selected.operation_type] || "Opération"} · {statusLabels[selected.status] || selected.status} · {dateLabel(selected.occurred_at)}</p>
+                <div className="mt-4 grid grid-cols-3 gap-2">
+                  <Mini label="Total" value={money(selected.total_amount, selected.currency)} />
+                  <Mini label="Encaissé" value={money(selected.amount_paid, selected.currency)} />
+                  <Mini label="Solde" value={money(selected.balance_due, selected.currency)} />
+                </div>
+              </div>
+
+              {canWrite && selected.status !== "cancelled" && Number(selected.balance_due) > 0 && <div className="mt-4 rounded-xl border border-border p-3">
+                <h3 className="text-sm font-semibold">Enregistrer un versement</h3>
+                <p className="mt-1 text-[11px] text-muted">Le montant sera compté uniquement après confirmation par un membre autorisé.</p>
+                <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                  <input type="number" min="1" max={selected.balance_due} value={paymentForm.amount} onChange={event => setPaymentForm(prev => ({ ...prev, amount: event.target.value }))} placeholder="Montant" className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm" />
+                  <select value={paymentForm.payment_method} onChange={event => setPaymentForm(prev => ({ ...prev, payment_method: event.target.value }))} className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm">
+                    <option value="airtel_money">Airtel Money</option><option value="moov_money">Moov Money</option><option value="cash">Espèces</option><option value="bank_transfer">Virement</option><option value="card">Carte</option><option value="cheque">Chèque</option><option value="other">Autre</option>
+                  </select>
+                  <input value={paymentForm.payment_reference} onChange={event => setPaymentForm(prev => ({ ...prev, payment_reference: event.target.value }))} placeholder="Référence (facultatif)" className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm sm:col-span-2" />
+                  <input value={paymentForm.note} onChange={event => setPaymentForm(prev => ({ ...prev, note: event.target.value }))} placeholder="Note (facultatif)" className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm sm:col-span-2" />
+                </div>
+                <button type="button" disabled={saving} onClick={() => void createPayment()} className="mt-3 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-50">Enregistrer le versement</button>
+              </div>}
+
+              <div className="mt-5">
+                <h3 className="text-sm font-semibold">Historique des paiements</h3>
+                <div className="mt-2 space-y-2">
+                  {payments.map(payment => <div key={payment.id} className="rounded-xl border border-border p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2"><div><p className="text-sm font-semibold">{money(payment.amount, payment.currency)} · {methodLabels[payment.payment_method] || payment.payment_method}</p><p className="mt-1 text-[10px] text-muted">{payment.direction === "refund" ? "Remboursement" : payment.status === "confirmed" ? "Confirmé" : payment.status === "submitted" ? "Soumis" : payment.status === "rejected" ? "Rejeté" : "En attente"} · {dateLabel(payment.created_at)}</p></div>
+                      {canWrite && payment.direction === "payment" && ["pending", "submitted"].includes(payment.status) && <button type="button" onClick={() => { setConfirmingPayment(payment.id); setConfirmFields({ payment_reference: payment.payment_reference || "", note: "" }); }} className="rounded-lg border border-border px-3 py-2 text-[11px] font-semibold hover:bg-surface-secondary">Confirmer</button>}
+                    </div>
+                    {payment.payment_reference && <p className="mt-2 text-[11px] text-muted">Référence : {payment.payment_reference}</p>}
+                    {confirmingPayment === payment.id && <div className="mt-3 grid gap-2 border-t border-border pt-3">
+                      <input value={confirmFields.payment_reference} onChange={event => setConfirmFields(prev => ({ ...prev, payment_reference: event.target.value }))} placeholder="Référence vérifiée" className="rounded-lg border border-border bg-background px-3 py-2 text-xs" />
+                      <input value={confirmFields.note} onChange={event => setConfirmFields(prev => ({ ...prev, note: event.target.value }))} placeholder="Note de confirmation (facultatif)" className="rounded-lg border border-border bg-background px-3 py-2 text-xs" />
+                      <div className="flex justify-end gap-2"><button type="button" onClick={() => setConfirmingPayment("")} className="rounded-lg border border-border px-3 py-2 text-xs">Annuler</button><button type="button" disabled={saving} onClick={() => void confirmPayment(payment.id)} className="rounded-lg bg-foreground px-3 py-2 text-xs font-semibold text-background disabled:opacity-50">Valider l'encaissement</button></div>
+                    </div>}
+                  </div>)}
+                  {!payments.length && <p className="text-xs text-muted">Aucun versement enregistré.</p>}
+                </div>
+              </div>
+
+              <div className="mt-5 border-t border-border pt-4">
+                <h3 className="text-sm font-semibold">Reçus et documents</h3>
+                <div className="mt-2 space-y-2">
+                  {documents.map(doc => <div key={doc.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border p-3">
+                    <div className="min-w-0"><p className="truncate text-xs font-semibold">{doc.document_number}</p><p className="mt-1 text-[10px] text-muted">{doc.title} · {money(doc.amount, doc.currency)}</p></div>
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" onClick={() => void downloadDocument(doc.id, doc.document_number)} className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-2 text-[10px] font-semibold"><Download size={13} /> PDF</button>
+                      {canWrite && <button type="button" disabled={saving} onClick={() => void sendReceiptEmail(doc.id)} className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-2 text-[10px] font-semibold disabled:opacity-50"><Mail size={13} /> E-mail</button>}
+                    </div>
+                  </div>)}
+                  {!documents.length && <p className="text-xs text-muted">Le reçu sera créé lorsqu'un versement sera confirmé.</p>}
+                </div>
+              </div>
+            </>}
+          </section>
+        </div>
       </div>
     </main>
   );
+}
+
+function Mini({ label, value }: { label: string; value: string }) {
+  return <div className="rounded-xl bg-surface-secondary p-3"><p className="text-[10px] text-muted">{label}</p><p className="mt-1 text-sm font-semibold tabular-nums">{value}</p></div>;
 }
