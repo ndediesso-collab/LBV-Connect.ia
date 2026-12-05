@@ -429,7 +429,7 @@ def prepare_supabase_ddl_action(
     project_refs = metadata.get("project_refs")
     if not isinstance(project_refs, list) or project_ref not in project_refs:
         raise PluginActionExecutionError(
-            "ORIA ne peut pas vérifier que ce projet est inclus dans l'autorisation Supabase. Réautorise le connecteur avec la sélection de projets activée."
+            "Ce projet n'est pas inclus dans un périmètre Supabase vérifiable. Réautorise le connecteur avec la sélection de projets activée."
         )
     normalized = {"project_ref": project_ref, "query": statement}
     preview = {
