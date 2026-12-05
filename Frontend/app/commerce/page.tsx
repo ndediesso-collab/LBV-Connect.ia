@@ -659,7 +659,7 @@ export default function OriaCommercePage() {
             <button type="button" onClick={() => setShowCreateBusiness(true)} className="mt-6 rounded-xl bg-foreground px-5 py-3 text-sm font-semibold text-background">Créer mon activité</button>
           </section>
         ) : (
-          {viewMode === "table" ? (
+          viewMode === "table" ? (
             <section className="overflow-hidden rounded-2xl border border-border bg-surface">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-4">
                 <div><h2 className="text-sm font-semibold">Tableau des clients</h2><p className="mt-1 text-xs text-muted">Modifie directement les informations utiles puis enregistre chaque fiche.</p></div>
@@ -900,7 +900,7 @@ export default function OriaCommercePage() {
               )}
             </section>
           </div>
-          )}
+          )
         )}
 
         {businessId && businessRoleBusinessId === businessId && !canWrite && businessRole === "reader" && (

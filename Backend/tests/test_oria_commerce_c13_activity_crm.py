@@ -80,7 +80,7 @@ class ActivityProfileTests(unittest.TestCase):
     def test_update_activity_rejects_empty_or_unknown_fields(self):
         for fields in ({}, {"owner_user_id": USER_ID}):
             with self.subTest(fields=fields):
-                with self.assertRaises(CommerceError):
+                with self.assertRaises(commerce.CommerceError):
                     self.service.update_business(USER_ID, BUSINESS_ID, fields)
         self.assertEqual(self.client.calls, [])
 
