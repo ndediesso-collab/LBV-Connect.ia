@@ -346,7 +346,6 @@ export default function OriaActivityOperationsPage() {
             <div><p className="text-sm font-semibold">ORIA <span className="font-normal text-muted">/ Activité</span></p><p className="text-[11px] text-muted">Opérations commerciales et paiements</p></div>
           </div>
           <div className="flex items-center gap-2">
-            <Link href="/commerce/bilan-commercial" className="hidden rounded-xl border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary sm:inline-flex">Bilan commercial</Link>
             <select aria-label="Activité sélectionnée" value={businessId} onChange={event => { setSelected(null); setPayments([]); setDocuments([]); setDocumentAccessUrl(""); setBusinessId(event.target.value); }} className="max-w-[180px] rounded-xl border border-border bg-surface px-3 py-2 text-xs font-semibold">
               {businesses.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
             </select>
