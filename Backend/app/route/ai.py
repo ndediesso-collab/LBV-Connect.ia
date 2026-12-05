@@ -4194,6 +4194,17 @@ def _estimate_chat_input_tokens(
     return min(max(1, estimated_tokens), MAX_CHAT_INPUT_TOKENS)
 
 
+def _oria_plugin_tools_available(*, plugin_user_id: str | None, message: str) -> bool:
+    if not plugin_user_id or not plugin_tools_requested(message):
+        return False
+    try:
+        from app.services.oria_plugin_tools import OriaPluginToolExecutor
+        return bool(OriaPluginToolExecutor(plugin_user_id).tools_for_message(message))
+    except Exception:
+        logging.getLogger(__name__).exception("ORIA_PLUGIN_RESERVATION_DISCOVERY_FAILED")
+        return False
+
+
 def _reserve_chat_credits(
     *,
     repository,
@@ -4207,6 +4218,7 @@ def _reserve_chat_credits(
     reasoning_mode: str = "balanced",
     document_types: tuple[str, ...] = (),
     streaming: bool = False,
+    plugin_user_id: str | None = None,
 ) -> tuple[str, int, int]:
     """Quote paid chat using the output limit actually enforced upstream."""
     estimated_input_tokens = _estimate_chat_input_tokens(
@@ -4238,6 +4250,11 @@ def _reserve_chat_credits(
             web_enabled=web,
             include_api_cost=True,
         )
+        # Les outils peuvent produire cinq appels fournisseur au maximum.
+        # On provisionne ce plafond uniquement si un outil connecté est disponible.
+        if _oria_plugin_tools_available(plugin_user_id=plugin_user_id, message=message):
+            reserved_amount *= 5
+            estimated_api_xaf *= 5
     except TokenBillingError as error:
         raise HTTPException(
             status_code=400,
@@ -4485,6 +4502,16 @@ def _oria_openrouter_preflight(*, service: OpenRouterChatService,
             max_output_tokens=provider_cap,
             web_enabled=web,
         )
+        if _oria_plugin_tools_available(plugin_user_id=plugin_user_id, message=message):
+            from dataclasses import replace
+            # Cinq réponses fournisseur maximum : initiale + quatre tours d'outils.
+            quote = replace(
+                quote,
+                estimated_cost_usd=quote.estimated_cost_usd * 5,
+                reserved_cost_usd=quote.reserved_cost_usd * 5,
+                reserved_api_cost_xaf=quote.reserved_api_cost_xaf * 5,
+                reserved_credits=quote.reserved_credits * 5,
+            )
     except (OpenRouterUnsupportedFeatureError, ValueError, TokenBillingError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return quote, payload_attachments
@@ -5181,6 +5208,7 @@ async def chat(
             attachments=attachments,
             web=web,
             reasoning_mode=reasoning_mode, document_types=document_types,
+            plugin_user_id=authenticated_user_id,
         )
 
         openai_service = OpenAIService()
@@ -7676,6 +7704,7 @@ async def chat_stream(
         attachments=attachments,
         web=web, reasoning_mode=reasoning_mode,
         document_types=document_types, streaming=True,
+        plugin_user_id=authenticated_user_id,
     )
 
     reserve_ms = (perf_counter() - reserve_started_at) * 1000
