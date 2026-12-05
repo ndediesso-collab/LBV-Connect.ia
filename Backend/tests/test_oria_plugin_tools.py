@@ -555,3 +555,49 @@ def test_github_list_pull_requests_returns_branch_pair(monkeypatch):
     assert result["success"] is True
     assert result["pull_requests"][0]["head_branch"] == "fix/chat"
     assert result["pull_requests"][0]["base_branch"] == "main"
+
+
+def test_supabase_list_functions_exposes_security_definer_metadata(monkeypatch):
+    executor = OriaPluginToolExecutor("user-1")
+    captured = {}
+    def fake_http(method, url, **kwargs):
+        query = kwargs["json"]["query"]
+        captured["query"] = query
+        return [{
+            "name": "refresh_inventory",
+            "arguments": "",
+            "returns": "trigger",
+            "language": "plpgsql",
+            "security_definer": True,
+            "kind": "f",
+        }]
+    monkeypatch.setattr(plugins, "_http_json", fake_http)
+
+    result = executor._supabase_list_functions(
+        "test-token", {"project_ref": "abcdefghijklmnopqrst", "schema": "public"}
+    )
+
+    assert result["success"] is True
+    assert result["functions"][0]["security_definer"] is True
+    assert "pg_get_function_identity_arguments" in captured["query"]
+    assert "p.prosecdef" in captured["query"]
+
+
+def test_supabase_list_triggers_returns_action_and_timing(monkeypatch):
+    executor = OriaPluginToolExecutor("user-1")
+    monkeypatch.setattr(plugins, "_http_json", lambda *args, **kwargs: [{
+        "trigger_name": "set_updated_at",
+        "event_object_table": "customers",
+        "event_manipulation": "UPDATE",
+        "action_timing": "BEFORE",
+        "action_orientation": "ROW",
+        "action_statement": "EXECUTE FUNCTION public.set_updated_at()",
+    }])
+
+    result = executor._supabase_list_triggers(
+        "test-token", {"project_ref": "abcdefghijklmnopqrst", "schema": "public"}
+    )
+
+    assert result["success"] is True
+    assert result["triggers"][0]["table"] == "customers"
+    assert result["triggers"][0]["timing"] == "BEFORE"

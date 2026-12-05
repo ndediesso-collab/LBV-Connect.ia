@@ -213,6 +213,44 @@ _TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
         },
         ["project_ref", "schema", "table_name"],
     ),
+    "supabase_list_functions": _tool_schema(
+        "supabase_list_functions",
+        "Liste les fonctions et procédures d'un schéma PostgreSQL : signature, résultat, langage et indicateur SECURITY DEFINER. Lecture seule.",
+        {
+            "project_ref": {"type": "string", "description": "Référence du projet Supabase."},
+            "schema": {"type": ["string", "null"], "description": "Schéma PostgreSQL ; null utilise public."},
+        },
+        ["project_ref", "schema"],
+    ),
+    "supabase_read_function": _tool_schema(
+        "supabase_read_function",
+        "Lit la définition SQL d'une fonction ou procédure PostgreSQL. Les définitions sont limitées et ne sont jamais exécutées.",
+        {
+            "project_ref": {"type": "string", "description": "Référence du projet Supabase."},
+            "schema": {"type": "string", "description": "Schéma PostgreSQL."},
+            "function_name": {"type": "string", "description": "Nom de la fonction ou procédure."},
+            "arguments_signature": {"type": ["string", "null"], "description": "Signature des arguments pour distinguer les surcharges ; null retourne les premières définitions."},
+        },
+        ["project_ref", "schema", "function_name", "arguments_signature"],
+    ),
+    "supabase_list_triggers": _tool_schema(
+        "supabase_list_triggers",
+        "Liste les triggers d'un schéma PostgreSQL avec table, événement, timing et instruction d'action. Lecture seule.",
+        {
+            "project_ref": {"type": "string", "description": "Référence du projet Supabase."},
+            "schema": {"type": ["string", "null"], "description": "Schéma PostgreSQL ; null utilise public."},
+        },
+        ["project_ref", "schema"],
+    ),
+    "supabase_list_indexes": _tool_schema(
+        "supabase_list_indexes",
+        "Liste les index d'un schéma PostgreSQL avec leur définition et leur table. Lecture seule.",
+        {
+            "project_ref": {"type": "string", "description": "Référence du projet Supabase."},
+            "schema": {"type": ["string", "null"], "description": "Schéma PostgreSQL ; null utilise public."},
+        },
+        ["project_ref", "schema"],
+    ),
     "supabase_readonly_query": _tool_schema(
         "supabase_readonly_query",
         "Exécute une requête SELECT ou WITH via l'endpoint Supabase read-only. Une seule instruction, 100 lignes maximum.",
@@ -266,6 +304,10 @@ _TOOL_PROVIDER = {
     "supabase_list_projects": "supabase",
     "supabase_list_tables": "supabase",
     "supabase_inspect_table": "supabase",
+    "supabase_list_functions": "supabase",
+    "supabase_read_function": "supabase",
+    "supabase_list_triggers": "supabase",
+    "supabase_list_indexes": "supabase",
     "supabase_readonly_query": "supabase",
     "render_list_services": "render",
     "render_list_deploys": "render",
@@ -914,6 +956,111 @@ class OriaPluginToolExecutor:
             "columns": columns, "constraints": constraints, "policies": policies,
         }
 
+    def _supabase_list_functions(self, token: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        project_ref = self._supabase_project_ref(arguments.get("project_ref"))
+        schema = self._supabase_identifier(arguments.get("schema") or "public", "schéma")
+        escaped_schema = schema.replace("'", "''")
+        rows = self._supabase_readonly_query(
+            token, project_ref,
+            "SELECT p.proname AS name, "
+            "pg_get_function_identity_arguments(p.oid) AS arguments, "
+            "pg_get_function_result(p.oid) AS returns, "
+            "l.lanname AS language, p.prosecdef AS security_definer, "
+            "p.prokind AS kind "
+            "FROM pg_catalog.pg_proc p "
+            "JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace "
+            "JOIN pg_catalog.pg_language l ON l.oid = p.prolang "
+            f"WHERE n.nspname = '{escaped_schema}' AND p.prokind IN ('f', 'p') "
+            "ORDER BY p.proname LIMIT 50",
+        )
+        functions = [{
+            "name": str(row.get("name") or "")[:128],
+            "arguments": str(row.get("arguments") or "")[:1000],
+            "returns": str(row.get("returns") or "")[:1000],
+            "language": str(row.get("language") or "")[:40],
+            "security_definer": row.get("security_definer") is True,
+            "kind": str(row.get("kind") or "")[:5],
+        } for row in rows]
+        return {"success": True, "project_ref": project_ref, "schema": schema, "count": len(functions), "functions": functions}
+
+    def _supabase_read_function(self, token: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        project_ref = self._supabase_project_ref(arguments.get("project_ref"))
+        schema = self._supabase_identifier(arguments.get("schema"), "schéma")
+        name = self._supabase_identifier(arguments.get("function_name"), "fonction")
+        signature = arguments.get("arguments_signature")
+        if signature is not None and (not isinstance(signature, str) or len(signature) > 1000):
+            raise ValueError("La signature de fonction est invalide.")
+        escaped_schema = schema.replace("'", "''")
+        escaped_name = name.replace("'", "''")
+        signature_filter = ""
+        if signature is not None:
+            escaped_signature = signature.replace("'", "''")
+            signature_filter = f" AND pg_get_function_identity_arguments(p.oid) = '{escaped_signature}'"
+        rows = self._supabase_readonly_query(
+            token, project_ref,
+            "SELECT p.proname AS name, "
+            "pg_get_function_identity_arguments(p.oid) AS arguments, "
+            "p.prosecdef AS security_definer, "
+            "left(pg_get_functiondef(p.oid), 12000) AS definition "
+            "FROM pg_catalog.pg_proc p "
+            "JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace "
+            f"WHERE n.nspname = '{escaped_schema}' AND p.proname = '{escaped_name}'"
+            f"{signature_filter} ORDER BY p.oid LIMIT 2",
+        )
+        functions = [{
+            "name": str(row.get("name") or "")[:128],
+            "arguments": str(row.get("arguments") or "")[:1000],
+            "security_definer": row.get("security_definer") is True,
+            "definition": self._redact_repository_content(str(row.get("definition") or ""))[:12_000],
+        } for row in rows]
+        return {
+            "success": True, "project_ref": project_ref,
+            "schema": schema, "function_name": name,
+            "count": len(functions), "functions": functions,
+            "truncated": len(functions) == 2 and signature is None,
+        }
+
+    def _supabase_list_triggers(self, token: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        project_ref = self._supabase_project_ref(arguments.get("project_ref"))
+        schema = self._supabase_identifier(arguments.get("schema") or "public", "schéma")
+        escaped_schema = schema.replace("'", "''")
+        rows = self._supabase_readonly_query(
+            token, project_ref,
+            "SELECT trigger_name, event_object_table, event_manipulation, action_timing, "
+            "action_orientation, action_statement "
+            "FROM information_schema.triggers "
+            f"WHERE trigger_schema = '{escaped_schema}' "
+            "ORDER BY event_object_table, trigger_name LIMIT 100",
+        )
+        triggers = [{
+            "name": str(row.get("trigger_name") or "")[:128],
+            "table": str(row.get("event_object_table") or "")[:128],
+            "event": str(row.get("event_manipulation") or "")[:40],
+            "timing": str(row.get("action_timing") or "")[:40],
+            "orientation": str(row.get("action_orientation") or "")[:40],
+            "statement": self._redact_repository_content(str(row.get("action_statement") or ""))[:2000],
+        } for row in rows]
+        return {"success": True, "project_ref": project_ref, "schema": schema, "count": len(triggers), "triggers": triggers}
+
+    def _supabase_list_indexes(self, token: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        project_ref = self._supabase_project_ref(arguments.get("project_ref"))
+        schema = self._supabase_identifier(arguments.get("schema") or "public", "schéma")
+        escaped_schema = schema.replace("'", "''")
+        rows = self._supabase_readonly_query(
+            token, project_ref,
+            "SELECT schemaname, tablename, indexname, indexdef "
+            "FROM pg_catalog.pg_indexes "
+            f"WHERE schemaname = '{escaped_schema}' "
+            "ORDER BY tablename, indexname LIMIT 100",
+        )
+        indexes = [{
+            "schema": str(row.get("schemaname") or schema)[:63],
+            "table": str(row.get("tablename") or "")[:128],
+            "name": str(row.get("indexname") or "")[:128],
+            "definition": self._redact_repository_content(str(row.get("indexdef") or ""))[:2000],
+        } for row in rows]
+        return {"success": True, "project_ref": project_ref, "schema": schema, "count": len(indexes), "indexes": indexes}
+
     def _render_services(self, token: str) -> dict[str, Any]:
         result = plugins._http_json(
             "GET", "https://api.render.com/v1/services",
@@ -1064,6 +1211,14 @@ class OriaPluginToolExecutor:
                 result = self._supabase_list_tables(token, arguments)
             elif tool_name == "supabase_inspect_table":
                 result = self._supabase_inspect_table(token, arguments)
+            elif tool_name == "supabase_list_functions":
+                result = self._supabase_list_functions(token, arguments)
+            elif tool_name == "supabase_read_function":
+                result = self._supabase_read_function(token, arguments)
+            elif tool_name == "supabase_list_triggers":
+                result = self._supabase_list_triggers(token, arguments)
+            elif tool_name == "supabase_list_indexes":
+                result = self._supabase_list_indexes(token, arguments)
             elif tool_name == "supabase_readonly_query":
                 rows = self._supabase_readonly_query(
                     token, arguments.get("project_ref"), arguments.get("query")
