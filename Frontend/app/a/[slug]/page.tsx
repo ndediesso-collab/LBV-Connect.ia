@@ -1626,20 +1626,6 @@ export function PublicAssistantPage({ view = "chat" }: { view?: PublicAssistantV
                             J&apos;ai perdu mon ancien appareil
                           </button>
                         </div>
-                        {identityRecoveryMode === "created" && identityRecoveryBundle && (
-                          <div className="mt-3 rounded-lg border border-neutral-200 bg-white p-3">
-                            <p className="text-[10px] leading-4 text-neutral-600">Votre code de récupération (valable 15 minutes) :</p>
-                            <p className="mt-2 break-all rounded-lg bg-neutral-100 p-3 font-mono text-[11px] font-semibold text-neutral-950">{identityRecoveryBundle}</p>
-                            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                              <p className="text-[10px] text-neutral-500">{identityRecoveryExpiresAt ? `Expire le ${new Date(identityRecoveryExpiresAt).toLocaleString("fr-GA")}` : "Code temporaire"}</p>
-                              <button type="button" onClick={() => void copyIdentityRecoveryCode()} className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-2 text-[10px] font-semibold text-neutral-700 hover:bg-neutral-50">
-                                {identityRecoveryCopied ? <Check size={12} /> : <Copy size={12} />}
-                                {identityRecoveryCopied ? "Copié" : "Copier le code"}
-                              </button>
-                            </div>
-                            <p className="mt-2 text-[10px] leading-4 text-amber-800">Ne partagez ce code avec personne. Toute personne qui le possède peut tenter de rattacher une session à cette fiche jusqu&apos;à son expiration.</p>
-                          </div>
-                        )}
                         {identityRecoveryMode === "verify" && (
                           <form
                             onSubmit={event => { event.preventDefault(); void verifyIdentityRecoveryCode(); }}
