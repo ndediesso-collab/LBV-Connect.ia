@@ -6,8 +6,8 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
-  ArrowLeft, ArrowRight, ArrowUp, Building2, CalendarDays, CarFront, Check, Copy, Download, Eye, FileText, Hotel, LoaderCircle,
-  LockKeyhole, MapPin, MessageCircle, Plus, Store, Ticket,
+  ArrowLeft, ArrowRight, ArrowUp, Bell, Building2, CalendarDays, CarFront, Check, Copy, Download, Eye, FileText, Hotel, LoaderCircle,
+  LockKeyhole, MapPin, MessageCircle, Plus, Smartphone, Store, Ticket, X,
 } from "lucide-react";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
@@ -718,9 +718,9 @@ export function PublicAssistantPage({ view = "chat" }: { view?: PublicAssistantV
       setIdentityRecoveryBundle(`${challengeId}.${recoveryCode}`);
       setIdentityRecoveryExpiresAt(String(payload.expires_at || ""));
       setIdentityRecoveryMode("created");
-      setIdentityRecoveryOpen(false);
-      setIdentityRecoveryCodeVisible(false);
-      setIdentityRecoveryNotice("Code créé. Copiez-le ou affichez-le dans le petit volet de récupération.");
+      setIdentityRecoveryOpen(true);
+      setIdentityRecoveryCodeVisible(true);
+      setIdentityRecoveryNotice("Code créé. Copiez-le pour le saisir sur votre nouvel appareil.");
     } catch (err) {
       setIdentityRecoveryError(err instanceof PublicApiError ? err.message : err instanceof Error ? err.message : "Impossible de créer le code de récupération.");
     } finally {
@@ -1085,7 +1085,14 @@ export function PublicAssistantPage({ view = "chat" }: { view?: PublicAssistantV
         .oria-eyebrow { margin: 0 0 3px; color: #858585; font-size: 10px; font-weight: 750; letter-spacing: .15em; text-transform: uppercase; }
         .oria-business-name { margin: 0; font-size: 16px; font-weight: 720; letter-spacing: -.035em; line-height: 1.25; overflow-wrap: anywhere; }
         .oria-business-description { margin: 4px 0 0; color: #777; font-size: 12px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
-        .oria-header-actions { display: flex; align-items: center; gap: 9px; flex-shrink: 0; }
+        .oria-header-actions { position: relative; display: flex; align-items: center; gap: 9px; flex-shrink: 0; }
+        .oria-header-tool-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 7px 10px; border: 1px solid #e9e9e7; border-radius: 999px; background: #fff; color: #444; font-size: 11px; font-weight: 650; white-space: nowrap; cursor: pointer; transition: background .18s, border-color .18s; }
+        .oria-header-tool-button:hover { background: #f5f5f4; border-color: #d4d4d0; }
+        .oria-header-tool-button:disabled { cursor: wait; opacity: .55; }
+        .oria-header-tool-panel { position: absolute; top: calc(100% + 11px); right: 0; z-index: 30; width: min(440px, calc(100vw - 24px)); max-height: min(72dvh, 620px); overflow-y: auto; padding: 15px; border: 1px solid #e5e5e3; border-radius: 16px; background: #fff; color: #222; box-shadow: 0 18px 48px rgba(0,0,0,.16); }
+        .oria-header-tool-panel button { cursor: pointer; }
+        .oria-header-tool-panel button:disabled { cursor: wait; opacity: .5; }
+        .oria-header-push-feedback { position: absolute; top: calc(100% + 11px); right: 0; z-index: 31; width: min(340px, calc(100vw - 24px)); padding: 10px 12px; border: 1px solid #ead7d7; border-radius: 12px; background: #fffafa; color: #7b3535; box-shadow: 0 12px 30px rgba(0,0,0,.1); font-size: 11px; line-height: 1.5; }
         .oria-header-shop-link { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 7px 10px; border: 1px solid #e9e9e7; border-radius: 999px; background: #fff; color: #444; font-size: 11px; font-weight: 650; white-space: nowrap; transition: background .18s, border-color .18s; }
         .oria-header-shop-link:hover { background: #f5f5f4; border-color: #d4d4d0; }
         .oria-status { display: inline-flex; align-items: center; gap: 7px; padding: 8px 11px; border: 1px solid #e9e9e7; border-radius: 999px; color: #555; font-size: 11px; white-space: nowrap; }
@@ -1141,7 +1148,11 @@ export function PublicAssistantPage({ view = "chat" }: { view?: PublicAssistantV
         @media (max-width: 640px) {
           .oria-app-shell { width: 100%; height: 100dvh; min-height: 100svh; padding: 0; }
           .oria-chat-card { width: 100%; height: 100dvh; min-height: 100svh; border: 0; border-radius: 0; box-shadow: none; }
-          .oria-business-header { padding: 15px 16px; padding-top: max(15px, env(safe-area-inset-top)); gap: 8px; }
+          .oria-business-header { flex-wrap: wrap; padding: 15px 16px; padding-top: max(15px, env(safe-area-inset-top)); gap: 8px; }
+          .oria-header-actions { flex: 1 1 100%; width: 100%; max-width: 100%; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
+          .oria-header-tool-button { width: 30px; min-width: 30px; min-height: 30px; height: 30px; padding: 0; }
+          .oria-header-tool-button span { display: none; }
+          .oria-header-tool-panel { right: 0; max-height: calc(100dvh - 110px); }
           .oria-avatar { width: 42px; height: 42px; flex-basis: 42px; border-radius: 14px; }
           .oria-business-name { font-size: 14px; }
           .oria-business-description { max-width: 190px; font-size: 11px; }
@@ -1194,6 +1205,188 @@ export function PublicAssistantPage({ view = "chat" }: { view?: PublicAssistantV
                   <Link href={`/a/${encodeURIComponent(slug)}/billetterie`} className="oria-header-shop-link" aria-label="Acheter des billets">
                     <Ticket size={14} /><span>Billets</span>
                   </Link>
+                )}
+                {assistant?.ticketing_enabled && visitor && (
+                  <>
+                    <button
+                      className="oria-header-tool-button"
+                      type="button"
+                      onClick={() => {
+                        setIdentityRecoveryOpen(value => !value);
+                        setIdentityRecoveryError("");
+                        setIdentityRecoveryNotice("");
+                      }}
+                      aria-expanded={identityRecoveryOpen}
+                      aria-label="Récupérer ma fiche sur un autre appareil"
+                      title="Récupérer ma fiche"
+                    >
+                      <Smartphone size={14} /><span>Récupérer ma fiche</span>
+                    </button>
+                    {identityRecoveryOpen && (
+                      <div className="oria-header-tool-panel" role="dialog" aria-label="Récupérer ma fiche">
+                        <div className="mb-3 flex items-start justify-between gap-3">
+                          <div>
+                            <p className="text-sm font-semibold text-neutral-900">Récupérer ma fiche</p>
+                            <p className="mt-1 text-[11px] leading-4 text-neutral-500">Retrouvez vos informations sur un autre appareil.</p>
+                          </div>
+                          <button type="button" onClick={() => setIdentityRecoveryOpen(false)} className="grid size-8 shrink-0 place-items-center rounded-full border border-neutral-200 text-neutral-500 hover:bg-neutral-50" aria-label="Fermer">
+                            <X size={15} />
+                          </button>
+                        </div>
+                        {identityRecoveryMode === "created" && identityRecoveryBundle ? (
+                          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3" role="status">
+                            <p className="text-xs font-semibold text-emerald-900">Code créé · valable 15 minutes</p>
+                            <p className="mt-1 text-[11px] leading-4 text-emerald-800">Utilisez-le sur votre nouvel appareil pour retrouver votre fiche.</p>
+                            {identityRecoveryCodeVisible && (
+                              <code className="mt-3 block break-all rounded-lg bg-white p-3 font-mono text-[11px] font-semibold text-neutral-900">{identityRecoveryBundle}</code>
+                            )}
+                            <div className="mt-3 flex flex-wrap gap-2">
+                              <button type="button" onClick={() => void copyIdentityRecoveryCode()} className="rounded-lg border border-emerald-200 bg-white px-3 py-2 text-[11px] font-semibold text-emerald-900">
+                                {identityRecoveryCopied ? "Code copié" : "Copier le code"}
+                              </button>
+                              <button type="button" onClick={() => setIdentityRecoveryCodeVisible(value => !value)} className="rounded-lg px-2 py-2 text-[11px] font-semibold text-emerald-900 underline">
+                                {identityRecoveryCodeVisible ? "Masquer" : "Afficher"}
+                              </button>
+                              <button type="button" onClick={() => { setIdentityRecoveryBundle(""); setIdentityRecoveryMode("idle"); setIdentityRecoveryCodeVisible(false); setIdentityRecoveryCopied(false); setIdentityRecoveryNotice(""); setIdentityRecoveryOpen(false); }} className="rounded-lg px-2 py-2 text-[11px] font-semibold text-emerald-900">
+                                Terminer
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={() => void createIdentityRecoveryCode()}
+                                disabled={identityRecoveryBusy}
+                                className="rounded-lg bg-neutral-950 px-3 py-2 text-[11px] font-semibold text-white disabled:opacity-50"
+                              >
+                                {identityRecoveryBusy && identityRecoveryMode !== "verify" && identityRecoveryMode !== "email" ? "Création…" : "Créer un code ici"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIdentityRecoveryMode("verify");
+                                  setIdentityRecoveryError("");
+                                  setIdentityRecoveryNotice("");
+                                }}
+                                disabled={identityRecoveryBusy}
+                                className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-[11px] font-semibold text-neutral-700 disabled:opacity-50"
+                              >
+                                J&apos;ai un code
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIdentityRecoveryMode("email");
+                                  setIdentityRecoveryError("");
+                                  setIdentityRecoveryNotice("");
+                                  setIdentityRecoveryEmailChallengeId("");
+                                  setIdentityRecoveryEmailCode("");
+                                }}
+                                disabled={identityRecoveryBusy}
+                                className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-[11px] font-semibold text-neutral-700 disabled:opacity-50"
+                              >
+                                J&apos;ai changé d&apos;appareil
+                              </button>
+                            </div>
+                            {identityRecoveryMode === "verify" && (
+                              <form onSubmit={event => { event.preventDefault(); void verifyIdentityRecoveryCode(); }} className="mt-3 flex flex-col gap-2 sm:flex-row">
+                                <input
+                                  value={identityRecoveryInput}
+                                  onChange={event => setIdentityRecoveryInput(event.target.value)}
+                                  maxLength={180}
+                                  autoComplete="off"
+                                  spellCheck={false}
+                                  placeholder="Collez votre code complet"
+                                  aria-label="Code complet de récupération"
+                                  className="h-10 min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-3 text-xs outline-none focus:border-neutral-500"
+                                />
+                                <button type="submit" disabled={identityRecoveryBusy || !identityRecoveryInput.trim()} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-neutral-950 px-4 text-[11px] font-semibold text-white disabled:opacity-50">
+                                  {identityRecoveryBusy ? <LoaderCircle size={13} className="animate-spin" /> : null}
+                                  Vérifier
+                                </button>
+                              </form>
+                            )}
+                            {identityRecoveryMode === "email" && (
+                              <div className="mt-3 rounded-lg border border-neutral-200 bg-neutral-50 p-3">
+                                {!identityRecoveryEmailChallengeId ? (
+                                  <form onSubmit={event => { event.preventDefault(); void startEmailIdentityRecovery(); }} className="flex flex-col gap-2 sm:flex-row">
+                                    <input
+                                      type="email"
+                                      value={identityRecoveryEmailInput}
+                                      onChange={event => setIdentityRecoveryEmailInput(event.target.value)}
+                                      maxLength={254}
+                                      autoComplete="email"
+                                      required
+                                      placeholder="Adresse e-mail utilisée auparavant"
+                                      aria-label="Adresse e-mail de récupération"
+                                      className="h-10 min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-3 text-xs outline-none focus:border-neutral-500"
+                                    />
+                                    <button type="submit" disabled={identityRecoveryBusy || !identityRecoveryEmailInput.trim()} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-neutral-950 px-4 text-[11px] font-semibold text-white disabled:opacity-50">
+                                      {identityRecoveryBusy ? <LoaderCircle size={13} className="animate-spin" /> : null}
+                                      Envoyer le code
+                                    </button>
+                                  </form>
+                                ) : (
+                                  <form onSubmit={event => { event.preventDefault(); void verifyEmailIdentityRecovery(); }} className="flex flex-col gap-2 sm:flex-row">
+                                    <input
+                                      inputMode="numeric"
+                                      type="text"
+                                      value={identityRecoveryEmailCode}
+                                      onChange={event => setIdentityRecoveryEmailCode(event.target.value.replace(/[^0-9]/g, "").slice(0, 8))}
+                                      maxLength={8}
+                                      autoComplete="one-time-code"
+                                      required
+                                      placeholder="Code reçu par e-mail · 8 chiffres"
+                                      aria-label="Code de récupération reçu par e-mail"
+                                      className="h-10 min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-3 font-mono text-xs tracking-[0.2em] outline-none focus:border-neutral-500"
+                                    />
+                                    <button type="submit" disabled={identityRecoveryBusy || identityRecoveryEmailCode.length !== 8} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-neutral-950 px-4 text-[11px] font-semibold text-white disabled:opacity-50">
+                                      {identityRecoveryBusy ? <LoaderCircle size={13} className="animate-spin" /> : null}
+                                      Vérifier
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setIdentityRecoveryEmailChallengeId("");
+                                        setIdentityRecoveryEmailCode("");
+                                        setIdentityRecoveryNotice("");
+                                        setIdentityRecoveryError("");
+                                      }}
+                                      disabled={identityRecoveryBusy}
+                                      className="h-10 rounded-lg border border-neutral-200 px-3 text-[11px] font-semibold text-neutral-700 disabled:opacity-50"
+                                    >
+                                      Changer d&apos;adresse
+                                    </button>
+                                  </form>
+                                )}
+                                <p className="mt-2 text-[10px] leading-4 text-neutral-500">Un code ne sera envoyé que si cette adresse figure déjà dans votre fiche client. Il expire après 10 minutes.</p>
+                              </div>
+                            )}
+                            {identityRecoveryNotice && <p className="mt-3 text-[11px] leading-4 text-neutral-600" role="status">{identityRecoveryNotice}</p>}
+                            {identityRecoveryError && <p className="mt-2 text-[11px] leading-4 text-red-700" role="alert">{identityRecoveryError}</p>}
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
+                {assistant?.visitor_push_public_key && visitor && (
+                  <button
+                    className="oria-header-tool-button"
+                    type="button"
+                    onClick={() => void enableVisitorPush()}
+                    disabled={visitorPushBusy || visitorPushEnabled}
+                    aria-label={visitorPushEnabled ? "Notifications activées" : "Activer les notifications"}
+                    title={visitorPushNotice || "Activer les notifications"}
+                  >
+                    {visitorPushBusy ? <LoaderCircle size={14} className="animate-spin" /> : visitorPushEnabled ? <Check size={14} /> : <Bell size={14} />}
+                    <span>{visitorPushBusy ? "Activation…" : visitorPushEnabled ? "Notifications activées" : "Activer notifications"}</span>
+                  </button>
+                )}
+                {assistant?.visitor_push_public_key && visitor && visitorPushNotice && !visitorPushEnabled && (
+                  <div className="oria-header-push-feedback" role="status">{visitorPushNotice}</div>
                 )}
                 <div className="oria-status" aria-label="Assistant disponible">
                   <span className="oria-status-dot" />
@@ -1569,175 +1762,6 @@ export function PublicAssistantPage({ view = "chat" }: { view?: PublicAssistantV
             <>
               {error && <div className="oria-error" role="alert">{error}</div>}
               <div className="oria-composer-wrap">
-                {assistant.ticketing_enabled && visitor && identityRecoveryMode !== "created" && (
-                  <section className="mx-auto mb-3 w-full max-w-[1100px] rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-3" aria-label="Récupération de la fiche client">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-[11px] font-semibold text-neutral-800">Retrouver ma fiche sur un autre appareil</p>
-                        <p className="mt-0.5 text-[10px] leading-4 text-neutral-500">Créez un code depuis un appareil déjà reconnu, puis saisissez-le ici sur le nouvel appareil.</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIdentityRecoveryOpen(value => !value);
-                          setIdentityRecoveryError("");
-                          setIdentityRecoveryNotice("");
-                        }}
-                        className="shrink-0 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-[10px] font-semibold text-neutral-700 hover:bg-neutral-100"
-                      >
-                        {identityRecoveryOpen ? "Fermer" : "Récupérer ma fiche"}
-                      </button>
-                    </div>
-                    {identityRecoveryOpen && (
-                      <div className="mt-3 border-t border-neutral-200 pt-3">
-                        <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            onClick={() => void createIdentityRecoveryCode()}
-                            disabled={identityRecoveryBusy}
-                            className="rounded-lg bg-neutral-950 px-3 py-2 text-[10px] font-semibold text-white disabled:opacity-50"
-                          >
-                            {identityRecoveryBusy && identityRecoveryMode !== "verify" ? "Création…" : "Créer un code sur cet appareil"}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setIdentityRecoveryMode("verify");
-                              setIdentityRecoveryError("");
-                              setIdentityRecoveryNotice("");
-                            }}
-                            disabled={identityRecoveryBusy}
-                            className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-[10px] font-semibold text-neutral-700 disabled:opacity-50"
-                          >
-                            J&apos;ai déjà un code
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setIdentityRecoveryMode("email");
-                              setIdentityRecoveryError("");
-                              setIdentityRecoveryNotice("");
-                              setIdentityRecoveryEmailChallengeId("");
-                              setIdentityRecoveryEmailCode("");
-                            }}
-                            disabled={identityRecoveryBusy}
-                            className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-[10px] font-semibold text-neutral-700 disabled:opacity-50"
-                          >
-                            J&apos;ai perdu mon ancien appareil
-                          </button>
-                        </div>
-                        {identityRecoveryMode === "verify" && (
-                          <form
-                            onSubmit={event => { event.preventDefault(); void verifyIdentityRecoveryCode(); }}
-                            className="mt-3 flex flex-col gap-2 sm:flex-row"
-                          >
-                            <input
-                              value={identityRecoveryInput}
-                              onChange={event => setIdentityRecoveryInput(event.target.value)}
-                              maxLength={180}
-                              autoComplete="off"
-                              spellCheck={false}
-                              placeholder="Collez votre code complet ici"
-                              aria-label="Code complet de récupération"
-                              className="h-10 min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-3 text-[11px] outline-none focus:border-neutral-500"
-                            />
-                            <button type="submit" disabled={identityRecoveryBusy || !identityRecoveryInput.trim()} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-neutral-950 px-4 text-[10px] font-semibold text-white disabled:opacity-50">
-                              {identityRecoveryBusy ? <LoaderCircle size={12} className="animate-spin" /> : null}
-                              Vérifier et retrouver ma fiche
-                            </button>
-                          </form>
-                        )}
-                        {identityRecoveryMode === "email" && (
-                          <div className="mt-3 rounded-lg border border-neutral-200 bg-white p-3">
-                            {!identityRecoveryEmailChallengeId ? (
-                              <form onSubmit={event => { event.preventDefault(); void startEmailIdentityRecovery(); }} className="flex flex-col gap-2 sm:flex-row">
-                                <input
-                                  type="email"
-                                  value={identityRecoveryEmailInput}
-                                  onChange={event => setIdentityRecoveryEmailInput(event.target.value)}
-                                  maxLength={254}
-                                  autoComplete="email"
-                                  required
-                                  placeholder="Adresse e-mail utilisée auparavant"
-                                  aria-label="Adresse e-mail de récupération"
-                                  className="h-10 min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-3 text-[11px] outline-none focus:border-neutral-500"
-                                />
-                                <button type="submit" disabled={identityRecoveryBusy || !identityRecoveryEmailInput.trim()} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-neutral-950 px-4 text-[10px] font-semibold text-white disabled:opacity-50">
-                                  {identityRecoveryBusy ? <LoaderCircle size={12} className="animate-spin" /> : null}
-                                  Envoyer un code
-                                </button>
-                              </form>
-                            ) : (
-                              <form onSubmit={event => { event.preventDefault(); void verifyEmailIdentityRecovery(); }} className="flex flex-col gap-2 sm:flex-row">
-                                <input
-                                  inputMode="numeric"
-                                  type="text"
-                                  value={identityRecoveryEmailCode}
-                                  onChange={event => setIdentityRecoveryEmailCode(event.target.value.replace(/[^0-9]/g, "").slice(0, 8))}
-                                  maxLength={8}
-                                  autoComplete="one-time-code"
-                                  required
-                                  placeholder="Code reçu par e-mail · 8 chiffres"
-                                  aria-label="Code de récupération reçu par e-mail"
-                                  className="h-10 min-w-0 flex-1 rounded-lg border border-neutral-200 bg-white px-3 font-mono text-[12px] tracking-[0.2em] outline-none focus:border-neutral-500"
-                                />
-                                <button type="submit" disabled={identityRecoveryBusy || identityRecoveryEmailCode.length !== 8} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-neutral-950 px-4 text-[10px] font-semibold text-white disabled:opacity-50">
-                                  {identityRecoveryBusy ? <LoaderCircle size={12} className="animate-spin" /> : null}
-                                  Vérifier le code
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setIdentityRecoveryEmailChallengeId("");
-                                    setIdentityRecoveryEmailCode("");
-                                    setIdentityRecoveryNotice("");
-                                    setIdentityRecoveryError("");
-                                  }}
-                                  disabled={identityRecoveryBusy}
-                                  className="h-10 rounded-lg border border-neutral-200 px-3 text-[10px] font-semibold text-neutral-700 disabled:opacity-50"
-                                >
-                                  Changer d&apos;adresse
-                                </button>
-                              </form>
-                            )}
-                            <p className="mt-2 text-[10px] leading-4 text-neutral-500">Un code ne sera envoyé que si cette adresse figure déjà dans votre fiche client. Il expire après 10 minutes. Vérifiez aussi vos courriers indésirables.</p>
-                          </div>
-                        )}
-                        {identityRecoveryNotice && <p className="mt-2 text-[10px] leading-4 text-neutral-600" role="status">{identityRecoveryNotice}</p>}
-                        {identityRecoveryError && <p className="mt-2 text-[10px] leading-4 text-red-700" role="alert">{identityRecoveryError}</p>}
-                      </div>
-                    )}
-                  </section>
-                )}
-                {assistant.ticketing_enabled && visitor && identityRecoveryMode === "created" && identityRecoveryBundle && (
-                  <div className="mx-auto mb-2 flex w-full max-w-[1100px] flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2" role="status">
-                    <span className="text-[10px] font-semibold text-emerald-900">Code de récupération créé · valable 15 minutes</span>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button type="button" onClick={() => void copyIdentityRecoveryCode()} className="rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-[10px] font-semibold text-emerald-900">
-                        {identityRecoveryCopied ? "Code copié" : "Copier le code"}
-                      </button>
-                      <button type="button" onClick={() => setIdentityRecoveryCodeVisible(value => !value)} className="rounded-lg px-2 py-1.5 text-[10px] font-semibold text-emerald-900 underline">
-                        {identityRecoveryCodeVisible ? "Masquer" : "Afficher"}
-                      </button>
-                      <button type="button" onClick={() => { setIdentityRecoveryBundle(""); setIdentityRecoveryMode("idle"); setIdentityRecoveryCodeVisible(false); setIdentityRecoveryCopied(false); setIdentityRecoveryNotice(""); }} className="rounded-lg px-2 py-1.5 text-[10px] font-semibold text-emerald-900">
-                        Fermer
-                      </button>
-                    </div>
-                    {identityRecoveryCodeVisible && (
-                      <code className="w-full break-all rounded-lg bg-white px-3 py-2 font-mono text-[10px] font-semibold text-neutral-900">{identityRecoveryBundle}</code>
-                    )}
-                  </div>
-                )}
-                {assistant.visitor_push_public_key && visitor && (
-                  <div className="mx-auto mb-2 flex max-w-[1100px] flex-wrap items-center justify-between gap-2">
-                    <p className="text-[11px] leading-5 text-neutral-500">
-                      {visitorPushNotice || "Recevez une notification lorsque l'entreprise vous répond ou met un document à disposition."}
-                    </p>
-                    <button type="button" onClick={() => void enableVisitorPush()} disabled={visitorPushBusy || visitorPushEnabled} className="shrink-0 rounded-lg border border-neutral-200 px-3 py-2 text-[11px] font-semibold text-neutral-700 transition hover:bg-neutral-50 disabled:opacity-50">
-                      {visitorPushBusy ? "Activation…" : visitorPushEnabled ? "Notifications activées" : "Activer les notifications"}
-                    </button>
-                  </div>
-                )}
                 {humanTakeoverActive && (
                   <div className="mb-2 rounded-xl border border-border bg-surface-secondary px-3 py-2 text-xs leading-5 text-muted">
                     Un membre de l&apos;équipe a pris la main. Vous pouvez continuer à écrire ici ; vos messages lui seront transmis directement.
