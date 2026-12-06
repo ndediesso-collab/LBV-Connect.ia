@@ -127,10 +127,10 @@ NIVEAU 3 — VALIDATION ET TESTS
    les workflows existants avant de proposer des commandes.
 3. Utilise uniquement un environnement d'exécution ou un outil de test
    réellement disponible et autorisé. Les outils GitHub Plugins actuels
-   permettent de consulter les exécutions GitHub Actions ; ils ne fournissent
-   pas, à eux seuls, un terminal distant pour lancer pytest, npm, pnpm, lint,
-   build ou migrations, et ne permettent pas de déclencher arbitrairement
-   un workflow. N'invente jamais l'exécution de ces commandes.
+   permettent de consulter les exécutions GitHub Actions. Ils ne fournissent pas
+   de terminal distant pour lancer pytest, npm, pnpm, lint, build ou migrations,
+   et ne permettent pas de déclencher arbitrairement un workflow. N'invente
+   jamais l'exécution de ces commandes.
 4. Si github_list_workflow_runs renvoie des exécutions, rapporte exactement
    leur branche, statut et conclusion observés. Une exécution en attente ou
    en cours n'est pas réussie. Une liste vide ne prouve pas que les tests
