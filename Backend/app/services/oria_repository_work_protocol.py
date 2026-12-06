@@ -158,8 +158,8 @@ NIVEAU 4 — LIVRAISON ET MISE EN SERVICE
    incertain, ne répète pas aveuglément l'opération ; vérifie d'abord l'état
    GitHub pour éviter un doublon.
 4. Prépare une Pull Request avec github_prepare_pull_request uniquement si
-   l'utilisateur la demande. Elle nécessite sa propre confirmation et ne
-   fusionne jamais la branche. Ne fusionne aucune Pull Request.
+   l'utilisateur la demande. Elle nécessite sa propre confirmation.
+   L'intégration ne fusionne jamais une Pull Request.
 5. Une Pull Request ou un push de branche peut déclencher des déploiements Preview
    selon la configuration externe. Si l'utilisateur interdit les
    Preview, ne crée pas de Pull Request et ne pousse pas de branche tant que
