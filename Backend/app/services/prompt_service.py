@@ -3,6 +3,14 @@
 Conserve la compatibilité de build_output_prompt(message, web=False) et accepte visual_mode=False.
 """
 
+from app.services.oria_repository_work_protocol import (
+    ORIA_GITHUB_REPOSITORY_WORK_INSTRUCTIONS,
+    requires_github_repository_work,
+)
+
+
+
+
 ORIA_VISUAL_INSTRUCTIONS = """
 ========================
 VISUALISATIONS STRUCTURÉES — ORIA WEB ET MOBILE
@@ -1039,6 +1047,11 @@ def build_output_prompt(
         if not artifact_types and _requires_text_writing(message) else ""
     )
 
+    repository_work_instruction = (
+        ORIA_GITHUB_REPOSITORY_WORK_INSTRUCTIONS
+        if not artifact_types and requires_github_repository_work(message) else ""
+    )
+
     # N'ajoute les détails du parcours Cours qu'aux échanges concernés :
     # cela évite de payer des tokens de prompt supplémentaires sur chaque Chat.
     course_help_instruction = ""
@@ -1210,6 +1223,8 @@ QUALITÉ ET PÉDAGOGIE
 {analysis_instruction}
 
 {writing_instruction}
+
+{repository_work_instruction}
 
 {course_help_instruction}
 

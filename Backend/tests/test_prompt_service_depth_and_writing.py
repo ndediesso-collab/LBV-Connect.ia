@@ -47,3 +47,39 @@ def test_end_to_end_verification_requests_receive_broad_analysis_protocol():
 def test_short_contextual_text_revision_receives_writing_protocol():
     prompt = build_output_prompt("Reprends ça dans un ton plus professionnel.")
     assert ORIA_TEXT_WRITING_INSTRUCTIONS in prompt
+
+def test_github_repository_work_requests_receive_four_level_execution_protocol():
+    prompt = build_output_prompt(
+        "Inspecte mon dépôt GitHub, corrige le problème et vérifie les tests."
+    )
+    assert "PROTOCOLE D'EXÉCUTION GITHUB — ORIA" in prompt
+    assert "NIVEAU 1 — INSPECTION" in prompt
+    assert "NIVEAU 2 — MODIFICATION" in prompt
+    assert "NIVEAU 3 — VALIDATION" in prompt
+    assert "NIVEAU 4 — LIVRAISON" in prompt
+    assert "github_prepare_branch_changes" in prompt
+    assert "action_prepared" in prompt
+
+
+def test_git_repository_work_protocol_covers_real_connector_boundaries():
+    prompt = build_output_prompt("Travaille directement dans le dépôt Git et prépare le correctif.")
+    assert "dépôts publics" in prompt
+    assert "public_repo" in prompt
+    assert "15 fichiers" in prompt
+    assert "ne fusionne jamais" in prompt
+    assert "déploiements Preview" in prompt
+    assert "ne fournissent pas" in prompt
+
+
+def test_generic_programming_questions_do_not_receive_github_work_protocol():
+    prompt = build_output_prompt("Explique comment écrire une fonction Python propre.")
+    assert "PROTOCOLE D'EXÉCUTION GITHUB — ORIA" not in prompt
+
+
+def test_document_generation_does_not_receive_github_repository_agent_protocol():
+    prompt = build_output_prompt(
+        "Rédige un guide sur GitHub et crée un PDF.",
+        artifact_types=("pdf",),
+    )
+    assert "PROTOCOLE D'EXÉCUTION GITHUB — ORIA" not in prompt
+
