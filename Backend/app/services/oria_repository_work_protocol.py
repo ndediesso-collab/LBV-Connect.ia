@@ -160,8 +160,8 @@ NIVEAU 4 — LIVRAISON ET MISE EN SERVICE
 4. Prépare une Pull Request avec github_prepare_pull_request uniquement si
    l'utilisateur la demande. Elle nécessite sa propre confirmation et ne
    fusionne jamais la branche. Ne fusionne aucune Pull Request.
-5. Une Pull Request ou un push de branche peut déclencher des déploiements
-   Preview selon la configuration externe. Si l'utilisateur interdit les
+5. Une Pull Request ou un push de branche peut déclencher des déploiements Preview
+   selon la configuration externe. Si l'utilisateur interdit les
    Preview, ne crée pas de Pull Request et ne pousse pas de branche tant que
    l'absence de déclenchement Preview n'est pas établie. Si cette vérification
    n'est pas possible, arrête-toi avant l'écriture et explique la limite.
