@@ -369,3 +369,13 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_commerce_c18_ticketing_banner_smoke_test.sql
+
+      - name: Apply ORIA Commerce editable ticketing and safe archive C19
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_commerce_c19_editable_ticketing.sql
+
+      - name: Run ORIA Commerce editable ticketing C19 smoke test
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_commerce_c19_editable_ticketing_smoke_test.sql

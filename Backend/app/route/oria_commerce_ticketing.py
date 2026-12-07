@@ -107,6 +107,15 @@ class TicketTypeBody(BaseModel):
     quantity_total: int = Field(ge=1, le=1000000)
 
 
+class TicketTypeUpdateBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=100)
+    description: str | None = Field(default=None, max_length=2000)
+    unit_price: int = Field(ge=0, le=100000000)
+    quantity_total: int = Field(ge=1, le=1000000)
+    is_active: bool = True
+
+
 class EventStatusBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     status: Literal["draft", "published", "cancelled", "completed"]
@@ -262,6 +271,15 @@ def update_event(
     return {"event": event}
 
 
+@router.delete("/events/{event_id}")
+def archive_event(
+    event_id: UUID,
+    user_id: str = Depends(authenticated_user),
+):
+    event = _run(ticketing_service.archive_event, user_id, str(event_id))
+    return {"success": True, "event": event}
+
+
 @router.post("/events/{event_id}/status")
 def set_event_status(
     event_id: UUID,
@@ -284,6 +302,20 @@ def create_ticket_type(
     user_id: str = Depends(authenticated_user),
 ):
     ticket_type = _run(ticketing_service.create_ticket_type, user_id, str(event_id), body.model_dump())
+    return {"ticket_type": ticket_type}
+
+
+@router.patch("/events/{event_id}/ticket-types/{ticket_type_id}")
+def update_ticket_type(
+    event_id: UUID,
+    ticket_type_id: UUID,
+    body: TicketTypeUpdateBody,
+    user_id: str = Depends(authenticated_user),
+):
+    ticket_type = _run(
+        ticketing_service.update_ticket_type,
+        user_id, str(event_id), str(ticket_type_id), body.model_dump(),
+    )
     return {"ticket_type": ticket_type}
 
 

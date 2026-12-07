@@ -162,6 +162,26 @@ class OriaCommerceTicketingService:
             "p_payment_instructions": fields.get("payment_instructions") or None,
         })
 
+    def update_ticket_type(
+        self, user_id: str, event_id: str, ticket_type_id: str, fields: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        return self._object("oria_commerce_ticket_type_update_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_event_id": _uuid(event_id, "événement"),
+            "p_ticket_type_id": _uuid(ticket_type_id, "catégorie de billet"),
+            "p_name": str(fields.get("name", "")).strip(),
+            "p_description": fields.get("description") or None,
+            "p_unit_price": int(fields.get("unit_price", -1)),
+            "p_quantity_total": int(fields.get("quantity_total", 0)),
+            "p_is_active": bool(fields.get("is_active", True)),
+        })
+
+    def archive_event(self, user_id: str, event_id: str) -> dict[str, Any]:
+        return self._object("oria_commerce_event_archive_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_event_id": _uuid(event_id, "événement"),
+        })
+
     def set_event_banner_path(
         self, user_id: str, event_id: str, storage_path: str | None,
     ) -> dict[str, Any]:

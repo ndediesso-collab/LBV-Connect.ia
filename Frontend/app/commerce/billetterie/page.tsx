@@ -16,6 +16,7 @@ type EventItem = {
   venue: string;
   starts_at: string;
   status: "draft" | "published" | "cancelled" | "completed";
+  archived_at?: string | null;
   tickets_sold: number;
   paid_orders: number;
 };
@@ -199,8 +200,8 @@ export default function TicketingHomePage() {
                     <h2 className="truncate text-lg font-semibold">{item.title}</h2>
                     <p className="mt-1 inline-flex items-center gap-1.5 text-xs text-muted"><MapPin size={13} /> {item.venue}</p>
                   </div>
-                  <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium ${item.status === "published" ? "bg-emerald-50 text-emerald-800" : "bg-surface-secondary text-muted"}`}>
-                    {statusLabel[item.status]}
+                  <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium ${item.archived_at ? "bg-neutral-200 text-neutral-700" : item.status === "published" ? "bg-emerald-50 text-emerald-800" : "bg-surface-secondary text-muted"}`}>
+                    {item.archived_at ? "Archivé" : statusLabel[item.status]}
                   </span>
                 </div>
                 <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-border pt-4 text-xs text-muted">

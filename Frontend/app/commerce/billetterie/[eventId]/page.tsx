@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useParams } from "next/navigation";
 import {
-  ArrowLeft, Check, Clipboard, Download, ExternalLink, LoaderCircle, Plus,
+  Archive, ArrowLeft, Check, Clipboard, Download, ExternalLink, LoaderCircle, Pencil, Plus,
   ScanLine, XCircle,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -13,12 +14,13 @@ const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onr
 
 type EventItem = {
   id: string; slug: string; title: string; description: string | null; venue: string;
-  starts_at: string; ends_at: string | null; status: string; currency: string;
+  starts_at: string; ends_at: string | null; sales_open_at?: string | null; sales_close_at?: string | null;
+  status: string; currency: string; archived_at?: string | null;
   airtel_money_number: string | null; moov_money_number: string | null;
   payment_instructions: string | null;
   banner_url?: string | null;
 };
-type TicketType = { id: string; name: string; description: string | null; unit_price: number; quantity_total: number; sold: number; is_active: boolean };
+type TicketType = { id: string; name: string; description: string | null; unit_price: number; quantity_total: number; sold: number; order_count?: number; is_active: boolean };
 type EventAssistantLink = { id: string; name: string; slug: string; is_public: boolean; business_linked?: boolean; linked: boolean };
 type Order = {
   id: string; reference: string; buyer_name: string; buyer_phone: string; buyer_email?: string | null; ticket_access_url?: string | null; quantity: number;
@@ -47,10 +49,21 @@ function formatDate(value: string) {
 function money(value: number, currency: string) {
   return new Intl.NumberFormat("fr-GA").format(value) + " " + currency;
 }
+function dateTimeLocal(value?: string | null) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+function toIso(value: string) {
+  return value ? new Date(value).toISOString() : null;
+}
 
 export default function TicketingEventPage() {
   const params = useParams<{ eventId: string }>();
   const eventId = params.eventId;
+  const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
   const [event, setEvent] = useState<EventItem | null>(null);
   const [types, setTypes] = useState<TicketType[]>([]);
@@ -63,6 +76,14 @@ export default function TicketingEventPage() {
   const [notice, setNotice] = useState("");
   const [ticketAccessUrl, setTicketAccessUrl] = useState("");
   const [showTypeForm, setShowTypeForm] = useState(false);
+  const [editingTicketTypeId, setEditingTicketTypeId] = useState<string | null>(null);
+  const [editingTicketTypeOrderCount, setEditingTicketTypeOrderCount] = useState(0);
+  const [showEventForm, setShowEventForm] = useState(false);
+  const [eventForm, setEventForm] = useState({
+    title: "", description: "", venue: "", starts_at: "", ends_at: "",
+    sales_open_at: "", sales_close_at: "", airtel_money_number: "",
+    moov_money_number: "", payment_instructions: "",
+  });
   const [showManualForm, setShowManualForm] = useState(false);
   const [typeForm, setTypeForm] = useState({ name: "", description: "", unit_price: "4000", quantity_total: "100" });
   const [saleForm, setSaleForm] = useState({
@@ -146,21 +167,126 @@ export default function TicketingEventPage() {
     } finally { setBannerBusy(false); }
   }
 
+  function openEventEditor() {
+    if (!event || event.archived_at) return;
+    setEventForm({
+      title: event.title || "",
+      description: event.description || "",
+      venue: event.venue || "",
+      starts_at: dateTimeLocal(event.starts_at),
+      ends_at: dateTimeLocal(event.ends_at),
+      sales_open_at: dateTimeLocal(event.sales_open_at),
+      sales_close_at: dateTimeLocal(event.sales_close_at),
+      airtel_money_number: event.airtel_money_number || "",
+      moov_money_number: event.moov_money_number || "",
+      payment_instructions: event.payment_instructions || "",
+    });
+    setError("");
+    setNotice("");
+    setShowEventForm(true);
+  }
+
+  async function saveEvent(formEvent: FormEvent<HTMLFormElement>) {
+    formEvent.preventDefault();
+    if (!event || event.archived_at) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await api(`/commerce/events/${eventId}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          ...eventForm,
+          starts_at: toIso(eventForm.starts_at),
+          ends_at: toIso(eventForm.ends_at),
+          sales_open_at: toIso(eventForm.sales_open_at),
+          sales_close_at: toIso(eventForm.sales_close_at),
+        }),
+      });
+      setShowEventForm(false);
+      setNotice("Les informations de l'événement ont été mises à jour.");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de modifier l'événement.");
+    } finally { setBusy(false); }
+  }
+
+  function openTicketTypeEditor(type: TicketType) {
+    setEditingTicketTypeId(type.id);
+    setEditingTicketTypeOrderCount(type.order_count || 0);
+    setTypeForm({
+      name: type.name,
+      description: type.description || "",
+      unit_price: String(type.unit_price),
+      quantity_total: String(type.quantity_total),
+    });
+    setShowTypeForm(true);
+    setError("");
+    setNotice("");
+  }
+
+  async function toggleTicketType(type: TicketType) {
+    if (!event || event.archived_at) return;
+    const nextActive = !type.is_active;
+    const confirmed = window.confirm(nextActive
+      ? `Réactiver la catégorie « ${type.name} » pour les nouvelles ventes ?`
+      : `Désactiver « ${type.name} » ? Les commandes et billets déjà créés seront conservés.`);
+    if (!confirmed) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await api(`/commerce/events/${eventId}/ticket-types/${type.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          name: type.name,
+          description: type.description,
+          unit_price: type.unit_price,
+          quantity_total: type.quantity_total,
+          is_active: nextActive,
+        }),
+      });
+      setNotice(nextActive ? "Catégorie réactivée." : "Catégorie désactivée : elle ne sera plus proposée aux acheteurs.");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de modifier cette catégorie.");
+    } finally { setBusy(false); }
+  }
+
+  async function archiveEvent() {
+    if (!event || event.archived_at) return;
+    const confirmed = window.confirm(
+      "Archiver cette billetterie ? La page publique sera désactivée et les réservations non payées seront annulées. Les billets déjà émis et l'historique des commandes seront conservés. Les paiements soumis doivent d'abord être traités."
+    );
+    if (!confirmed) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await api(`/commerce/events/${eventId}`, { method: "DELETE" });
+      router.push("/commerce/billetterie");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible d'archiver cette billetterie.");
+    } finally { setBusy(false); }
+  }
+
   async function createTicketType(formEvent: React.FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
     setBusy(true); setError(""); setNotice("");
     try {
-      await api(`/commerce/events/${eventId}/ticket-types`, {
-        method: "POST",
-        body: JSON.stringify({
-          ...typeForm,
-          unit_price: Number(typeForm.unit_price),
-          quantity_total: Number(typeForm.quantity_total),
-        }),
-      });
+      await api(
+        editingTicketTypeId
+          ? `/commerce/events/${eventId}/ticket-types/${editingTicketTypeId}`
+          : `/commerce/events/${eventId}/ticket-types`,
+        {
+          method: editingTicketTypeId ? "PATCH" : "POST",
+          body: JSON.stringify({
+            ...typeForm,
+            unit_price: Number(typeForm.unit_price),
+            quantity_total: Number(typeForm.quantity_total),
+            ...(editingTicketTypeId ? { is_active: types.find(type => type.id === editingTicketTypeId)?.is_active ?? true } : {}),
+          }),
+        },
+      );
       setShowTypeForm(false);
+      setEditingTicketTypeId(null);
+      setEditingTicketTypeOrderCount(0);
       setTypeForm({ name: "", description: "", unit_price: "4000", quantity_total: "100" });
-      setNotice("Catégorie de billet ajoutée.");
+      setNotice(editingTicketTypeId ? "Catégorie mise à jour. Le nouveau tarif s'applique aux prochaines commandes." : "Catégorie de billet ajoutée.");
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossible d'ajouter la catégorie.");
@@ -383,25 +509,32 @@ export default function TicketingEventPage() {
             <header className="mt-6 rounded-2xl border border-border bg-surface p-5 sm:p-7">
               <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-start">
                 <div>
-                  <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${event.status === "published" ? "bg-emerald-50 text-emerald-800" : "bg-surface-secondary text-muted"}`}>{event.status === "published" ? "Publié" : event.status === "draft" ? "Brouillon" : event.status}</span>
+                  <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${event.archived_at ? "bg-neutral-200 text-neutral-700" : event.status === "published" ? "bg-emerald-50 text-emerald-800" : "bg-surface-secondary text-muted"}`}>{event.archived_at ? "Archivé" : event.status === "published" ? "Publié" : event.status === "draft" ? "Brouillon" : event.status}</span>
                   <h1 className="mt-3 text-2xl font-semibold sm:text-3xl">{event.title}</h1>
                   <p className="mt-2 text-sm text-muted">{event.venue} · {formatDate(event.starts_at)}</p>
                   {event.description && <p className="mt-3 max-w-2xl whitespace-pre-wrap text-sm leading-6 text-muted">{event.description}</p>}
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {event.status === "draft" && (
-                    <button disabled={busy || types.length === 0} onClick={() => void setStatus("published")} className="rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-40">Publier l&apos;événement</button>
+                  {!event.archived_at && (
+                    <button disabled={busy} onClick={openEventEditor} className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-xs font-semibold"><Pencil size={14} /> Modifier</button>
                   )}
-                  {event.status === "published" && (
+                  {event.status === "draft" && !event.archived_at && (
+                    <button disabled={busy || types.filter(type => type.is_active).length === 0} onClick={() => void setStatus("published")} className="rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-40">Publier l&apos;événement</button>
+                  )}
+                  {event.status === "published" && !event.archived_at && (
                     <>
                       <button onClick={() => void copyPublicLink()} className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-xs font-semibold"><Clipboard size={14} /> Copier le lien</button>
                       <a href={`https://myoriaai.com/e/${event.slug}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-xs font-semibold"><ExternalLink size={14} /> Voir la page publique</a>
                     </>
                   )}
                   <Link href={`/commerce/billetterie/${eventId}/controle`} className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-xs font-semibold"><ScanLine size={14} /> Contrôle des entrées</Link>
+                  {!event.archived_at && (
+                    <button disabled={busy} onClick={() => void archiveEvent()} className="inline-flex items-center gap-2 rounded-xl border border-red-200 px-3 py-2.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-40"><Archive size={14} /> Archiver la billetterie</button>
+                  )}
                 </div>
               </div>
-              {event.status === "draft" && <p className="mt-4 text-xs text-muted">Ajoute au moins une catégorie de billet avant de publier.</p>}
+              {event.archived_at && <p className="mt-4 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-700">Billetterie archivée : la page publique est désactivée. Les commandes et billets déjà émis restent consultables.</p>}
+              {!event.archived_at && event.status === "draft" && <p className="mt-4 text-xs text-muted">Ajoute au moins une catégorie active avant de publier.</p>}
             </header>
 
             <section className="mt-4 rounded-2xl border border-border bg-surface p-4 sm:p-5">
@@ -453,7 +586,7 @@ export default function TicketingEventPage() {
             <section className="mt-6">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <div><h2 className="text-lg font-semibold">Catégories de billets</h2><p className="text-xs text-muted">Prix et quantités disponibles pour cet événement.</p></div>
-                {event.status === "draft" && <button onClick={() => setShowTypeForm(true)} className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-xs font-semibold"><Plus size={14} /> Ajouter une catégorie</button>}
+                {!event.archived_at && !["cancelled", "completed"].includes(event.status) && <button onClick={() => { setEditingTicketTypeId(null); setEditingTicketTypeOrderCount(0); setTypeForm({ name: "", description: "", unit_price: "4000", quantity_total: "100" }); setShowTypeForm(true); }} className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-xs font-semibold"><Plus size={14} /> Ajouter une catégorie</button>}
               </div>
               {types.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-border bg-surface px-5 py-8 text-center text-sm text-muted">Aucune catégorie définie.</div>
@@ -461,11 +594,20 @@ export default function TicketingEventPage() {
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {types.map(type => (
                     <div key={type.id} className="rounded-xl border border-border bg-surface p-4">
-                      <h3 className="font-semibold">{type.name}</h3>
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="font-semibold">{type.name}</h3>
+                        <span className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-semibold ${type.is_active ? "bg-emerald-50 text-emerald-800" : "bg-neutral-100 text-neutral-600"}`}>{type.is_active ? "Active" : "Désactivée"}</span>
+                      </div>
                       {type.description && <p className="mt-1 text-xs text-muted">{type.description}</p>}
                       <p className="mt-3 text-xl font-semibold">{money(type.unit_price, event.currency)}</p>
                       <p className="mt-2 text-xs text-muted">{type.sold || 0} vendus sur {type.quantity_total}</p>
                       <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-secondary"><div className="h-full rounded-full bg-foreground" style={{ width: `${Math.min(100, ((type.sold || 0) / type.quantity_total) * 100)}%` }} /></div>
+                      {!event.archived_at && !["cancelled", "completed"].includes(event.status) && (
+                        <div className="mt-4 flex flex-wrap gap-2">
+                          <button type="button" onClick={() => openTicketTypeEditor(type)} disabled={busy} className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-2 text-[11px] font-semibold"><Pencil size={12} /> Modifier</button>
+                          <button type="button" onClick={() => void toggleTicketType(type)} disabled={busy} className="rounded-lg border border-border px-2.5 py-2 text-[11px] font-semibold text-muted disabled:opacity-50">{type.is_active ? "Désactiver" : "Réactiver"}</button>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -515,7 +657,7 @@ export default function TicketingEventPage() {
             <section className="mt-8">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <div><h2 className="text-lg font-semibold">Commandes</h2><p className="text-xs text-muted">Vérifie le nom et le numéro du compte payeur dans ton compte Airtel Money ou Moov Money.</p></div>
-                <button onClick={() => { setSaleForm(v => ({ ...v, ticket_type_id: types[0]?.id || "" })); setShowManualForm(true); }} disabled={!types.length} className="inline-flex items-center gap-2 rounded-xl bg-foreground px-3 py-2.5 text-xs font-semibold text-background disabled:opacity-40"><Plus size={14} /> Vente manuelle</button>
+                <button onClick={() => { const activeTypes = types.filter(type => type.is_active); setSaleForm(v => ({ ...v, ticket_type_id: activeTypes[0]?.id || "" })); setShowManualForm(true); }} disabled={!types.some(type => type.is_active) || !!event.archived_at || ["cancelled", "completed"].includes(event.status)} className="inline-flex items-center gap-2 rounded-xl bg-foreground px-3 py-2.5 text-xs font-semibold text-background disabled:opacity-40"><Plus size={14} /> Vente manuelle</button>
               </div>
               {orders.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-border bg-surface px-5 py-10 text-center text-sm text-muted">Aucune commande pour le moment.</div>
@@ -573,13 +715,66 @@ export default function TicketingEventPage() {
           </>
         )}
 
+        {showEventForm && event && (
+          <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4">
+            <form onSubmit={saveEvent} className="my-5 w-full max-w-2xl rounded-2xl border border-border bg-surface p-5 shadow-2xl sm:p-7">
+              <div className="mb-6 flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-semibold">Modifier l&apos;événement</h2>
+                  <p className="mt-1 text-xs text-muted">Les modifications sont appliquées à la page publique. Les commandes déjà créées conservent leur montant initial.</p>
+                </div>
+                <button type="button" onClick={() => setShowEventForm(false)} className="rounded-lg border border-border px-3 py-1.5 text-xs">Fermer</button>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="grid gap-1.5 text-xs font-semibold sm:col-span-2">Nom de l&apos;événement
+                  <input required maxLength={180} value={eventForm.title} onChange={e => setEventForm(v => ({ ...v, title: e.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                </label>
+                <label className="grid gap-1.5 text-xs font-semibold sm:col-span-2">Description
+                  <textarea rows={3} maxLength={5000} value={eventForm.description} onChange={e => setEventForm(v => ({ ...v, description: e.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                </label>
+                <label className="grid gap-1.5 text-xs font-semibold sm:col-span-2">Lieu
+                  <input required maxLength={220} value={eventForm.venue} onChange={e => setEventForm(v => ({ ...v, venue: e.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                </label>
+                <label className="grid gap-1.5 text-xs font-semibold">Début de l&apos;événement
+                  <input required type="datetime-local" value={eventForm.starts_at} onChange={e => setEventForm(v => ({ ...v, starts_at: e.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                </label>
+                <label className="grid gap-1.5 text-xs font-semibold">Fin (facultatif)
+                  <input type="datetime-local" value={eventForm.ends_at} onChange={e => setEventForm(v => ({ ...v, ends_at: e.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                </label>
+                <label className="grid gap-1.5 text-xs font-semibold">Ouverture des ventes
+                  <input type="datetime-local" value={eventForm.sales_open_at} onChange={e => setEventForm(v => ({ ...v, sales_open_at: e.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                </label>
+                <label className="grid gap-1.5 text-xs font-semibold">Clôture des ventes
+                  <input type="datetime-local" value={eventForm.sales_close_at} onChange={e => setEventForm(v => ({ ...v, sales_close_at: e.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                </label>
+                <label className="grid gap-1.5 text-xs font-semibold">Numéro Airtel Money
+                  <input maxLength={24} value={eventForm.airtel_money_number} onChange={e => setEventForm(v => ({ ...v, airtel_money_number: e.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                </label>
+                <label className="grid gap-1.5 text-xs font-semibold">Numéro Moov Money
+                  <input maxLength={24} value={eventForm.moov_money_number} onChange={e => setEventForm(v => ({ ...v, moov_money_number: e.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                </label>
+                <label className="grid gap-1.5 text-xs font-semibold sm:col-span-2">Consignes de paiement
+                  <textarea rows={2} maxLength={2000} value={eventForm.payment_instructions} onChange={e => setEventForm(v => ({ ...v, payment_instructions: e.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                </label>
+              </div>
+              <div className="mt-6 flex justify-end gap-2">
+                <button type="button" onClick={() => setShowEventForm(false)} className="rounded-xl border border-border px-4 py-2.5 text-xs font-semibold">Annuler</button>
+                <button disabled={busy || !eventForm.title.trim() || !eventForm.venue.trim() || !eventForm.starts_at} className="inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-40">
+                  {busy ? <LoaderCircle size={14} className="animate-spin" /> : <Check size={14} />} Enregistrer
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
         {showTypeForm && (
           <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4">
             <form onSubmit={createTicketType} className="w-full max-w-md rounded-2xl border border-border bg-surface p-5 shadow-2xl">
-              <h2 className="text-lg font-semibold">Nouvelle catégorie</h2>
+              <h2 className="text-lg font-semibold">{editingTicketTypeId ? "Modifier la catégorie" : "Nouvelle catégorie"}</h2>
               <div className="mt-4 grid gap-3">
                 <label className="grid gap-1 text-xs font-semibold">Nom
-                  <input required maxLength={100} value={typeForm.name} onChange={e => setTypeForm(v => ({ ...v, name: e.target.value }))} placeholder="Standard, VIP…" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
+                  <input required maxLength={100} disabled={!!editingTicketTypeId && editingTicketTypeOrderCount > 0} value={typeForm.name} onChange={e => setTypeForm(v => ({ ...v, name: e.target.value }))} placeholder="Standard, VIP…" className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal disabled:opacity-60" />
+                  {editingTicketTypeId && editingTicketTypeOrderCount > 0 && <span className="text-[10px] font-normal text-muted">Nom verrouillé : des commandes utilisent déjà cette catégorie.</span>}
                 </label>
                 <label className="grid gap-1 text-xs font-semibold">Description
                   <input maxLength={2000} value={typeForm.description} onChange={e => setTypeForm(v => ({ ...v, description: e.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal" />
@@ -594,8 +789,8 @@ export default function TicketingEventPage() {
                 </div>
               </div>
               <div className="mt-5 flex justify-end gap-2">
-                <button type="button" onClick={() => setShowTypeForm(false)} className="rounded-xl border border-border px-4 py-2.5 text-xs font-semibold">Annuler</button>
-                <button disabled={busy} className="rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-40">Ajouter</button>
+                <button type="button" onClick={() => { setShowTypeForm(false); setEditingTicketTypeId(null); setEditingTicketTypeOrderCount(0); }} className="rounded-xl border border-border px-4 py-2.5 text-xs font-semibold">Annuler</button>
+                <button disabled={busy} className="rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-40">{editingTicketTypeId ? "Enregistrer" : "Ajouter"}</button>
               </div>
             </form>
           </div>
@@ -609,7 +804,7 @@ export default function TicketingEventPage() {
               <div className="mt-4 grid gap-3">
                 <label className="grid gap-1 text-xs font-semibold">Catégorie
                   <select required value={saleForm.ticket_type_id} onChange={e => setSaleForm(v => ({ ...v, ticket_type_id: e.target.value }))} className="rounded-xl border border-border bg-background px-3 py-3 text-sm font-normal">
-                    {types.map(type => <option key={type.id} value={type.id}>{type.name} — {money(type.unit_price, event?.currency || "XAF")}</option>)}
+                    {types.filter(type => type.is_active).map(type => <option key={type.id} value={type.id}>{type.name} — {money(type.unit_price, event?.currency || "XAF")}</option>)}
                   </select>
                 </label>
                 <div className="grid grid-cols-2 gap-3">

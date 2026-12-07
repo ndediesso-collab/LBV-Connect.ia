@@ -83,6 +83,45 @@ class TicketingServiceTests(unittest.TestCase):
         self.assertTrue(params["p_slug"].startswith("after-school-party-"))
         self.assertEqual(result["id"], EVENT_ID)
 
+    def test_update_event_calls_business_scoped_update_rpc(self):
+        self.client.responses["oria_commerce_event_update_v1"] = {"id": EVENT_ID, "title": "New date"}
+        self.service.update_event(USER_ID, EVENT_ID, {
+            "title": "New date", "venue": "Libreville",
+            "starts_at": "2026-12-21T20:00:00+01:00",
+        })
+        name, params = self.client.calls[-1]
+        self.assertEqual(name, "oria_commerce_event_update_v1")
+        self.assertEqual(params["p_user_id"], USER_ID)
+        self.assertEqual(params["p_event_id"], EVENT_ID)
+        self.assertEqual(params["p_title"], "New date")
+
+    def test_update_ticket_type_uses_scoped_rpc_and_preserves_active_flag(self):
+        self.client.responses["oria_commerce_ticket_type_update_v1"] = {
+            "id": TYPE_ID, "unit_price": 5500, "is_active": True,
+        }
+        result = self.service.update_ticket_type(USER_ID, EVENT_ID, TYPE_ID, {
+            "name": "Standard", "description": "New tarif", "unit_price": 5500,
+            "quantity_total": 120, "is_active": True,
+        })
+        name, params = self.client.calls[-1]
+        self.assertEqual(name, "oria_commerce_ticket_type_update_v1")
+        self.assertEqual(params["p_user_id"], USER_ID)
+        self.assertEqual(params["p_event_id"], EVENT_ID)
+        self.assertEqual(params["p_ticket_type_id"], TYPE_ID)
+        self.assertEqual(params["p_unit_price"], 5500)
+        self.assertTrue(params["p_is_active"])
+        self.assertEqual(result["unit_price"], 5500)
+
+    def test_archive_event_uses_owner_scoped_rpc(self):
+        self.client.responses["oria_commerce_event_archive_v1"] = {
+            "id": EVENT_ID, "archived_at": "2026-12-07T10:00:00+01:00",
+        }
+        self.service.archive_event(USER_ID, EVENT_ID)
+        name, params = self.client.calls[-1]
+        self.assertEqual(name, "oria_commerce_event_archive_v1")
+        self.assertEqual(params["p_user_id"], USER_ID)
+        self.assertEqual(params["p_event_id"], EVENT_ID)
+
     def test_public_order_captures_payer_identity_at_reservation_and_only_sends_token_hash(self):
         self.client.responses["oria_commerce_public_order_create_v2"] = {
             "id": ORDER_ID, "reference": "EVT-ABC1234567", "payment_status": "pending_payment",
@@ -330,6 +369,18 @@ class FakeTicketingService:
         self.calls.append(("create_event", user_id, business_id, fields))
         return {"id": EVENT_ID, "business_id": business_id, "slug": "after-school-party-a1b2c3d4"}
 
+    def update_event(self, user_id, event_id, fields):
+        self.calls.append(("update_event", user_id, event_id, fields))
+        return {"id": event_id, **fields, "status": "published"}
+
+    def update_ticket_type(self, user_id, event_id, ticket_type_id, fields):
+        self.calls.append(("update_ticket_type", user_id, event_id, ticket_type_id, fields))
+        return {"id": ticket_type_id, **fields}
+
+    def archive_event(self, user_id, event_id):
+        self.calls.append(("archive_event", user_id, event_id))
+        return {"id": event_id, "archived_at": "2026-12-07T10:00:00+01:00"}
+
     def get_public_event(self, slug):
         self.calls.append(("get_public_event", slug))
         return {"slug": slug, "title": "After School Party", "ticket_types": []}
@@ -382,6 +433,45 @@ class TicketingRouteTests(unittest.TestCase):
         self.assertEqual(valid.status_code, 201)
         self.assertEqual(valid.json()["public_url_path"], "/e/after-school-party-a1b2c3d4")
         self.assertEqual(self.service.calls[-1][1], USER_ID)
+
+    def test_published_event_can_be_edited_with_authenticated_owner(self):
+        response = self.http.patch(
+            f"/commerce/events/{EVENT_ID}",
+            headers=self.auth,
+            json={
+                "title": "After School — nouvelle date",
+                "description": "Mise à jour",
+                "venue": "Libreville",
+                "starts_at": "2026-12-21T20:00:00+01:00",
+                "ends_at": None,
+                "sales_open_at": None,
+                "sales_close_at": None,
+                "airtel_money_number": "+24107000000",
+                "moov_money_number": "+24106000000",
+                "payment_instructions": "Nouvelles consignes",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.service.calls[-1][0], "update_event")
+        self.assertEqual(self.service.calls[-1][1], USER_ID)
+
+    def test_ticket_type_update_and_event_archive_require_authenticated_owner(self):
+        body = {
+            "name": "Standard", "description": "Tarif modifié",
+            "unit_price": 5500, "quantity_total": 120, "is_active": True,
+        }
+        updated = self.http.patch(
+            f"/commerce/events/{EVENT_ID}/ticket-types/{TYPE_ID}",
+            headers=self.auth, json=body,
+        )
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(self.service.calls[-1][0], "update_ticket_type")
+        self.assertEqual(self.service.calls[-1][3], TYPE_ID)
+
+        archived = self.http.delete(f"/commerce/events/{EVENT_ID}", headers=self.auth)
+        self.assertEqual(archived.status_code, 200)
+        self.assertEqual(archived.json()["success"], True)
+        self.assertEqual(self.service.calls[-1][0], "archive_event")
 
     def test_public_event_and_order_checkout_do_not_require_oria_session(self):
         event = self.http.get("/public/commerce/events/after-school-party-a1b2c3d4")
