@@ -7319,6 +7319,14 @@ export default function ChatPage() {
           </button>
         </div>
 
+        <div className="px-4 pt-3">
+          <Link href="/code" onClick={() => setSidebarOpen(false)}
+            className="flex w-full items-center gap-3 rounded-xl border border-border bg-surface-secondary px-3 py-3 text-sm font-semibold text-foreground transition hover:bg-surface-tertiary">
+            <Code2 size={17} />
+            <span className="min-w-0 flex-1">Oria Code</span>
+            <span className="rounded-full border border-border px-2 py-0.5 text-[9px] font-semibold text-muted">BÃŠTA</span>
+          </Link>
+        </div>
         <div className="mt-6 flex-1 overflow-y-auto px-4">
           <div className="mb-3 px-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-muted">
             {UI[language].history}
