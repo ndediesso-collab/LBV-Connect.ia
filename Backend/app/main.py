@@ -40,7 +40,10 @@ from app.route.collab_chat_hub import router as collab_chat_hub_router
 from app.route.collab_share_invites import router as collab_share_invites_router
 from app.route.collab_push import router as collab_push_router
 from app.route.oria_plugins import router as oria_plugins_router
-
+from app.route.oria_code import router as oria_code_router
+from app.route.oria_code_snapshots import router as oria_code_snapshots_router
+
+from app.route.oria_code_workspace import router as oria_code_workspace_router
 from app.services.oria_memory_middleware import OriaMemoryCleanupMiddleware
 
 
@@ -196,6 +199,9 @@ app.include_router(collab_chat_hub_router)
 app.include_router(collab_share_invites_router)
 app.include_router(collab_push_router)
 app.include_router(oria_plugins_router)
+app.include_router(oria_code_router)
+app.include_router(oria_code_snapshots_router)
+app.include_router(oria_code_workspace_router)
 app.include_router(oria_commerce_router)
 app.include_router(oria_commerce_customers_router)
 app.include_router(oria_commerce_catalog_router)
