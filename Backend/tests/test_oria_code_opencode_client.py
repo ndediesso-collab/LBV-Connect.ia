@@ -206,7 +206,10 @@ def test_shell_is_disabled_by_default_and_rejects_privileged_tokens(workspace_ro
             }})
         called = True
         assert request.method == "POST"
-        assert request.url.path == f"/api/session/{SESSION_ID}/shell"
+        assert request.url.path == "/api/shell"
+        assert request.url.params.get("location[directory]") == str(
+            workspace_root / USER_ID / PROJECT_ID
+        )
         assert json.loads(request.content) == {"command": "npm test"}
         return httpx.Response(204)
 
