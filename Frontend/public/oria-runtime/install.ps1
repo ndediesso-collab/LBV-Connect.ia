@@ -225,13 +225,38 @@ try {
             throw "Le Runtime s est arrete pendant l association. Consulte $logPath. $tail"
         }
     }
+    # Le Runtime a passe son controle de sante : les raccourcis sont optionnels.
+    $runtimeStarted = $true
     Write-Step 'Configuration du demarrage automatique de l utilisateur...'
     $startupFolder = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup'
     $startMenuFolder = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Oria'
-    Remove-Item -LiteralPath (Join-Path $startupFolder 'Oria Runtime.lnk') -Force -ErrorAction SilentlyContinue
-    New-OriaShortcut -ShortcutPath (Join-Path $startupFolder 'Oria Runtime.lnk') -TargetPath $installedExe -WorkingDirectory $appRoot
-    New-OriaShortcut -ShortcutPath (Join-Path $startMenuFolder 'Oria Runtime.lnk') -TargetPath $installedExe -WorkingDirectory $appRoot
-    $runtimeStarted = $true
+    $autoStartConfigured = $false
+    try {
+        New-OriaShortcut -ShortcutPath (Join-Path $startupFolder 'Oria Runtime.lnk') -TargetPath $installedExe -WorkingDirectory $appRoot
+        $autoStartConfigured = $true
+    } catch {
+        Write-Warning ('Raccourci de demarrage non cree : ' + $_.Exception.Message)
+    }
+    try {
+        New-OriaShortcut -ShortcutPath (Join-Path $startMenuFolder 'Oria Runtime.lnk') -TargetPath $installedExe -WorkingDirectory $appRoot
+    } catch {
+        Write-Warning ('Raccourci du menu Demarrer non cree : ' + $_.Exception.Message)
+    }
+    if (-not $autoStartConfigured) {
+        try {
+            $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+            New-Item -Path $runKey -Force | Out-Null
+            $runCommand = '"' + $installedExe + '"'
+            New-ItemProperty -Path $runKey -Name 'OriaRuntime' -Value $runCommand -PropertyType String -Force | Out-Null
+            $autoStartConfigured = $true
+            Write-Step 'Demarrage automatique configure via le registre utilisateur.'
+        } catch {
+            Write-Warning ('Demarrage automatique non configure : ' + $_.Exception.Message)
+        }
+    }
+    if (-not $autoStartConfigured) {
+        Write-Warning ('Le Runtime est installe et associe, mais le demarrage automatique reste indisponible. Lancez : ' + $installedExe)
+    }
 
     Get-ChildItem -LiteralPath $dataRoot -Directory -Filter 'app.rollback-*' -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTimeUtc -Descending | Select-Object -Skip 1 |
