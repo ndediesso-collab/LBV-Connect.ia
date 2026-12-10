@@ -414,7 +414,7 @@ export default function OriaCodePage() {
 
   async function copyRuntimeInstallCommand() {
     const baseUrl = window.location.origin.replace(/\/$/, "");
-    const command = `$ErrorActionPreference = 'Stop'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $base = '${baseUrl}'; $response = Invoke-WebRequest -UseBasicParsing -ErrorAction Stop -Uri "$base/oria-runtime/install.ps1"; if ([string]::IsNullOrWhiteSpace($response.Content)) { throw 'Installateur Oria vide ou indisponible.' }; & ([scriptblock]::Create($response.Content))`;
+    const command = `$ErrorActionPreference = 'Stop'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $base = '${baseUrl}'; $response = Invoke-WebRequest -UseBasicParsing -ErrorAction Stop -Uri ($base + '/oria-runtime/install.ps1'); $installer = $response.Content; if ($installer -is [byte[]]) { $installer = [System.Text.Encoding]::UTF8.GetString($installer) } else { $installer = [string]$installer }; $installer = $installer.TrimStart([char]0xFEFF); if ([string]::IsNullOrWhiteSpace($installer)) { throw 'Installateur Oria vide ou indisponible.' }; if (-not $installer.StartsWith('[CmdletBinding()]')) { throw 'Contenu reçu invalide : installateur Oria non reconnu.' }; & ([scriptblock]::Create($installer))`;
     try {
       await navigator.clipboard.writeText(command);
       setNotice("Commande copiee. Ouvre Windows PowerShell normalement (sans administrateur), colle-la a l'invite PS C:\\Users\\...> avec Ctrl+V, puis appuie sur Entree.");
