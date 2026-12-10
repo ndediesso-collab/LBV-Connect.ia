@@ -205,17 +205,45 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Le test autonome apres installation a echoue.' }
 
     Write-Step 'Association securisee de ce PC avec Oria...'
-    # Ask for the short-lived token only after download, reconstruction,
-    # checksum verification, extraction and self-tests.
-    $token = Read-OriaEnrollmentToken
-    $secretFolder = Join-Path $dataRoot 'secrets'
-    New-Item -ItemType Directory -Path $secretFolder -Force | Out-Null
-    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-    [System.IO.File]::WriteAllText($tokenPath, $token, $utf8NoBom)
-    $token = $null
-    $arguments = '--enrollment-token-file "' + $tokenPath + '"'
-    $runtimeProcess = Start-Process -FilePath $installedExe -ArgumentList $arguments -WindowStyle Hidden -PassThru
+    # Reprendre une association deja terminee lors d une installation interrompue.
+    # Cela evite de consommer un second code avec une cle deja enregistree.
+    $runtimeConfigPath = Join-Path $dataRoot 'runtime.json'
+    $deviceKeyPath = Join-Path $dataRoot 'secrets\device-key.dpapi'
+    $existingDeviceId = $null
+    if (Test-Path -LiteralPath $runtimeConfigPath -PathType Leaf) {
+        try {
+            $existingConfig = Get-Content -LiteralPath $runtimeConfigPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        } catch {
+            throw ('La configuration Runtime existante est illisible. Les donnees ont ete conservees : ' + $_.Exception.Message)
+        }
+        $deviceIdProperty = $existingConfig.PSObject.Properties['device_id']
+        $candidateDeviceId = if ($deviceIdProperty) { [string]$deviceIdProperty.Value } else { '' }
+        if (-not [string]::IsNullOrWhiteSpace($candidateDeviceId)) {
+            $parsedDeviceId = [guid]::Empty
+            if (-not [guid]::TryParse($candidateDeviceId, [ref]$parsedDeviceId)) {
+                throw 'L identifiant de l appareil dans runtime.json est invalide. Les donnees ont ete conservees.'
+            }
+            if (-not (Test-Path -LiteralPath $deviceKeyPath -PathType Leaf)) {
+                throw 'Une association Oria precedente existe mais sa cle locale est absente. Revoque cet ancien PC dans Oria Code avant une nouvelle association.'
+            }
+            $existingDeviceId = $parsedDeviceId.ToString()
+        }
+    }
 
+    if ($existingDeviceId) {
+        Write-Step ("Reprise de l association existante du PC ($existingDeviceId), sans nouveau code temporaire...")
+        $runtimeProcess = Start-Process -FilePath $installedExe -WindowStyle Hidden -PassThru
+    } else {
+        # Le code temporaire n est demande qu apres verification complete du package.
+        $token = Read-OriaEnrollmentToken
+        $secretFolder = Join-Path $dataRoot 'secrets'
+        New-Item -ItemType Directory -Path $secretFolder -Force | Out-Null
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($tokenPath, $token, $utf8NoBom)
+        $token = $null
+        $arguments = '--enrollment-token-file "' + $tokenPath + '"'
+        $runtimeProcess = Start-Process -FilePath $installedExe -ArgumentList $arguments -WindowStyle Hidden -PassThru
+    }
     for ($attempt = 0; $attempt -lt 10; $attempt++) {
         Start-Sleep -Milliseconds 500
         $runtimeProcess.Refresh()
