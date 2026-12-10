@@ -3895,6 +3895,20 @@ async def chariow_webhook(request: Request):
         )
 
     # Meme webhook Chariow : verification supplementaire des recharges pro.
+    # ORIA CODE : le Pulse HMAC historique a deja ete verifie ; credit via RPC dediee.
+    from app.services.oria_code_wallet_payments import (
+        is_oria_code_topup_payment, finalize_oria_code_topup_payment,
+    )
+    if is_oria_code_topup_payment(payment_transaction):
+        code_updated_transaction = _update_payment_transaction_from_chariow(
+            payment_transaction=payment_transaction, event=event, success=success,
+        )
+        return finalize_oria_code_topup_payment(
+            supabase_client=supabase,
+            payment_transaction=payment_transaction,
+            updated_payment_transaction=code_updated_transaction,
+            event=event, success=success,
+        )
     if success and is_collab_personal_payment(payment_transaction):
         validate_collab_signed_sale(event, payment_transaction)
 

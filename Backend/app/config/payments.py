@@ -54,3 +54,17 @@ ADDON_PACKS = {
         "credits": 1000,
     },
 }
+# ============================================================
+# ORIA CODE — RECHARGES DU PORTEFEUILLE DÉDIÉ
+# ============================================================
+# Même séparation que le Chat : tarif et crédits ici, identifiants Chariow
+# dans CHARIOW_CODE_PRODUCTS de app.services.payment_service.
+# 40 % du prix est converti en valeur de crédits ; les 60 % restants
+# correspondent à la part brute Oria (avant frais, taxes et coûts).
+ORIA_CODE_ADDON_PACKS = {
+    "decouverte": {"price": 2000, "credits": 8000},
+    "builder": {"price": 5000, "credits": 20000},
+    "pro": {"price": 10000, "credits": 40000},
+    "studio": {"price": 20000, "credits": 80000},
+    "business": {"price": 50000, "credits": 200000},
+}

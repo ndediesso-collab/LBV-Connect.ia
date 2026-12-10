@@ -41,9 +41,14 @@ from app.route.collab_share_invites import router as collab_share_invites_router
 from app.route.collab_push import router as collab_push_router
 from app.route.oria_plugins import router as oria_plugins_router
 from app.route.oria_code import router as oria_code_router
+from app.route.oria_code_agent import router as oria_code_agent_router
+from app.route.oria_code_wallet_payments import router as oria_code_wallet_payments_router
 from app.route.oria_code_snapshots import router as oria_code_snapshots_router
 
 from app.route.oria_code_workspace import router as oria_code_workspace_router
+from app.route.oria_code_runtime import router as oria_code_runtime_router
+from app.route.oria_code_runtime_events import router as oria_code_runtime_events_router
+from app.route.oria_code_runtime_sync import router as oria_code_runtime_sync_router
 from app.services.oria_memory_middleware import OriaMemoryCleanupMiddleware
 
 
@@ -200,8 +205,13 @@ app.include_router(collab_share_invites_router)
 app.include_router(collab_push_router)
 app.include_router(oria_plugins_router)
 app.include_router(oria_code_router)
+app.include_router(oria_code_agent_router)
+app.include_router(oria_code_wallet_payments_router)
 app.include_router(oria_code_snapshots_router)
 app.include_router(oria_code_workspace_router)
+app.include_router(oria_code_runtime_router)
+app.include_router(oria_code_runtime_events_router)
+app.include_router(oria_code_runtime_sync_router)
 app.include_router(oria_commerce_router)
 app.include_router(oria_commerce_customers_router)
 app.include_router(oria_commerce_catalog_router)

@@ -218,6 +218,15 @@ CHARIOW_PRODUCTS = {
     # L'unicité sera imposée par Supabase et la route de paiement.
     "discovery_topup_1000": os.getenv("CHARIOW_DISCOVERY_TOPUP_PRODUCT_ID", "prd_zzdfmb2g").strip(),
 }
+# ORIA CODE — produits dédiés au portefeuille Code (séparés du Chat).
+CHARIOW_CODE_PRODUCTS = {
+    "oria_code_decouverte": "prd_jtrml1nv",  # 2 000 XAF
+    "oria_code_builder": "prd_7gzz008m",    # 5 000 XAF
+    "oria_code_pro": "prd_0tsedrj2",        # 10 000 XAF
+    "oria_code_studio": "prd_ux7c9jk0",    # 20 000 XAF
+    "oria_code_business": "prd_wrwa39pl",  # 50 000 XAF
+}
+
 
 
 # ============================================================
@@ -433,6 +442,8 @@ def create_chariow_checkout(
     last_name: str | None = None,
     phone: str | None = None,
     country_iso2: str | None = None,
+    chariow_product_id_override: str | None = None,
+    extra_custom_metadata: dict | None = None,
 ):
     """
     Crée un checkout Chariow.
@@ -483,9 +494,14 @@ def create_chariow_checkout(
     # VALIDATION PRODUIT CHARIOW
     # --------------------------------------------------------
 
-    chariow_product_id = get_chariow_product_id(
-        normalized_product_id
-    )
+    if chariow_product_id_override is not None:
+        chariow_product_id = str(chariow_product_id_override).strip()
+        if not re.fullmatch(r"prd_[A-Za-z0-9_-]{4,80}", chariow_product_id):
+            raise HTTPException(503, "Identifiant du produit Chariow invalide.")
+    else:
+        chariow_product_id = get_chariow_product_id(
+            normalized_product_id
+        )
 
     # --------------------------------------------------------
     # PAYLOAD CHARIOW
@@ -510,6 +526,14 @@ def create_chariow_checkout(
     # PRÉNOM
     # --------------------------------------------------------
 
+    if extra_custom_metadata is not None:
+        if not isinstance(extra_custom_metadata, dict) or len(extra_custom_metadata) > 8:
+            raise HTTPException(400, "Metadonnees supplementaires Chariow invalides.")
+        for key, value in extra_custom_metadata.items():
+            if (not isinstance(key, str) or not re.fullmatch(r"[a-z][a-z0-9_]{1,63}", key)
+                    or not isinstance(value, (str, int)) or len(str(value)) > 160):
+                raise HTTPException(400, "Metadonnees supplementaires Chariow invalides.")
+        payload["custom_metadata"].update(extra_custom_metadata)
     if first_name:
 
         payload["first_name"] = (

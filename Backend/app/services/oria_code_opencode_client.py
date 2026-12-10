@@ -517,8 +517,12 @@ class OriaCodeOpenCodeClient:
                 "Cette session OpenCode n'appartient pas au projet demandé."
             )
 
+        # The current API exposes a location-scoped shell endpoint rather
+        # than a shell subresource on the session. Keep the session ownership
+        # check above, then execute only in the server-derived workspace.
         response = self._http.post(
-            f"/api/session/{quote(session, safe='')}/shell",
+            "/api/shell",
+            params=self._location_params(workspace),
             json={"command": command},
         )
         self._raise_for_response(response)

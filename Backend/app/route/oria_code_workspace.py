@@ -9,9 +9,11 @@ from fastapi.responses import Response
 
 from app.core.supabase import supabase
 from app.services.oria_code_workspace_service import OriaCodeWorkspaceService
+from app.services.oria_code_cloud_workspace_service import OriaCodeCloudWorkspaceService
 
 router = APIRouter(prefix="/oria-code", tags=["ORIA Code - Workspace"])
 service = OriaCodeWorkspaceService()
+cloud_service = OriaCodeCloudWorkspaceService()
 
 
 def _authenticate_owner(user_id: str | None, authorization: str | None) -> str:
@@ -81,6 +83,51 @@ def download_project_file(
     owner_user_id: str = Depends(_owner_headers),
 ):
     item = service.download_file(owner_user_id, str(project_id), path)
+    disposition_name = quote(item["filename"], safe="")
+    return Response(
+        content=item["content"],
+        media_type=item["media_type"],
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{disposition_name}",
+            "Content-Length": str(len(item["content"])),
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+# Oria Code 5.5: browse only from confirmed private cloud checkpoints.
+@router.get("/projects/{project_id}/cloud-files")
+def list_cloud_project_files(
+    project_id: UUID,
+    directory: str = Query(default="", max_length=512),
+    owner_user_id: str = Depends(_owner_headers),
+):
+    files = cloud_service.list_files(owner_user_id, str(project_id), directory)
+    return {
+        "success": True,
+        "directory": directory,
+        "files": files,
+        "checkpoint": cloud_service.checkpoint_info(owner_user_id, str(project_id)),
+    }
+
+
+@router.get("/projects/{project_id}/cloud-files/content")
+def read_cloud_project_file(
+    project_id: UUID,
+    path: str = Query(min_length=1, max_length=512),
+    owner_user_id: str = Depends(_owner_headers),
+):
+    return {"success": True, **cloud_service.read_text_file(owner_user_id, str(project_id), path)}
+
+
+@router.get("/projects/{project_id}/cloud-files/download")
+def download_cloud_project_file(
+    project_id: UUID,
+    path: str = Query(min_length=1, max_length=512),
+    owner_user_id: str = Depends(_owner_headers),
+):
+    item = cloud_service.download_file(owner_user_id, str(project_id), path)
     disposition_name = quote(item["filename"], safe="")
     return Response(
         content=item["content"],

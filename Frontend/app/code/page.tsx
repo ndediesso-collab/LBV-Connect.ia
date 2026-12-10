@@ -17,6 +17,8 @@ import {
   FolderPlus,
   History,
   Loader2,
+  Monitor,
+  Copy,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -68,6 +70,14 @@ type CodeVersion = {
   created_at?: string;
 };
 
+type CloudCheckpointInfo = {
+  id: string;
+  version_no: number;
+  created_at?: string;
+  file_count?: number;
+  total_bytes?: number;
+};
+
 type CodeTask = {
   id: string;
   project_id: string;
@@ -80,8 +90,51 @@ type CodeTask = {
   error_code?: string | null;
 };
 
+type AgentPlan = {
+  id: string;
+  summary: string;
+  files: { path: string; content: string }[];
+  delete_files: string[];
+  commands: { command: string; args: string[]; working_directory: string; timeout_seconds: number }[];
+  notes: string[];
+  status: string;
+  expires_at?: string | null;
+  plan_sha256?: string;
+};
+
+type CodeWallet = {
+  balance_credits: number;
+  reserved_credits?: number;
+  total_credited?: number;
+  total_spent?: number;
+};
+
+type CodeWalletOffer = {
+  id: string;
+  label: string;
+  amount_xaf: number;
+  credits: number;
+  currency: "XAF";
+};
+
 type ApiResult<T> = T & { success?: boolean; detail?: string };
 type TabKey = "files" | "versions" | "tasks";
+
+type RuntimeDevice = {
+  id: string;
+  device_name: string;
+  platform: string;
+  runtime_version: string;
+  status: string;
+  last_seen_at?: string | null;
+  revoked_at?: string | null;
+};
+
+type EnrollmentCode = {
+  enrollment_token: string;
+  expires_at: string;
+  expires_in: number;
+};
 
 function formatBytes(value: number | null | undefined): string {
   if (!Number.isFinite(value) || !value || value < 0) return "—";
@@ -109,6 +162,7 @@ function statusLabel(status: string): string {
     saving: "Sauvegarde",
     completed: "Terminé",
     action_required: "Action requise",
+    interrupted: "Interrompue",
     insufficient_credits: "Crédits insuffisants",
     failed: "Échec",
     cancelled: "Annulée",
@@ -146,10 +200,18 @@ export default function OriaCodePage() {
   const [directory, setDirectory] = useState("");
   const [selectedFile, setSelectedFile] = useState<CodeFile | null>(null);
   const [fileContent, setFileContent] = useState("");
+  const [cloudCheckpoint, setCloudCheckpoint] = useState<CloudCheckpointInfo | null>(null);
   const [versions, setVersions] = useState<CodeVersion[]>([]);
   const [tasks, setTasks] = useState<CodeTask[]>([]);
+  const [pendingAgentPlan, setPendingAgentPlan] = useState<AgentPlan | null>(null);
+  const [codeWallet, setCodeWallet] = useState<CodeWallet | null>(null);
+  const [codeWalletOffers, setCodeWalletOffers] = useState<CodeWalletOffer[]>([]);
+  const [codeWalletCheckoutBusy, setCodeWalletCheckoutBusy] = useState(false);
+  const [runtimeDevices, setRuntimeDevices] = useState<RuntimeDevice[]>([]);
+  const [showDeviceManager, setShowDeviceManager] = useState(false);
+  const [enrollmentCode, setEnrollmentCode] = useState<EnrollmentCode | null>(null);
+  const [deviceBusy, setDeviceBusy] = useState(false);
   const [activeTab, setActiveTab] = useState<TabKey>("files");
-  const [sessionInfo, setSessionInfo] = useState<{ session_id?: string; reused?: boolean; restored_latest_snapshot?: boolean } | null>(null);
   const [loading, setLoading] = useState(true);
   const [fileLoading, setFileLoading] = useState(false);
   const [working, setWorking] = useState(false);
@@ -157,8 +219,6 @@ export default function OriaCodePage() {
   const [projectName, setProjectName] = useState("");
   const [projectDescription, setProjectDescription] = useState("");
   const [taskPrompt, setTaskPrompt] = useState("");
-  const [snapshotComment, setSnapshotComment] = useState("");
-  const [showSnapshotComment, setShowSnapshotComment] = useState(false);
   const [search, setSearch] = useState("");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -186,6 +246,11 @@ export default function OriaCodePage() {
     return await response.json() as ApiResult<T>;
   }, [authFetch]);
 
+  const loadRuntimeDevices = useCallback(async () => {
+    const result = await api<{ devices: RuntimeDevice[] }>("/oria-code/runtime/devices");
+    setRuntimeDevices(Array.isArray(result.devices) ? result.devices : []);
+  }, [api]);
+
   const loadProjects = useCallback(async (includeArchived = showArchived) => {
     setLoading(true);
     try {
@@ -211,9 +276,10 @@ export default function OriaCodePage() {
   const loadFiles = useCallback(async (projectId: string, nextDirectory = "") => {
     const query = new URLSearchParams();
     if (nextDirectory) query.set("directory", nextDirectory);
-    const result = await api<{ files: CodeFile[] }>(`/oria-code/projects/${encodeURIComponent(projectId)}/files${query.toString() ? `?${query.toString()}` : ""}`);
+    const result = await api<{ files: CodeFile[]; checkpoint: CloudCheckpointInfo | null }>(`/oria-code/projects/${encodeURIComponent(projectId)}/cloud-files${query.toString() ? `?${query.toString()}` : ""}`);
     setDirectory(nextDirectory);
     setFiles(Array.isArray(result.files) ? result.files : []);
+    setCloudCheckpoint(result.checkpoint || null);
   }, [api]);
 
   const openProject = useCallback(async (project: Project) => {
@@ -223,36 +289,38 @@ export default function OriaCodePage() {
     setFiles([]);
     setVersions([]);
     setTasks([]);
-    setSessionInfo(null);
+    setPendingAgentPlan(null);
+    setCloudCheckpoint(null);
     setDirectory("");
     setActiveTab("files");
     setError(null);
     setNotice(null);
     setLoading(true);
-    // La connexion peut restaurer le snapshot dans un workspace vide.
-    // On l'attend avant de lister les fichiers pour éviter deux restaurations concurrentes.
-    try {
-      const sessionResult = await api<{ session: { session_id?: string; reused?: boolean; restored_latest_snapshot?: boolean } }>(`/oria-code/projects/${encodeURIComponent(project.id)}/workspace/session`, { method: "POST" });
-      setSessionInfo(sessionResult.session || null);
-      if (sessionResult.session?.restored_latest_snapshot) {
-        setNotice("Le dernier snapshot confirmé a été restauré dans le workspace.");
-      }
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Session du workspace indisponible.");
-    }
-    // Même si OpenCode est indisponible, l'historique Supabase et les demandes
-    // doivent rester consultables depuis Oria.
+    // L'explorateur lit uniquement le dernier checkpoint confirmé dans le Storage privé.
+    // Le Runtime du PC, et non le backend hébergé, exécute les tâches locales.
     const settled = await Promise.allSettled([
       loadFiles(project.id, ""),
       loadVersions(project.id),
       loadTasks(project.id),
+      api<{ plan: AgentPlan | null }>(`/oria-code/projects/${encodeURIComponent(project.id)}/agent/plans/latest`),
     ]);
-    const [filesResult, versionsResult, tasksResult] = settled;
+    const [filesResult, versionsResult, tasksResult, planResult] = settled;
     if (filesResult.status === "rejected") setError(filesResult.reason instanceof Error ? filesResult.reason.message : "Impossible de charger les fichiers.");
     if (versionsResult.status === "rejected") setError(versionsResult.reason instanceof Error ? versionsResult.reason.message : "Impossible de charger les versions.");
     if (tasksResult.status === "rejected") setError(tasksResult.reason instanceof Error ? tasksResult.reason.message : "Impossible de charger les tâches.");
+    if (planResult.status === "fulfilled") setPendingAgentPlan(planResult.value.plan || null);
     setLoading(false);
   }, [api, loadFiles, loadTasks, loadVersions]);
+
+  useEffect(() => {
+    if (!activeProject) return;
+    const projectId = activeProject.id;
+    const timer = window.setInterval(() => {
+      if (activeTab === "tasks") void loadTasks(projectId).catch(() => undefined);
+      if (activeTab === "files") void loadFiles(projectId, directory).catch(() => undefined);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [activeProject?.id, activeTab, directory, loadFiles, loadTasks]);
 
   useEffect(() => {
     let mounted = true;
@@ -278,6 +346,15 @@ export default function OriaCodePage() {
   useEffect(() => {
     if (!userId) return;
     let cancelled = false;
+    void api<{ wallet: CodeWallet }>("/oria-code/wallet")
+      .then((result) => { if (!cancelled) setCodeWallet(result.wallet || null); })
+      .catch(() => { if (!cancelled) setCodeWallet(null); });
+    void api<{ offers: CodeWalletOffer[] }>("/oria-code/wallet/offers")
+      .then((result) => { if (!cancelled) setCodeWalletOffers(Array.isArray(result.offers) ? result.offers : []); })
+      .catch(() => { if (!cancelled) setCodeWalletOffers([]); });
+    void api<{ devices: RuntimeDevice[] }>("/oria-code/runtime/devices")
+      .then((result) => { if (!cancelled) setRuntimeDevices(Array.isArray(result.devices) ? result.devices : []); })
+      .catch(() => { if (!cancelled) setRuntimeDevices([]); });
     void api<{ projects: Project[] }>(`/oria-code/projects?include_archived=${showArchived ? "true" : "false"}`)
       .then((result) => {
         if (cancelled) return;
@@ -291,6 +368,48 @@ export default function OriaCodePage() {
       });
     return () => { cancelled = true; };
   }, [userId, showArchived, api]);
+
+  async function createRuntimeEnrollment() {
+    setDeviceBusy(true);
+    setError(null);
+    setEnrollmentCode(null);
+    try {
+      const result = await api<EnrollmentCode>("/oria-code/runtime/enrollments", { method: "POST" });
+      setEnrollmentCode({ enrollment_token: result.enrollment_token, expires_at: result.expires_at, expires_in: result.expires_in });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Impossible de créer le code d'association.");
+    } finally {
+      setDeviceBusy(false);
+    }
+  }
+
+  async function revokeRuntimeDevice(device: RuntimeDevice) {
+    if (!window.confirm(`Révoquer l'accès de « ${device.device_name} » à Oria Code ?`)) return;
+    setDeviceBusy(true);
+    setError(null);
+    try {
+      await api(`/oria-code/runtime/devices/${encodeURIComponent(device.id)}/revoke`, { method: "POST" });
+      await loadRuntimeDevices();
+      setNotice(`L'accès de ${device.device_name} a été révoqué.`);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "La révocation de l'appareil a échoué.");
+    } finally {
+      setDeviceBusy(false);
+    }
+  }
+
+  async function copyRuntimeEnrollmentCommand() {
+    if (!enrollmentCode?.enrollment_token) return;
+    const command = `$python = "$env:LOCALAPPDATA\Oria\Runtime\venv\Scripts\python.exe"
+Set-Location "$env:LOCALAPPDATA\Oria\Runtime\app"
+& $python -m oria_runtime enroll --enrollment-token "${enrollmentCode.enrollment_token}"`;
+    try {
+      await navigator.clipboard.writeText(command);
+      setNotice("Commande d'association copiée. Colle-la dans PowerShell sur le PC à associer.");
+    } catch {
+      setError("La copie automatique est indisponible. Sélectionne la commande affichée pour la copier.");
+    }
+  }
 
   async function handleCreateProject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -340,7 +459,7 @@ export default function OriaCodePage() {
     setError(null);
     try {
       const query = new URLSearchParams({ path: item.path });
-      const result = await api<{ path: string; content: string }>(`/oria-code/projects/${encodeURIComponent(activeProject.id)}/files/content?${query.toString()}`);
+      const result = await api<{ path: string; content: string }>(`/oria-code/projects/${encodeURIComponent(activeProject.id)}/cloud-files/content?${query.toString()}`);
       setFileContent(result.content || "");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Lecture du fichier impossible.");
@@ -355,7 +474,7 @@ export default function OriaCodePage() {
     setError(null);
     try {
       const query = new URLSearchParams({ path: item.path });
-      const response = await authFetch(`/oria-code/projects/${encodeURIComponent(activeProject.id)}/files/download?${query.toString()}`);
+      const response = await authFetch(`/oria-code/projects/${encodeURIComponent(activeProject.id)}/cloud-files/download?${query.toString()}`);
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
@@ -377,42 +496,12 @@ export default function OriaCodePage() {
     setWorking(true);
     setError(null);
     try {
-      const created = await api<{ version: CodeVersion }>(`/oria-code/projects/${encodeURIComponent(activeProject.id)}/versions`, {
-        method: "POST",
-        body: JSON.stringify({ reason: "manual", comment: snapshotComment.trim() || null }),
-      });
-      if (created.version?.id) {
-        setActiveProject((current) => current ? { ...current, latest_version_id: created.version.id } : current);
-      }
-      setSnapshotComment("");
-      setShowSnapshotComment(false);
-      await Promise.all([loadVersions(activeProject.id), loadProjects(showArchived)]);
-      setNotice("Snapshot enregistré dans Supabase.");
-      setActiveTab("versions");
+      const result = await api<{ task: CodeTask; device: { device_name?: string } }>(`/oria-code/projects/${encodeURIComponent(activeProject.id)}/checkpoint`, { method: "POST" });
+      await loadTasks(activeProject.id);
+      setNotice(`Demande de checkpoint transmise à ${result.device?.device_name || "ton PC"}. La sauvegarde sera confirmée après synchronisation cloud.`);
+      setActiveTab("tasks");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "La sauvegarde a échoué.");
-    } finally {
-      setWorking(false);
-    }
-  }
-
-  async function restoreVersion(version: CodeVersion) {
-    if (!activeProject) return;
-    const accepted = window.confirm(`Restaurer la version ${version.version_no} ? Le système créera d'abord un point de sauvegarde de l'état courant.`);
-    if (!accepted) return;
-    setWorking(true);
-    setError(null);
-    try {
-      await api<{ restore: Record<string, unknown> }>(`/oria-code/projects/${encodeURIComponent(activeProject.id)}/versions/${encodeURIComponent(version.id)}/restore`, { method: "POST" });
-      const session = await api<{ session: { session_id?: string; reused?: boolean; restored_latest_snapshot?: boolean } }>(`/oria-code/projects/${encodeURIComponent(activeProject.id)}/workspace/session`, { method: "POST" });
-      setSessionInfo(session.session || null);
-      await Promise.all([loadFiles(activeProject.id, ""), loadVersions(activeProject.id), loadTasks(activeProject.id)]);
-      setSelectedFile(null);
-      setFileContent("");
-      setNotice(`La version ${version.version_no} a été restaurée.`);
-      setActiveTab("files");
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "La restauration a échoué.");
+      setError(reason instanceof Error ? reason.message : "La sauvegarde du checkpoint a échoué.");
     } finally {
       setWorking(false);
     }
@@ -442,26 +531,81 @@ export default function OriaCodePage() {
     }
   }
 
+  async function startCodeWalletCheckout(offer: CodeWalletOffer) {
+    setCodeWalletCheckoutBusy(true);
+    setError(null);
+    try {
+      const result = await api<{ checkout_url: string; reference: string }>("/oria-code/wallet/checkout", {
+        method: "POST",
+        body: JSON.stringify({ offer_id: offer.id }),
+      });
+      if (!isSafeDownloadUrl(result.checkout_url)) throw new Error("Le lien de paiement Chariow retourné est invalide.");
+      window.location.assign(result.checkout_url);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Impossible de démarrer la recharge du portefeuille Code.");
+      setCodeWalletCheckoutBusy(false);
+    }
+  }
+
   async function createTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!activeProject || !taskPrompt.trim()) return;
     setWorking(true);
     setError(null);
+    setPendingAgentPlan(null);
     try {
       const idempotencyKey = typeof crypto !== "undefined" && "randomUUID" in crypto
         ? crypto.randomUUID()
         : `oria-code-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-      await api<{ task: CodeTask }>(`/oria-code/projects/${encodeURIComponent(activeProject.id)}/tasks`, {
+      const result = await api<{
+        plan: AgentPlan;
+        billing: { credits_consumed: number; model: string } | null;
+        wallet: CodeWallet;
+      }>(`/oria-code/projects/${encodeURIComponent(activeProject.id)}/agent/plans`, {
         method: "POST",
         headers: { "Idempotency-Key": idempotencyKey },
         body: JSON.stringify({ prompt: taskPrompt.trim() }),
       });
       setTaskPrompt("");
+      setPendingAgentPlan(result.plan || null);
+      setCodeWallet(result.wallet || null);
       await loadTasks(activeProject.id);
       setActiveTab("tasks");
-      setNotice("Demande enregistrée dans la file. L'agent Oria et l'exécution automatique seront raccordés à l'étape d'orchestration.");
+      const used = result.billing?.credits_consumed;
+      setNotice(used !== undefined
+        ? `Plan préparé par Oria. ${used.toLocaleString("fr-FR")} crédits Code consommés. Vérifie-le avant application.`
+        : "Plan Oria retrouvé. Vérifie-le avant application.");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Impossible d'enregistrer la demande.");
+      setError(reason instanceof Error ? reason.message : "Impossible de préparer le plan Oria.");
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function applyAgentPlan() {
+    if (!activeProject || !pendingAgentPlan) return;
+    const commands = pendingAgentPlan.commands || [];
+    const confirmation = window.confirm(
+      `Appliquer le plan « ${pendingAgentPlan.summary} » ?\n\n` +
+      `${pendingAgentPlan.files.length} fichier(s) à écrire, ${pendingAgentPlan.delete_files.length} suppression(s), ` +
+      `${commands.length} commande(s) locale(s).\n\nLe Runtime exécutera ces opérations sur le PC associé.`
+    );
+    if (!confirmation) return;
+    setWorking(true);
+    setError(null);
+    try {
+      const result = await api<{
+        task: CodeTask;
+        device: { id: string; device_name: string };
+        status: string;
+      }>(`/oria-code/projects/${encodeURIComponent(activeProject.id)}/agent/plans/${encodeURIComponent(pendingAgentPlan.id)}/apply`, {
+        method: "POST",
+      });
+      setPendingAgentPlan(null);
+      await loadTasks(activeProject.id);
+      setNotice(`Plan envoyé à ${result.device?.device_name || "ton PC"}. Le Runtime va l'exécuter et synchroniser le checkpoint.`);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Le Runtime n'a pas accepté le plan.");
     } finally {
       setWorking(false);
     }
@@ -538,6 +682,7 @@ export default function OriaCodePage() {
           </div>
         </div>
         <div className="flex items-center gap-2">
+          <button type="button" onClick={() => { setShowDeviceManager(true); void loadRuntimeDevices().catch((reason) => setError(reason.message)); }} className="inline-flex h-9 items-center gap-2 rounded-xl border border-border bg-surface px-3 text-xs font-medium hover:bg-surface-secondary"><Monitor size={14} /><span className="hidden sm:inline">Mes PC</span><span className="rounded-full bg-surface-tertiary px-1.5 py-0.5 text-[9px] tabular-nums">{runtimeDevices.filter((item) => item.status === "active").length}</span></button>
           <span className="hidden rounded-full border border-border px-2.5 py-1 text-[10px] font-medium text-muted sm:inline-flex">Bêta</span>
           <button type="button" onClick={() => void loadProjects(showArchived).catch((reason) => setError(reason.message))} disabled={loading || working} className="inline-flex h-9 items-center gap-2 rounded-xl border border-border bg-surface px-3 text-xs font-medium hover:bg-surface-secondary disabled:opacity-50"><RefreshCw size={14} className={loading ? "animate-spin" : ""} /> <span className="hidden sm:inline">Actualiser</span></button>
         </div>
@@ -585,7 +730,7 @@ export default function OriaCodePage() {
                 {filteredProjects.map((project) => <button key={project.id} type="button" onClick={() => void openProject(project)} className="group rounded-2xl border border-border bg-surface p-4 text-left transition hover:-translate-y-0.5 hover:bg-surface-secondary hover:shadow-sm"><div className="flex items-center justify-between"><span className="grid size-10 place-items-center rounded-xl bg-surface-tertiary text-muted-strong"><Folder size={18} /></span><ChevronRight size={16} className="text-muted transition group-hover:translate-x-0.5" /></div><p className="mt-4 truncate text-sm font-semibold">{project.name}</p><p className="mt-1 line-clamp-2 min-h-8 text-xs leading-5 text-muted">{project.description || "Aucune description"}</p><p className="mt-4 text-[10px] text-muted">Modifié {formatDate(project.updated_at)}</p></button>)}
                 {filteredProjects.length === 0 && <div className="rounded-2xl border border-dashed border-border p-7 sm:col-span-2 lg:col-span-3"><FolderPlus size={23} className="text-muted" /><h2 className="mt-3 text-sm font-semibold">Aucun projet pour l&apos;instant</h2><p className="mt-1 text-xs text-muted">Créez votre premier projet Oria Code pour commencer.</p><button type="button" onClick={() => setCreatingProject(true)} className="mt-4 rounded-lg border border-border px-3 py-2 text-xs font-semibold hover:bg-surface-secondary">Créer un projet</button></div>}
               </div>
-              <div className="mt-7 rounded-xl border border-border bg-surface-secondary px-4 py-3"><p className="text-xs font-semibold">Portefeuille Oria Code</p><p className="mt-1 text-[11px] leading-5 text-muted">Le solde et les recharges seront affichés lorsque le compartiment de crédits Code et son parcours Chariow seront raccordés. Aucun solde fictif n&apos;est présenté ici.</p></div>
+              <div className="mt-7 rounded-xl border border-border bg-surface-secondary px-4 py-3"><p className="text-xs font-semibold">Exécution locale et sauvegarde cloud</p><p className="mt-1 text-[11px] leading-5 text-muted">Oria prépare les plans. Ton Runtime Windows exécute uniquement après validation, puis synchronise les checkpoints confirmés dans le Storage privé.</p></div>
               <div className="mt-4 grid gap-3 sm:grid-cols-3"><div className="rounded-xl border border-border bg-surface p-4"><Code2 size={17} className="text-muted" /><p className="mt-3 text-xs font-semibold">Espace projet</p><p className="mt-1 text-[11px] leading-5 text-muted">Fichiers, code et sessions de travail regroupés.</p></div><div className="rounded-xl border border-border bg-surface p-4"><History size={17} className="text-muted" /><p className="mt-3 text-xs font-semibold">Versions sauvegardées</p><p className="mt-1 text-[11px] leading-5 text-muted">Snapshots privés stockés et restaurables.</p></div><div className="rounded-xl border border-border bg-surface p-4"><Download size={17} className="text-muted" /><p className="mt-3 text-xs font-semibold">Livrables</p><p className="mt-1 text-[11px] leading-5 text-muted">Téléchargement des fichiers et archives du projet.</p></div></div>
             </div>
           ) : (
@@ -594,19 +739,17 @@ export default function OriaCodePage() {
                 <div className="flex min-w-0 items-center gap-3"><button type="button" onClick={() => setActiveProject(null)} aria-label="Retour aux projets" title="Mes projets" className="grid size-9 shrink-0 place-items-center rounded-lg border border-border bg-surface text-muted hover:bg-surface-secondary"><ArrowLeft size={15} /></button><div className="grid size-10 shrink-0 place-items-center rounded-xl bg-surface-tertiary"><FolderOpen size={18} /></div><div className="min-w-0"><div className="flex items-center gap-2"><p className="truncate text-sm font-semibold">{activeProject.name}</p>{activeProject.status === "archived" && <span className="rounded-full border border-border px-2 py-0.5 text-[9px] text-muted">Archivé</span>}</div><p className="mt-0.5 truncate text-[10px] text-muted">{activeProject.description || "Projet Oria Code"}</p></div></div>
                 <div className="flex items-center gap-2">
                   <button type="button" onClick={() => void openProject(activeProject)} disabled={loading || working} className="grid size-9 place-items-center rounded-lg border border-border bg-surface text-muted hover:bg-surface-secondary disabled:opacity-40" title="Reconnecter et actualiser"><RefreshCw size={15} className={loading ? "animate-spin" : ""} /></button>
-                  <button type="button" onClick={() => setShowSnapshotComment((value) => !value)} disabled={working || activeProject.status === "archived"} className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-surface px-3 text-xs font-semibold hover:bg-surface-secondary disabled:opacity-40"><Save size={14} /> <span className="hidden sm:inline">Sauvegarder</span></button>
+                  <button type="button" onClick={() => void createSnapshot()} disabled={working || activeProject.status === "archived"} className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-surface px-3 text-xs font-semibold hover:bg-surface-secondary disabled:opacity-40"><Save size={14} /> <span className="hidden sm:inline">Checkpoint</span></button>
                   <button type="button" onClick={() => void downloadProjectZip()} disabled={working || !activeProject.latest_version_id} className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-foreground hover:opacity-90 disabled:opacity-40"><Download size={14} /> <span className="hidden sm:inline">ZIP</span></button>
                   <button type="button" onClick={() => activeProject.status === "archived" ? void unarchiveProject(activeProject) : void archiveProject(activeProject)} disabled={working} title={activeProject.status === "archived" ? "Désarchiver" : "Archiver"} className="grid size-9 place-items-center rounded-lg border border-border bg-surface text-muted hover:bg-surface-secondary disabled:opacity-40"><Archive size={14} /></button>
                 </div>
               </div>
 
-              {showSnapshotComment && <form onSubmit={(event) => { event.preventDefault(); void createSnapshot(); }} className="flex flex-wrap items-center gap-2 border-b border-border bg-surface-secondary px-4 py-3 sm:px-6"><input value={snapshotComment} onChange={(event) => setSnapshotComment(event.target.value)} maxLength={500} placeholder="Commentaire de sauvegarde (facultatif)" className="h-9 min-w-[220px] flex-1 rounded-lg border border-border bg-background px-3 text-xs outline-none" /><button type="submit" disabled={working} className="h-9 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-foreground disabled:opacity-50">Créer le snapshot</button><button type="button" onClick={() => setShowSnapshotComment(false)} className="grid size-9 place-items-center rounded-lg border border-border"><X size={14} /></button></form>}
-
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2 sm:px-6">
                 <div className="flex items-center gap-1 overflow-x-auto">
-                  {([ ["files", "Fichiers", FileCode2], ["versions", "Versions", History], ["tasks", "Demandes", TerminalSquare] ] as const).map(([key, label, Icon]) => <button key={key} type="button" onClick={() => setActiveTab(key)} className={`inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition ${activeTab === key ? "bg-surface-tertiary text-foreground" : "text-muted hover:bg-surface-secondary hover:text-foreground"}`}><Icon size={14} />{label}{key === "versions" ? <span className="text-[10px] text-muted">{versions.length}</span> : key === "tasks" ? <span className="text-[10px] text-muted">{tasks.length}</span> : null}</button>)}
+                  {([ ["files", "Fichiers", FileCode2], ["versions", "Archives", History], ["tasks", "Demandes", TerminalSquare] ] as const).map(([key, label, Icon]) => <button key={key} type="button" onClick={() => setActiveTab(key)} className={`inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition ${activeTab === key ? "bg-surface-tertiary text-foreground" : "text-muted hover:bg-surface-secondary hover:text-foreground"}`}><Icon size={14} />{label}{key === "versions" ? <span className="text-[10px] text-muted">{versions.length}</span> : key === "tasks" ? <span className="text-[10px] text-muted">{tasks.length}</span> : null}</button>)}
                 </div>
-                <div className="flex items-center gap-2 text-[10px] text-muted">{sessionInfo?.session_id ? <><span className="size-1.5 rounded-full bg-emerald-500" />Workspace connecté</> : <><span className="size-1.5 rounded-full bg-amber-500" />Session à vérifier</>}</div>
+                <div className="flex items-center gap-2 text-[10px] text-muted">{cloudCheckpoint ? <><span className="size-1.5 rounded-full bg-emerald-500" />Checkpoint cloud v{cloudCheckpoint.version_no} · {formatDate(cloudCheckpoint.created_at)}</> : <><span className="size-1.5 rounded-full bg-amber-500" />Aucun checkpoint confirmé</>}</div>
               </div>
 
               {activeTab === "files" && <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
@@ -626,18 +769,39 @@ export default function OriaCodePage() {
                 </div>
               </div>}
 
-              {activeTab === "versions" && <div className="mx-auto w-full max-w-4xl flex-1 overflow-y-auto px-4 py-5 sm:px-6"><div className="mb-5 flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-sm font-semibold">Historique des snapshots</h2><p className="mt-1 text-xs text-muted">Versions privées avec contrôle d&apos;intégrité SHA-256.</p></div><button type="button" onClick={() => void createSnapshot()} disabled={working || activeProject.status === "archived"} className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-foreground disabled:opacity-40"><Save size={14} /> Sauvegarder maintenant</button></div>
-                {versions.length === 0 ? <div className="rounded-2xl border border-dashed border-border p-8 text-center"><History size={22} className="mx-auto text-muted" /><p className="mt-3 text-sm font-medium">Aucune version sauvegardée</p><p className="mt-1 text-xs text-muted">Créez un premier snapshot pour conserver l&apos;état actuel du workspace.</p></div> : <div className="space-y-3">{versions.map((version) => <article key={version.id} className="rounded-2xl border border-border bg-surface p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div className="flex min-w-0 items-start gap-3"><div className="grid size-9 shrink-0 place-items-center rounded-xl bg-surface-tertiary"><History size={16} /></div><div className="min-w-0"><p className="text-sm font-semibold">Version {version.version_no} <span className="ml-1 rounded-full border border-border px-2 py-0.5 text-[9px] font-medium text-muted">{reasonLabel(version.reason)}</span></p><p className="mt-1 text-[11px] text-muted">{formatDate(version.created_at)} · {formatBytes(version.archive_size)}</p>{version.comment && <p className="mt-2 text-xs text-muted-strong">{version.comment}</p>}<p className="mt-2 max-w-2xl truncate font-mono text-[9px] text-muted" title={version.sha256}>SHA-256 · {version.sha256}</p></div></div><div className="flex shrink-0 items-center gap-2"><button type="button" onClick={() => void downloadProjectZip(version.id)} disabled={working} className="grid size-9 place-items-center rounded-lg border border-border text-muted hover:bg-surface-secondary disabled:opacity-40" title="Télécharger cette version"><Download size={14} /></button><button type="button" onClick={() => void restoreVersion(version)} disabled={working || activeProject.status === "archived"} className="inline-flex h-9 items-center gap-2 rounded-lg border border-border px-3 text-xs font-semibold hover:bg-surface-secondary disabled:opacity-40"><RotateCcw size={13} /> Restaurer</button></div></div></article>)}</div>}
+              {activeTab === "versions" && <div className="mx-auto w-full max-w-4xl flex-1 overflow-y-auto px-4 py-5 sm:px-6"><div className="mb-5 flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-sm font-semibold">Archives historiques</h2><p className="mt-1 text-xs text-muted">Archives ZIP déjà conservées dans le stockage privé. Les nouveaux checkpoints du Runtime sont affichés dans l&apos;explorateur.</p></div></div>
+                {versions.length === 0 ? <div className="rounded-2xl border border-dashed border-border p-8 text-center"><History size={22} className="mx-auto text-muted" /><p className="mt-3 text-sm font-medium">Aucune version sauvegardée</p><p className="mt-1 text-xs text-muted">Aucune ancienne archive ZIP. Les checkpoints Runtime sont enregistrés automatiquement dans Supabase.</p></div> : <div className="space-y-3">{versions.map((version) => <article key={version.id} className="rounded-2xl border border-border bg-surface p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div className="flex min-w-0 items-start gap-3"><div className="grid size-9 shrink-0 place-items-center rounded-xl bg-surface-tertiary"><History size={16} /></div><div className="min-w-0"><p className="text-sm font-semibold">Version {version.version_no} <span className="ml-1 rounded-full border border-border px-2 py-0.5 text-[9px] font-medium text-muted">{reasonLabel(version.reason)}</span></p><p className="mt-1 text-[11px] text-muted">{formatDate(version.created_at)} · {formatBytes(version.archive_size)}</p>{version.comment && <p className="mt-2 text-xs text-muted-strong">{version.comment}</p>}<p className="mt-2 max-w-2xl truncate font-mono text-[9px] text-muted" title={version.sha256}>SHA-256 · {version.sha256}</p></div></div><div className="flex shrink-0 items-center gap-2"><button type="button" onClick={() => void downloadProjectZip(version.id)} disabled={working} className="grid size-9 place-items-center rounded-lg border border-border text-muted hover:bg-surface-secondary disabled:opacity-40" title="Télécharger cette version"><Download size={14} /></button></div></div></article>)}</div>}
               </div>}
 
-              {activeTab === "tasks" && <div className="mx-auto w-full max-w-4xl flex-1 overflow-y-auto px-4 py-5 sm:px-6"><div className="mb-5"><h2 className="text-sm font-semibold">Demandes de développement</h2><p className="mt-1 text-xs leading-5 text-muted">Les demandes sont conservées dans la file du projet. L&apos;exécution par l&apos;agent Oria sera activée avec le service d&apos;orchestration.</p></div>
-                <form onSubmit={createTask} className="rounded-2xl border border-border bg-surface p-4"><label htmlFor="oria-code-task" className="text-xs font-semibold">Que souhaitez-vous construire ou modifier ?</label><textarea id="oria-code-task" value={taskPrompt} onChange={(event) => setTaskPrompt(event.target.value)} maxLength={8000} rows={4} disabled={working || activeProject.status === "archived"} placeholder="Ex. : Crée une page d'accueil responsive avec une barre de navigation…" className="mt-3 w-full resize-y rounded-xl border border-border bg-background p-3 text-sm leading-6 outline-none focus:border-muted-strong disabled:opacity-50" /><div className="mt-3 flex flex-wrap items-center justify-between gap-2"><p className="text-[10px] text-muted">{taskPrompt.length}/8 000 caractères</p><button type="submit" disabled={!taskPrompt.trim() || working || activeProject.status === "archived"} className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-foreground disabled:opacity-40"><Plus size={14} /> Enregistrer la demande</button></div></form>
-                {tasks.length === 0 ? <div className="mt-5 rounded-2xl border border-dashed border-border p-7 text-center"><TerminalSquare size={22} className="mx-auto text-muted" /><p className="mt-3 text-sm font-medium">Aucune demande</p><p className="mt-1 text-xs text-muted">Les demandes enregistrées apparaîtront ici.</p></div> : <div className="mt-5 space-y-3">{tasks.map((task) => <article key={task.id} className="rounded-xl border border-border bg-surface p-4"><div className="flex items-start justify-between gap-3"><p className="whitespace-pre-wrap text-xs leading-5">{task.prompt}</p><span className="shrink-0 rounded-full border border-border px-2 py-1 text-[9px] font-semibold text-muted">{statusLabel(task.status)}</span></div><p className="mt-3 text-[10px] text-muted">{formatDate(task.created_at)} · ID {task.id.slice(0, 8)}</p></article>)}</div>}
+              {activeTab === "tasks" && <div className="mx-auto w-full max-w-4xl flex-1 overflow-y-auto px-4 py-5 sm:px-6"><div className="mb-5 flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-sm font-semibold">Agent de développement Oria</h2><p className="mt-1 max-w-2xl text-xs leading-5 text-muted">Oria analyse le dernier checkpoint cloud, prépare un plan facturé sur le portefeuille Code, puis attend ta validation avant toute écriture sur ton PC.</p></div><div className="rounded-xl border border-border bg-surface px-3 py-2"><p className="text-[9px] uppercase tracking-wide text-muted">Portefeuille Code</p><p className="mt-1 text-sm font-semibold tabular-nums">{(codeWallet?.balance_credits ?? 0).toLocaleString("fr-FR")} crédits</p><p className="text-[9px] text-muted">Séparé du Chat Oria</p></div></div>
+                <section className="mb-4 rounded-xl border border-border bg-surface p-4"><div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="text-xs font-semibold">Recharger le portefeuille Code</h3><p className="mt-1 text-[10px] leading-4 text-muted">Paiement Chariow indépendant du portefeuille Chat. Première offre à partir de 2 000 FCFA ; la quantité de crédits dépend du catalogue configuré.</p></div><span className="rounded-full border border-border px-2 py-1 text-[9px] text-muted">XAF</span></div>
+                  {codeWalletOffers.length > 0 ? <div className="mt-3 grid gap-2 sm:grid-cols-2">{codeWalletOffers.map((offer) => <div key={offer.id} className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background p-3"><div className="min-w-0"><p className="truncate text-xs font-semibold">{offer.label}</p><p className="mt-1 text-[10px] text-muted">{offer.credits.toLocaleString("fr-FR")} crédits Code</p><p className="mt-1 text-xs font-semibold tabular-nums">{offer.amount_xaf.toLocaleString("fr-FR")} FCFA</p></div><button type="button" onClick={() => void startCodeWalletCheckout(offer)} disabled={codeWalletCheckoutBusy} className="shrink-0 rounded-lg bg-accent px-3 py-2 text-[10px] font-semibold text-accent-foreground disabled:opacity-40">{codeWalletCheckoutBusy ? <Loader2 size={13} className="animate-spin" /> : "Recharger"}</button></div>)}</div> : <p className="mt-3 rounded-lg border border-dashed border-border px-3 py-2 text-[10px] leading-4 text-muted">Aucune offre Chariow Code n'est configurée sur le serveur pour le moment. Le portefeuille Chat ne sera jamais utilisé à la place.</p>}
+                </section>
+                <form onSubmit={createTask} className="rounded-2xl border border-border bg-surface p-4"><label htmlFor="oria-code-task" className="text-xs font-semibold">Que souhaites-tu construire ou modifier ?</label><textarea id="oria-code-task" value={taskPrompt} onChange={(event) => setTaskPrompt(event.target.value)} maxLength={8000} rows={4} disabled={working || activeProject.status === "archived"} placeholder="Ex. : Ajoute une page de connexion responsive et vérifie les validations…" className="mt-3 w-full resize-y rounded-xl border border-border bg-background p-3 text-sm leading-6 outline-none focus:border-muted-strong disabled:opacity-50" /><div className="mt-3 flex flex-wrap items-center justify-between gap-2"><p className="text-[10px] text-muted">{taskPrompt.length}/8 000 caractères · La génération du plan consomme des crédits Code.</p><button type="submit" disabled={!taskPrompt.trim() || working || activeProject.status === "archived"} className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-foreground disabled:opacity-40">{working ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />} Préparer le plan Oria</button></div></form>
+                {pendingAgentPlan && <article className="mt-5 rounded-2xl border border-border bg-surface p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-wide text-muted">Plan à valider</p><h3 className="mt-1 text-sm font-semibold">{pendingAgentPlan.summary}</h3><p className="mt-1 text-[10px] text-muted">Expiration : {formatDate(pendingAgentPlan.expires_at)}</p></div><span className="rounded-full border border-border px-2 py-1 text-[9px] font-semibold text-muted">Validation requise</span></div>
+                  <div className="mt-4 grid gap-3 sm:grid-cols-3"><div className="rounded-lg bg-surface-secondary p-3"><p className="text-[10px] text-muted">Fichiers à écrire</p><p className="mt-1 text-lg font-semibold tabular-nums">{pendingAgentPlan.files.length}</p></div><div className="rounded-lg bg-surface-secondary p-3"><p className="text-[10px] text-muted">Suppressions</p><p className="mt-1 text-lg font-semibold tabular-nums">{pendingAgentPlan.delete_files.length}</p></div><div className="rounded-lg bg-surface-secondary p-3"><p className="text-[10px] text-muted">Commandes locales</p><p className="mt-1 text-lg font-semibold tabular-nums">{pendingAgentPlan.commands.length}</p></div></div>
+                  {pendingAgentPlan.files.length > 0 && <div className="mt-4"><p className="text-[10px] font-semibold text-muted">Fichiers concernés</p><div className="mt-2 space-y-1">{pendingAgentPlan.files.map((file) => <div key={file.path} className="flex items-center gap-2 rounded-lg bg-surface-secondary px-3 py-2 text-[11px]"><FileCode2 size={13} className="shrink-0 text-muted" /><span className="min-w-0 flex-1 truncate">{file.path}</span><span className="shrink-0 text-muted">{formatBytes(new TextEncoder().encode(file.content).length)}</span></div>)}</div></div>}
+                  {pendingAgentPlan.delete_files.length > 0 && <div className="mt-3"><p className="text-[10px] font-semibold text-muted">Fichiers à supprimer</p><p className="mt-1 text-xs text-muted">{pendingAgentPlan.delete_files.join(" · ")}</p></div>}
+                  {pendingAgentPlan.commands.length > 0 && <div className="mt-3"><p className="text-[10px] font-semibold text-muted">Commandes à exécuter après validation</p><div className="mt-2 space-y-2">{pendingAgentPlan.commands.map((command, index) => <div key={`${command.command}-${index}`} className="rounded-lg bg-surface-secondary px-3 py-2"><code className="break-all text-[10px]">{command.command} {command.args.join(" ")}</code><p className="mt-1 text-[9px] text-muted">Dossier : {command.working_directory} · délai max {command.timeout_seconds}s</p></div>)}</div></div>}
+                  {pendingAgentPlan.notes.length > 0 && <div className="mt-3 rounded-lg border border-border p-3"><p className="text-[10px] font-semibold">Notes de l'agent</p>{pendingAgentPlan.notes.map((note, index) => <p key={index} className="mt-1 text-xs leading-5 text-muted">{note}</p>)}</div>}
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2"><p className="max-w-xl text-[10px] leading-4 text-muted">Aucune modification locale n'est faite avant ton approbation. Vérifie les fichiers et commandes avant de continuer.</p><button type="button" onClick={() => void applyAgentPlan()} disabled={working} className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-foreground disabled:opacity-40"><Check size={14} /> Appliquer sur mon PC</button></div>
+                </article>}
+                {tasks.length === 0 ? <div className="mt-5 rounded-2xl border border-dashed border-border p-7 text-center"><TerminalSquare size={22} className="mx-auto text-muted" /><p className="mt-3 text-sm font-medium">Aucune exécution</p><p className="mt-1 text-xs text-muted">Les tâches validées apparaîtront ici avec leur statut Runtime.</p></div> : <div className="mt-5 space-y-3">{tasks.map((task) => <article key={task.id} className="rounded-xl border border-border bg-surface p-4"><div className="flex items-start justify-between gap-3"><p className="whitespace-pre-wrap text-xs leading-5">{task.prompt}</p><span className="shrink-0 rounded-full border border-border px-2 py-1 text-[9px] font-semibold text-muted">{statusLabel(task.status)}</span></div><p className="mt-3 text-[10px] text-muted">{formatDate(task.created_at)} · ID {task.id.slice(0, 8)}</p>{task.result_summary && <p className="mt-2 whitespace-pre-wrap text-xs leading-5 text-muted">{task.result_summary}</p>}</article>)}</div>}
               </div>}
             </div>
           )}
         </section>
       </div>
+
+      {showDeviceManager && <div role="dialog" aria-modal="true" aria-labelledby="oria-code-devices-title" className="fixed inset-0 z-[60] grid place-items-center bg-black/60 p-4">
+        <section className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border bg-surface p-5 shadow-2xl">
+          <div className="flex items-start justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-muted">ORIA CODE / RUNTIME</p><h2 id="oria-code-devices-title" className="mt-1 text-lg font-semibold">Mes ordinateurs</h2><p className="mt-1 text-xs leading-5 text-muted">Associe tes PC Windows. Le Runtime établit une connexion sortante sécurisée vers Oria.</p></div><button type="button" onClick={() => { setShowDeviceManager(false); setEnrollmentCode(null); }} aria-label="Fermer" className="grid size-8 place-items-center rounded-lg text-muted hover:bg-surface-secondary"><X size={16} /></button></div>
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3"><p className="text-xs font-semibold">Appareils associés ({runtimeDevices.length})</p><button type="button" onClick={() => void createRuntimeEnrollment()} disabled={deviceBusy} className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-foreground disabled:opacity-40"><Plus size={14} /> Générer un code d'association</button></div>
+          {enrollmentCode && <div className="mt-3 rounded-xl border border-border bg-surface-secondary p-3"><p className="text-xs font-semibold">Code temporaire</p><code className="mt-2 block break-all rounded-lg border border-border bg-background p-3 text-xs">{enrollmentCode.enrollment_token}</code><p className="mt-2 text-[10px] text-muted">Valable {Math.max(1, Math.ceil(enrollmentCode.expires_in / 60))} minute(s), jusqu'au {formatDate(enrollmentCode.expires_at)}. Utilise-le uniquement sur le PC que tu contrôles.</p><button type="button" onClick={() => void copyRuntimeEnrollmentCommand()} className="mt-3 inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-background px-3 text-xs font-semibold hover:bg-surface"><Copy size={13} /> Copier la commande PowerShell</button><pre className="mt-3 max-h-28 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border bg-background p-3 font-mono text-[10px]">{`$python = "$env:LOCALAPPDATA\Oria\Runtime\venv\Scripts\python.exe"\nSet-Location "$env:LOCALAPPDATA\Oria\Runtime\app"\n& $python -m oria_runtime enroll --enrollment-token "${enrollmentCode.enrollment_token}"`}</pre><p className="mt-2 text-[10px] text-muted">La commande associe le PC à ton compte. Lance-la dans PowerShell sur cet ordinateur ; ne partage pas ce code.</p></div>}
+          <div className="mt-4 space-y-2">{runtimeDevices.length === 0 ? <div className="rounded-xl border border-dashed border-border p-6 text-center"><Monitor size={22} className="mx-auto text-muted"/><p className="mt-2 text-xs font-medium">Aucun PC associé</p><p className="mt-1 text-[10px] text-muted">Génère un code pour associer ton premier Runtime Windows.</p></div> : runtimeDevices.map((device) => { const seen = device.last_seen_at ? new Date(device.last_seen_at).getTime() : 0; const online = device.status === "active" && seen > 0 && Date.now() - seen <= 180000; return <article key={device.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border p-3"><div className="flex min-w-0 items-center gap-3"><div className="grid size-9 shrink-0 place-items-center rounded-lg bg-surface-secondary"><Monitor size={16}/></div><div className="min-w-0"><p className="truncate text-xs font-semibold">{device.device_name}</p><p className="mt-1 text-[10px] text-muted">Windows · Runtime {device.runtime_version} · {online ? "Connecté" : device.status === "active" ? "Hors ligne" : "Révoqué"}</p><p className="mt-1 text-[9px] text-muted">Dernier contact : {formatDate(device.last_seen_at)}</p></div></div>{device.status === "active" && <button type="button" onClick={() => void revokeRuntimeDevice(device)} disabled={deviceBusy} className="h-8 rounded-lg border border-border px-3 text-[10px] font-semibold text-muted hover:bg-surface-secondary disabled:opacity-40">Révoquer</button>}</article>; })}</div>
+          <div className="mt-5 flex justify-end"><button type="button" onClick={() => { setShowDeviceManager(false); setEnrollmentCode(null); }} className="h-9 rounded-lg border border-border px-3 text-xs font-semibold">Fermer</button></div>
+        </section>
+      </div>}
 
       {creatingProject && <div role="dialog" aria-modal="true" aria-labelledby="oria-code-new-project-title" className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4"><form onSubmit={handleCreateProject} className="w-full max-w-md rounded-2xl border border-border bg-surface p-5 shadow-2xl"><div className="flex items-center justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-muted">ORIA CODE</p><h2 id="oria-code-new-project-title" className="mt-1 text-lg font-semibold">Nouveau projet</h2></div><button type="button" onClick={() => setCreatingProject(false)} className="grid size-8 place-items-center rounded-lg text-muted hover:bg-surface-secondary"><X size={16} /></button></div><label htmlFor="oria-code-project-name" className="mt-5 block text-xs font-semibold">Nom du projet</label><input id="oria-code-project-name" autoFocus required minLength={2} maxLength={80} value={projectName} onChange={(event) => setProjectName(event.target.value)} placeholder="Mon application" className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-muted-strong" /><label htmlFor="oria-code-project-description" className="mt-4 block text-xs font-semibold">Description <span className="font-normal text-muted">(facultatif)</span></label><textarea id="oria-code-project-description" rows={3} maxLength={1000} value={projectDescription} onChange={(event) => setProjectDescription(event.target.value)} placeholder="Décrivez brièvement votre projet…" className="mt-2 w-full resize-y rounded-lg border border-border bg-background p-3 text-sm outline-none focus:border-muted-strong" /><div className="mt-5 flex justify-end gap-2"><button type="button" onClick={() => setCreatingProject(false)} className="h-10 rounded-lg border border-border px-3 text-xs font-semibold">Annuler</button><button type="submit" disabled={working || projectName.trim().length < 2} className="inline-flex h-10 items-center gap-2 rounded-lg bg-accent px-4 text-xs font-semibold text-accent-foreground disabled:opacity-40">{working && <Loader2 size={14} className="animate-spin" />} Créer le projet</button></div></form></div>}
     </main>
