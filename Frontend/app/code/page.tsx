@@ -369,6 +369,24 @@ export default function OriaCodePage() {
     return () => { cancelled = true; };
   }, [userId, showArchived, api]);
 
+  useEffect(() => {
+    if (!showDeviceManager || !userId) return;
+    let active = true;
+    const refreshDevices = () => {
+      void loadRuntimeDevices().catch((reason) => {
+        if (active) {
+          setError(reason instanceof Error ? reason.message : "Impossible d actualiser les appareils Runtime.");
+        }
+      });
+    };
+    refreshDevices();
+    const timer = window.setInterval(refreshDevices, 5000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [showDeviceManager, userId, loadRuntimeDevices]);
+
   async function createRuntimeEnrollment() {
     setDeviceBusy(true);
     setError(null);
@@ -692,7 +710,7 @@ export default function OriaCodePage() {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <button type="button" onClick={() => { setShowDeviceManager(true); void loadRuntimeDevices().catch((reason) => setError(reason.message)); }} className="inline-flex h-9 items-center gap-2 rounded-xl border border-border bg-surface px-3 text-xs font-medium hover:bg-surface-secondary"><Monitor size={14} /><span className="hidden sm:inline">Mes PC</span><span className="rounded-full bg-surface-tertiary px-1.5 py-0.5 text-[9px] tabular-nums">{runtimeDevices.filter((item) => item.status === "active").length}</span></button>
+          <button type="button" onClick={() => setShowDeviceManager(true)} className="inline-flex h-9 items-center gap-2 rounded-xl border border-border bg-surface px-3 text-xs font-medium hover:bg-surface-secondary"><Monitor size={14} /><span className="hidden sm:inline">Mes PC</span><span className="rounded-full bg-surface-tertiary px-1.5 py-0.5 text-[9px] tabular-nums">{runtimeDevices.filter((item) => item.status === "active").length}</span></button>
           <span className="hidden rounded-full border border-border px-2.5 py-1 text-[10px] font-medium text-muted sm:inline-flex">Bêta</span>
           <button type="button" onClick={() => void loadProjects(showArchived).catch((reason) => setError(reason.message))} disabled={loading || working} className="inline-flex h-9 items-center gap-2 rounded-xl border border-border bg-surface px-3 text-xs font-medium hover:bg-surface-secondary disabled:opacity-50"><RefreshCw size={14} className={loading ? "animate-spin" : ""} /> <span className="hidden sm:inline">Actualiser</span></button>
         </div>
@@ -844,7 +862,7 @@ export default function OriaCodePage() {
               <p className="mt-2 text-[10px] leading-4 text-muted">Colle ce code dans l'invite PowerShell déjà ouverte qui attend la saisie masquée, puis appuie sur Entrée. Ne le colle pas dans la commande d'installation.</p>
             </div>
           )}
-          <div className="mt-4 space-y-2">{runtimeDevices.length === 0 ? <div className="rounded-xl border border-dashed border-border p-6 text-center"><Monitor size={22} className="mx-auto text-muted"/><p className="mt-2 text-xs font-medium">Aucun PC associé</p><p className="mt-1 text-[10px] text-muted">Génère un code pour associer ton premier Runtime Windows.</p></div> : runtimeDevices.map((device) => { const seen = device.last_seen_at ? new Date(device.last_seen_at).getTime() : 0; const online = device.status === "active" && seen > 0 && Date.now() - seen <= 180000; return <article key={device.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border p-3"><div className="flex min-w-0 items-center gap-3"><div className="grid size-9 shrink-0 place-items-center rounded-lg bg-surface-secondary"><Monitor size={16}/></div><div className="min-w-0"><p className="truncate text-xs font-semibold">{device.device_name}</p><p className="mt-1 text-[10px] text-muted">Windows · Runtime {device.runtime_version} · {online ? "Connecté" : device.status === "active" ? "Hors ligne" : "Révoqué"}</p><p className="mt-1 text-[9px] text-muted">Dernier contact : {formatDate(device.last_seen_at)}</p></div></div>{device.status === "active" && <button type="button" onClick={() => void revokeRuntimeDevice(device)} disabled={deviceBusy} className="h-8 rounded-lg border border-border px-3 text-[10px] font-semibold text-muted hover:bg-surface-secondary disabled:opacity-40">Révoquer</button>}</article>; })}</div>
+          <div className="mt-4 space-y-2">{runtimeDevices.length === 0 ? <div className="rounded-xl border border-dashed border-border p-6 text-center"><Monitor size={22} className="mx-auto text-muted"/><p className="mt-2 text-xs font-medium">Aucun PC associé</p><p className="mt-1 text-[10px] text-muted">Génère un code pour associer ton premier Runtime Windows.</p></div> : runtimeDevices.map((device) => { const seen = device.last_seen_at ? new Date(device.last_seen_at).getTime() : 0; const online = device.status === "active" && seen > 0 && Date.now() - seen <= 90000; return <article key={device.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border p-3"><div className="flex min-w-0 items-center gap-3"><div className="grid size-9 shrink-0 place-items-center rounded-lg bg-surface-secondary"><Monitor size={16}/></div><div className="min-w-0"><p className="truncate text-xs font-semibold">{device.device_name}</p><p className="mt-1 text-[10px] text-muted">Windows · Runtime {device.runtime_version} · {online ? "Connecté" : device.status === "active" ? "Hors ligne" : "Révoqué"}</p><p className="mt-1 text-[9px] text-muted">Dernier contact : {formatDate(device.last_seen_at)}</p></div></div>{device.status === "active" && <button type="button" onClick={() => void revokeRuntimeDevice(device)} disabled={deviceBusy} className="h-8 rounded-lg border border-border px-3 text-[10px] font-semibold text-muted hover:bg-surface-secondary disabled:opacity-40">Révoquer</button>}</article>; })}</div>
           <div className="mt-5 flex justify-end"><button type="button" onClick={() => { setShowDeviceManager(false); setEnrollmentCode(null); }} className="h-9 rounded-lg border border-border px-3 text-xs font-semibold">Fermer</button></div>
         </section>
       </div>}
