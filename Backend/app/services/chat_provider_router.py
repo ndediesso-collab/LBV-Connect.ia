@@ -43,7 +43,7 @@ def _switch(name: str, env: Mapping[str, str], default: str) -> bool:
 def active_chat_provider(*, environ: Mapping[str, str] | None = None) -> ChatProvider:
     """Par compatibilité ascendante, OpenAI seul est le défaut en l'absence de flags.
 
-    Ces deux flags ne pilotent QUE le Chat ; OpenRouter médias reste indépendant.
+    Ces deux flags pilotent le fournisseur textuel actif d'Oria (Chat et Oria Code) ; OpenRouter médias reste indépendant.
     """
     env = os.environ if environ is None else environ
     openai = _switch("ORIA_OPENAI_ENABLED", env, "1")
@@ -89,6 +89,6 @@ def select_chat_model(
             "Modèle ORIA absent du catalogue du fournisseur actif."
         )
     api_model = api_model.strip()
-    if provider is ChatProvider.OPENROUTER and not api_model.startswith(("openai/", "anthropic/")):
+    if provider is ChatProvider.OPENROUTER and not api_model.startswith(("openai/", "anthropic/", "google/")):
         raise ChatProviderConfigurationError("Slug OpenRouter non autorisé par la configuration Chat.")
     return ChatProviderSelection(provider=provider, oria_model=model, api_model=api_model, pack_id=pack)

@@ -1,0 +1,13 @@
+{
+  "backend_url": "https://REMPLACER-PAR-URL-DU-BACKEND-ORIA",
+  "data_dir": "%LOCALAPPDATA%/Oria/Runtime",
+  "workspace_root": "%LOCALAPPDATA%/Oria/Runtime/Projects",
+  "device_name": "Windows PC",
+  "runtime_version": "0.1.0",
+  "engine_command": "opencode",
+  "engine_port": 4096,
+  "heartbeat_seconds": 20,
+  "sync_interval_seconds": 10,
+  "max_task_seconds": 1800,
+  "max_output_bytes": 65536
+}

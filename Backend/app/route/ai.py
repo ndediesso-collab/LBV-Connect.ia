@@ -35,6 +35,10 @@ from pydantic import BaseModel
 
 
 from app.config import credit_costs as credit_costs_config
+from app.config.chat_model_catalog import (
+    MODEL_OPENAI_IDS, PACK_ALLOWED_MODELS,
+    discovery_chat_rights as _discovery_chat_rights,
+)
 
 from app.config.credit_costs import (
     CreditAction,
@@ -2248,65 +2252,7 @@ MODEL_ACTIONS = {
 
 
 
-MODEL_OPENAI_IDS = {
-
-    # Alias frontend historique conservé : Luna pointe désormais vers GPT-6.
-    "luna": "gpt-6-luna",
-
-    "gpt-5": "gpt-5",
-
-    "gpt-5.6-terra": "gpt-5.6-terra",
-
-    "gpt-6-sol": "gpt-6-sol",
-
-    "gpt-6-astra": "gpt-6-astra",
-
-}
-
-
-
-
-
-# ============================================================
-
-# MODÈLES AUTORISÉS PAR PACK
-
-# ============================================================
-
-
-
-
-
-PACK_ALLOWED_MODELS = {
-
-    "light_pack": {
-        "luna",
-    },
-
-    "intermediate_pack": {
-        "luna",
-        "gpt-5",
-    },
-
-    "pro_pack": {
-        "luna",
-        "gpt-5.6-terra",
-        "gpt-6-sol",
-    },
-
-    "business_pack": {
-        "gpt-5.6-terra",
-        "gpt-6-sol",
-        "gpt-6-astra",
-    },
-
-    # ORIA Découverte : Luna uniquement sur OpenAI direct.
-    "discovery_pack": {"luna"},
-
-}
-
-
-
+# Catalogues partagés importés depuis chat_model_catalog.py.
 
 
 # ============================================================
@@ -2397,12 +2343,6 @@ def _discovery_require_enabled(pack_id: str | None) -> None:
         raise HTTPException(503, "Pass Découverte non encore disponible.")
 
 
-def _discovery_chat_rights(provider: ChatProvider):
-    """Copie légère de la table de droits, sans mutation des packs classiques."""
-    if provider is ChatProvider.OPENAI:
-        return PACK_ALLOWED_MODELS
-    # Référentiel unique du fournisseur OpenRouter, sans exception Découverte.
-    return OPENROUTER_CHAT_ALLOWED_MODELS_BY_PACK
 
 
 # Découverte : aucun quota fixe Terra, image ou vidéo.

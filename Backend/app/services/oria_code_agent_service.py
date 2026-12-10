@@ -22,6 +22,10 @@ from app.repositories.oria_code_runtime_sync_repository import OriaCodeRuntimeSy
 from app.services.oria_code_project_service import OriaCodeProjectService
 from app.services.oria_code_runtime_service import OriaCodeRuntimeService
 from app.services.token_billing_service import TokenBillingService, TokenBillingError
+from app.services.token_billing_service import OpenRouterTokenBillingService
+from app.services.oria_code_provider_service import (
+    CodeProviderConfigurationError, make_openrouter_client, resolve_code_model,
+)
 
 _ALLOWED_COMMANDS = {"node", "npm", "pnpm", "yarn", "python", "py", "pytest", "pip", "uv", "git", "dotnet", "cargo", "go", "java", "javac", "php", "composer"}
 _BLOCKED_PATH_PARTS = {".git", ".ssh", ".aws", ".azure", ".kube", ".docker", "node_modules", "vendor", ".venv", "venv", "env"}
@@ -79,14 +83,17 @@ class OriaCodeAgentService:
     def __init__(self, *, repository: Any | None = None, project_repository: Any | None = None,
                  sync_repository: Any | None = None, runtime_repository: Any | None = None,
                  runtime_service: Any | None = None, project_service: Any | None = None,
-                 model_client_factory=None, clock=None):
+                 model_client_factory=None, openrouter_client_factory=None,
+                 credit_repository=None, clock=None):
         self.repository = repository or OriaCodeAgentRepository()
         self.project_repository = project_repository or OriaCodeRepository()
         self.sync_repository = sync_repository or OriaCodeRuntimeSyncRepository()
         self.runtime_repository = runtime_repository or OriaCodeRuntimeRepository()
         self.runtime_service = runtime_service or OriaCodeRuntimeService(repository=self.runtime_repository)
         self.project_service = project_service or OriaCodeProjectService(repository=self.project_repository)
-        self.model_client_factory = model_client_factory
+        self.model_client_factory = model_client_factory  # OpenAI adapter / test seam
+        self.openrouter_client_factory = openrouter_client_factory
+        self.credit_repository = credit_repository  # resolved lazily in production
         self.clock = clock or (lambda: datetime.now(timezone.utc))
 
     @staticmethod
@@ -259,6 +266,31 @@ class OriaCodeAgentService:
             "expires_at": row.get("expires_at"), "plan_sha256": digest,
         }
 
+    def _active_pack_id(self, owner: str) -> str:
+        """Read the real active subscription wallet; Code credits are separate."""
+        repository = self.credit_repository
+        if repository is None:
+            try:
+                from app.core.supabase import supabase
+                from app.repositories.supabase_credit_repository import SupabaseCreditRepository
+                repository = SupabaseCreditRepository(supabase)
+                self.credit_repository = repository
+            except Exception as exc:
+                raise HTTPException(503, "Impossible de vérifier le pack ORIA actif.") from exc
+        try:
+            wallet = repository.get_wallet(owner)
+        except Exception as exc:
+            raise HTTPException(503, "Le portefeuille du pack ORIA est temporairement indisponible.") from exc
+        if isinstance(wallet, dict):
+            active = wallet.get("is_pack_active", wallet.get("pack_active", False))
+            pack_id = wallet.get("pack_id")
+        else:
+            active = getattr(wallet, "is_pack_active", False)
+            pack_id = getattr(wallet, "pack_id", None)
+        if not active or not isinstance(pack_id, str) or not pack_id.strip():
+            raise HTTPException(403, "Un pack ORIA actif est nécessaire pour utiliser Oria Code.")
+        return pack_id.strip()
+
     def create_plan(self, user_id: str, project_id: str, prompt: str, request_key: str) -> dict[str, Any]:
         owner = self._uuid(user_id, "utilisateur")
         project = self._uuid(project_id, "projet")
@@ -285,16 +317,24 @@ class OriaCodeAgentService:
                 "billing": None, "wallet": self.repository.get_wallet(owner),
                 "context": {"source": "latest_confirmed_cloud_checkpoint", "files_included": None},
             }
+        pack_id = self._active_pack_id(owner)
+        try:
+            selection = resolve_code_model(pack_id)
+        except CodeProviderConfigurationError as exc:
+            raise HTTPException(403, str(exc)) from exc
+
         context = self._load_context(owner, project)
         context_text = "\n\n".join(f"--- FILE: {item['path']} ---\n{item['content']}" for item in context)
-        model = os.getenv("ORIA_CODE_AGENT_MODEL", "gpt-6-luna").strip()
-        if model not in {"gpt-6-luna", "gpt-5.6-terra", "gpt-6-sol", "gpt-6-astra", "gpt-5"}:
-            raise HTTPException(503, "Le modèle Oria Code configuré n'est pas autorisé.")
+        model = selection.oria_model
+        api_model = selection.api_model
+        provider = selection.provider.value
         max_output = 6000
         agent_prompt = (
-            "Tu es l'agent de développement Oria Code. Oria reste l'unique cerveau : tu analyses la demande, "
-            "proposes un plan de modifications et ne prétends jamais avoir modifié le PC. Le Runtime local "
-            "n'exécutera le plan qu'après validation explicite de l'utilisateur.\n"
+            "Tu es l'agent de développement Oria Code. Oria reste l'unique cerveau et choisit cet agent "
+            "selon le fournisseur actif et le pack de l'utilisateur. OpenCode est uniquement l'environnement "
+            "d'exécution local piloté par le Runtime ; ne lui délègue jamais le choix des modèles, fournisseurs "
+            "ou agents. Tu analyses la demande et proposes un plan de modifications ; tu ne prétends jamais "
+            "avoir modifié le PC. Le Runtime local n'exécutera le plan qu'après validation explicite de l'utilisateur.\n"
             "Retourne UNIQUEMENT un objet JSON valide de forme exacte : "
             '{"summary":"...","files":[{"path":"relative/path","content":"CONTENU COMPLET"}],'
             '"delete_files":["relative/path"],"commands":[{"command":"npm","args":["run","build"],'
@@ -305,63 +345,115 @@ class OriaCodeAgentService:
             "n'utilise jamais de shell, powershell, cmd, scripts d'installation globaux, sudo ou accès réseau arbitraire ; "
             "les suppressions doivent être indispensables ; préfère les modifications minimales ; si la demande manque de contexte, "
             "retourne files=[], delete_files=[], commands=[] et explique dans notes ce qu'il faut préciser.\n\n"
-            f"PROJET : {project}\nDEMANDE UTILISATEUR :\n{clean_prompt}\n\n"
-            f"DERNIER CONTEXTE DU CHECKPOINT CLOUD CONFIRMÉ ({len(context)} fichiers maximum) :\n{context_text or '[Aucun checkpoint de code lisible. Projet vide ou première synchronisation non effectuée.]'}"
+            f"PROJET : {project}\nPACK ORIA ACTIF : {pack_id}\nFOURNISSEUR : {provider}\n"
+            f"AGENT ORIA : développeur ({model})\nDEMANDE UTILISATEUR :\n{clean_prompt}\n\n"
+            f"DERNIER CONTEXTE DU CHECKPOINT CLOUD CONFIRMÉ ({len(context)} fichiers maximum) :\n"
+            f"{context_text or '[Aucun checkpoint de code lisible. Projet vide ou première synchronisation non effectuée.]'}"
         )
         estimate_input = max(1, (len(agent_prompt) + 2) // 3)
         if estimate_input > 50000:
             raise HTTPException(413, "Le contexte du projet dépasse la limite de planification Oria Code.")
+
+        # Validate provider configuration before reserving any Code credits.
         try:
-            reserved, api_cost = TokenBillingService.estimate_reservation(
-                model=model, estimated_input_tokens=estimate_input,
-                max_output_tokens=max_output, web_enabled=False, include_api_cost=True,
-            )
+            if provider == "openai":
+                if self.model_client_factory is None:
+                    from app.services.openai_service import OpenAIService
+                    client = OpenAIService()
+                else:
+                    client = self.model_client_factory()
+            else:
+                client = (
+                    self.openrouter_client_factory(selection)
+                    if self.openrouter_client_factory is not None
+                    else make_openrouter_client(selection)
+                )
+        except Exception as exc:
+            raise HTTPException(503, "Le fournisseur IA Oria Code actif n'est pas correctement configuré.") from exc
+
+        try:
+            if provider == "openai":
+                reserved, api_cost = TokenBillingService.estimate_reservation(
+                    model=model, estimated_input_tokens=estimate_input,
+                    max_output_tokens=max_output, web_enabled=False, include_api_cost=True,
+                )
+                quote = None
+            else:
+                quote = OpenRouterTokenBillingService.estimate_reservation(
+                    provider_model=api_model,
+                    estimated_input_tokens=estimate_input,
+                    max_output_tokens=max_output,
+                    web_enabled=False,
+                )
+                reserved = quote.reserved_credits
+                api_cost = quote.reserved_api_cost_xaf
         except TokenBillingError as exc:
-            raise HTTPException(503, "Le devis IA Oria Code est indisponible.") from exc
+            raise HTTPException(503, "Le devis IA Oria Code est indisponible pour le fournisseur actif.") from exc
+
         reservation_id = str(uuid4())
+        reservation_metadata = {
+            "project_id": project, "request_key": key,
+            "provider": provider, "pack_id": pack_id,
+            "oria_model": model, "api_model": api_model,
+            "estimated_api_cost_xaf": str(api_cost),
+        }
         try:
-            self.repository.reserve(owner, reservation_id, reserved, {
-                "project_id": project, "request_key": key, "model": model,
-                "estimated_api_cost_xaf": str(api_cost),
-            })
+            self.repository.reserve(owner, reservation_id, reserved, reservation_metadata)
         except OriaCodeInsufficientCreditsError as exc:
             raise HTTPException(402, "Crédits Oria Code insuffisants. Recharge le portefeuille Code pour lancer un agent.") from exc
         except Exception as exc:
             raise HTTPException(503, "Le portefeuille Oria Code est indisponible.") from exc
+
         try:
-            if self.model_client_factory is None:
-                from app.services.openai_service import OpenAIService
-                model_client_factory = OpenAIService
+            if provider == "openai":
+                response = client.chat(
+                    model=api_model, message=agent_prompt, web=False, attachments=[], history=[],
+                    reasoning_mode="balanced", visual_mode=False, artifact_types=None,
+                    max_output_tokens=max_output, plugin_user_id=None, plugin_billing=None,
+                )
             else:
-                model_client_factory = self.model_client_factory
-            response = model_client_factory().chat(
-                model=model, message=agent_prompt, web=False, attachments=[], history=[],
-                reasoning_mode="balanced", visual_mode=False, artifact_types=None,
-                max_output_tokens=max_output, plugin_user_id=None, plugin_billing=None,
-            )
+                response = client.chat(
+                    model=api_model, message=agent_prompt, web=False, attachments=[], history=[],
+                    reasoning_mode="balanced", visual_mode=False, artifact_types=None,
+                    max_completion_tokens=max_output, plugin_user_id=None, plugin_billing=None,
+                )
         except Exception as exc:
             try:
-                self.repository.mark_uncertain(owner, reservation_id, f"provider_error:{type(exc).__name__}")
+                self.repository.mark_uncertain(owner, reservation_id, f"{provider}_provider_error:{type(exc).__name__}")
             except Exception:
                 pass
             raise HTTPException(503, "La génération Oria Code est interrompue. La réservation reste en rapprochement pour éviter un double débit.") from exc
+
         if not isinstance(response, dict) or not isinstance(response.get("usage"), dict):
             try:
                 self.repository.mark_uncertain(owner, reservation_id, "missing_provider_usage")
             except Exception:
                 pass
             raise HTTPException(503, "Usage IA incomplet : la réservation Code est conservée pour rapprochement.")
+
         try:
-            billing = TokenBillingService.calculate_from_openai_result({
-                "model": response.get("model") or model,
-                "openai_model": response.get("openai_model") or model,
-                "usage": response.get("usage"), "web_search_calls": 0,
-            })
-            self.repository.settle(owner, reservation_id, billing.credits, str(billing.total_cost_xaf), {
-                "project_id": project, "model": billing.model,
-                "input_tokens": billing.input_tokens, "output_tokens": billing.output_tokens,
-                "reasoning_tokens": billing.reasoning_tokens, "response_id": response.get("response_id"),
-            })
+            if provider == "openai":
+                billing = TokenBillingService.calculate_from_openai_result({
+                    "model": model,
+                    "openai_model": response.get("openai_model") or api_model,
+                    "usage": response.get("usage"), "web_search_calls": 0,
+                })
+            else:
+                billing = OpenRouterTokenBillingService.calculate(response)
+            if billing.credits > reserved:
+                raise TokenBillingError("Le coût réel dépasse la réservation Oria Code.")
+            settlement_metadata = {
+                **reservation_metadata,
+                "model": billing.model,
+                "input_tokens": billing.input_tokens,
+                "output_tokens": billing.output_tokens,
+                "reasoning_tokens": billing.reasoning_tokens,
+                "response_id": response.get("response_id"),
+            }
+            self.repository.settle(
+                owner, reservation_id, billing.credits,
+                str(billing.total_cost_xaf), settlement_metadata,
+            )
         except Exception as exc:
             try:
                 self.repository.mark_uncertain(owner, reservation_id, f"settlement_error:{type(exc).__name__}")
@@ -388,8 +480,10 @@ class OriaCodeAgentService:
             "plan": {"id": row.get("id"), "summary": plan["summary"], "files": plan["files"],
                      "delete_files": plan["delete_files"], "commands": plan["commands"], "notes": plan["notes"],
                      "status": row.get("status"), "expires_at": row.get("expires_at"), "plan_sha256": digest},
-            "billing": {"credits_consumed": billing.credits, "api_cost_xaf": str(billing.total_cost_xaf),
-                        "model": billing.model, "input_tokens": billing.input_tokens,
+            "billing": {"provider": provider, "pack_id": pack_id,
+                        "model": model, "api_model": api_model,
+                        "credits_consumed": billing.credits, "api_cost_xaf": str(billing.total_cost_xaf),
+                        "provider_model": billing.model, "input_tokens": billing.input_tokens,
                         "output_tokens": billing.output_tokens},
             "wallet": wallet,
             "context": {"source": "latest_confirmed_cloud_checkpoint", "files_included": len(context)},

@@ -398,20 +398,30 @@ export default function OriaCodePage() {
     }
   }
 
-  async function copyRuntimeEnrollmentCommand() {
-    if (!enrollmentCode?.enrollment_token) return;
-    const command = `$python = "$env:LOCALAPPDATA\Oria\Runtime\venv\Scripts\python.exe"
-Set-Location "$env:LOCALAPPDATA\Oria\Runtime\app"
-& $python -m oria_runtime enroll --enrollment-token "${enrollmentCode.enrollment_token}"`;
+  async function copyRuntimeEnrollmentToken() {
+    const token = enrollmentCode?.enrollment_token;
+    if (!token || !/^[A-Za-z0-9_-]{32,128}$/.test(token)) {
+      setError("Le code temporaire Oria est invalide ou expire.");
+      return;
+    }
     try {
-      await navigator.clipboard.writeText(command);
-      setNotice("Commande d'association copiée. Colle-la dans PowerShell sur le PC à associer.");
+      await navigator.clipboard.writeText(token);
+      setNotice("Code temporaire copie. Reviens dans PowerShell, colle-le dans l'invite qui attend le code avec Ctrl+V, puis appuie sur Entree. La saisie reste masquee.");
     } catch {
-      setError("La copie automatique est indisponible. Sélectionne la commande affichée pour la copier.");
+      setError("La copie du code est indisponible. Verifie les autorisations du navigateur.");
     }
   }
 
-  async function handleCreateProject(event: FormEvent<HTMLFormElement>) {
+  async function copyRuntimeInstallCommand() {
+    const baseUrl = window.location.origin.replace(/\/$/, "");
+    const command = `$ErrorActionPreference = 'Stop'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $base = '${baseUrl}'; $response = Invoke-WebRequest -UseBasicParsing -ErrorAction Stop -Uri "$base/oria-runtime/install.ps1"; if ([string]::IsNullOrWhiteSpace($response.Content)) { throw 'Installateur Oria vide ou indisponible.' }; & ([scriptblock]::Create($response.Content))`;
+    try {
+      await navigator.clipboard.writeText(command);
+      setNotice("Commande copiee. Ouvre Windows PowerShell normalement (sans administrateur), colle-la a l'invite PS C:\\Users\\...> avec Ctrl+V, puis appuie sur Entree.");
+    } catch {
+      setError("La copie automatique est indisponible. Selectionne la commande affichee pour la copier.");
+    }
+  }  async function handleCreateProject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (projectName.trim().length < 2) return;
     setWorking(true);
@@ -796,8 +806,44 @@ Set-Location "$env:LOCALAPPDATA\Oria\Runtime\app"
       {showDeviceManager && <div role="dialog" aria-modal="true" aria-labelledby="oria-code-devices-title" className="fixed inset-0 z-[60] grid place-items-center bg-black/60 p-4">
         <section className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border bg-surface p-5 shadow-2xl">
           <div className="flex items-start justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-muted">ORIA CODE / RUNTIME</p><h2 id="oria-code-devices-title" className="mt-1 text-lg font-semibold">Mes ordinateurs</h2><p className="mt-1 text-xs leading-5 text-muted">Associe tes PC Windows. Le Runtime établit une connexion sortante sécurisée vers Oria.</p></div><button type="button" onClick={() => { setShowDeviceManager(false); setEnrollmentCode(null); }} aria-label="Fermer" className="grid size-8 place-items-center rounded-lg text-muted hover:bg-surface-secondary"><X size={16} /></button></div>
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-3"><p className="text-xs font-semibold">Appareils associés ({runtimeDevices.length})</p><button type="button" onClick={() => void createRuntimeEnrollment()} disabled={deviceBusy} className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-foreground disabled:opacity-40"><Plus size={14} /> Générer un code d'association</button></div>
-          {enrollmentCode && <div className="mt-3 rounded-xl border border-border bg-surface-secondary p-3"><p className="text-xs font-semibold">Code temporaire</p><code className="mt-2 block break-all rounded-lg border border-border bg-background p-3 text-xs">{enrollmentCode.enrollment_token}</code><p className="mt-2 text-[10px] text-muted">Valable {Math.max(1, Math.ceil(enrollmentCode.expires_in / 60))} minute(s), jusqu'au {formatDate(enrollmentCode.expires_at)}. Utilise-le uniquement sur le PC que tu contrôles.</p><button type="button" onClick={() => void copyRuntimeEnrollmentCommand()} className="mt-3 inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-background px-3 text-xs font-semibold hover:bg-surface"><Copy size={13} /> Copier la commande PowerShell</button><pre className="mt-3 max-h-28 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border bg-background p-3 font-mono text-[10px]">{`$python = "$env:LOCALAPPDATA\Oria\Runtime\venv\Scripts\python.exe"\nSet-Location "$env:LOCALAPPDATA\Oria\Runtime\app"\n& $python -m oria_runtime enroll --enrollment-token "${enrollmentCode.enrollment_token}"`}</pre><p className="mt-2 text-[10px] text-muted">La commande associe le PC à ton compte. Lance-la dans PowerShell sur cet ordinateur ; ne partage pas ce code.</p></div>}
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3"><p className="text-xs font-semibold">Appareils associés ({runtimeDevices.length})</p><button type="button" onClick={() => void createRuntimeEnrollment()} disabled={deviceBusy} className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-foreground disabled:opacity-40"><Plus size={14} /> Générer le code temporaire (quand PowerShell le demande)</button></div>
+          <div className="mt-3 rounded-xl border border-border bg-surface-secondary p-3">
+            <p className="text-xs font-semibold">Installer Oria Runtime sur cet ordinateur</p>
+            <p className="mt-2 text-[10px] leading-5 text-muted">L'installation se fait une seule fois. OpenCode est inclus et sera démarré discrètement par Oria. OpenCode est inclus ; aucun Python, Node.js, npm, pip, WinGet, MSIX ou droit administrateur n'est requis sur ce PC.</p>
+            <div className="mt-3 rounded-lg border border-border bg-background p-3">
+              <p className="text-[11px] font-semibold">Étape 1 — Copier la commande</p>
+              <button type="button" onClick={() => void copyRuntimeInstallCommand()} className="mt-2 inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-foreground hover:opacity-90">
+                <Monitor size={13} /> Copier la commande d'installation
+              </button>
+              <p className="mt-2 text-[10px] leading-5 text-muted">La commande utilise le site Oria actuellement ouvert pour télécharger l'installateur officiel.</p>
+            </div>
+            <div className="mt-2 rounded-lg border border-border bg-background p-3">
+              <p className="text-[11px] font-semibold">Étape 2 — Ouvrir Windows PowerShell</p>
+              <p className="mt-1 text-[10px] leading-5 text-muted">Sur Windows, ouvre le menu Démarrer, tape « Windows PowerShell », puis ouvre l'application normalement. Ne choisis pas « Exécuter en tant qu'administrateur ». N'utilise ni CMD ni PowerShell ISE.</p>
+            </div>
+            <div className="mt-2 rounded-lg border border-border bg-background p-3">
+              <p className="text-[11px] font-semibold">Étape 3 — Lancer l'installation</p>
+              <p className="mt-1 text-[10px] leading-5 text-muted">Dans la fenêtre PowerShell, à l'invite qui ressemble à <code>PS C:\Users\...&gt;</code>, colle la commande avec Ctrl+V, puis appuie sur Entrée. Tu n'as pas besoin de changer de dossier. Garde la fenêtre ouverte pendant le téléchargement et les vérifications.</p>
+            </div>
+            <div className="mt-2 rounded-lg border border-border bg-background p-3">
+              <p className="text-[11px] font-semibold">Étape 4 — Générer le code au bon moment</p>
+              <p className="mt-1 text-[10px] leading-5 text-muted">Attends que PowerShell affiche « Association sécurisée » puis demande le code temporaire. Reviens ici et clique alors sur le bouton de génération situé en haut de cette fenêtre. Cela évite que le code expire pendant le téléchargement.</p>
+              <p className="mt-1 text-[10px] leading-5 text-muted">Quand le code est affiché, copie-le avec le bouton ci-dessous. Reviens dans PowerShell, clique dans la fenêtre, colle avec Ctrl+V et appuie sur Entrée. Les caractères ne s'affichent pas : c'est normal, la saisie est masquée. Le code n'est pas une commande et ne doit pas être ajouté à la première ligne.</p>
+              <p className="mt-2 text-[10px] leading-5 text-muted">Utilise le bouton « Générer le code temporaire (quand PowerShell le demande) » situé en haut de cette fenêtre.</p>
+            </div>
+            <p className="mt-2 text-[10px] leading-4 text-muted">Compatible Windows 11 x64 et Windows 10 sous ESU/LTSC. Windows ARM64 n'est pas encore pris en charge. ne désactive jamais les protections du PC (SmartScreen ou Defender). Un avertissement Windows peut apparaître sur un exécutable non signé.</p>
+          </div>
+          {enrollmentCode && (
+            <div className="mt-3 rounded-xl border border-border bg-surface-secondary p-3">
+              <p className="text-xs font-semibold">Code temporaire — à coller dans PowerShell maintenant</p>
+              <code className="mt-2 block break-all rounded-lg border border-border bg-background p-3 text-xs">{enrollmentCode.enrollment_token}</code>
+              <p className="mt-2 text-[10px] text-muted">Valable {Math.max(1, Math.ceil(enrollmentCode.expires_in / 60))} minute(s), jusqu'au {formatDate(enrollmentCode.expires_at)}. Utilise-le immédiatement et uniquement sur ce PC.</p>
+              <button type="button" onClick={() => void copyRuntimeEnrollmentToken()} className="mt-3 inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-background px-3 text-xs font-semibold hover:bg-surface">
+                <Copy size={13} /> Copier le code temporaire
+              </button>
+              <p className="mt-2 text-[10px] leading-4 text-muted">Colle ce code dans l'invite PowerShell déjà ouverte qui attend la saisie masquée, puis appuie sur Entrée. Ne le colle pas dans la commande d'installation.</p>
+            </div>
+          )}
           <div className="mt-4 space-y-2">{runtimeDevices.length === 0 ? <div className="rounded-xl border border-dashed border-border p-6 text-center"><Monitor size={22} className="mx-auto text-muted"/><p className="mt-2 text-xs font-medium">Aucun PC associé</p><p className="mt-1 text-[10px] text-muted">Génère un code pour associer ton premier Runtime Windows.</p></div> : runtimeDevices.map((device) => { const seen = device.last_seen_at ? new Date(device.last_seen_at).getTime() : 0; const online = device.status === "active" && seen > 0 && Date.now() - seen <= 180000; return <article key={device.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border p-3"><div className="flex min-w-0 items-center gap-3"><div className="grid size-9 shrink-0 place-items-center rounded-lg bg-surface-secondary"><Monitor size={16}/></div><div className="min-w-0"><p className="truncate text-xs font-semibold">{device.device_name}</p><p className="mt-1 text-[10px] text-muted">Windows · Runtime {device.runtime_version} · {online ? "Connecté" : device.status === "active" ? "Hors ligne" : "Révoqué"}</p><p className="mt-1 text-[9px] text-muted">Dernier contact : {formatDate(device.last_seen_at)}</p></div></div>{device.status === "active" && <button type="button" onClick={() => void revokeRuntimeDevice(device)} disabled={deviceBusy} className="h-8 rounded-lg border border-border px-3 text-[10px] font-semibold text-muted hover:bg-surface-secondary disabled:opacity-40">Révoquer</button>}</article>; })}</div>
           <div className="mt-5 flex justify-end"><button type="button" onClick={() => { setShowDeviceManager(false); setEnrollmentCode(null); }} className="h-9 rounded-lg border border-border px-3 text-xs font-semibold">Fermer</button></div>
         </section>

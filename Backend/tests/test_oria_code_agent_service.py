@@ -72,6 +72,11 @@ class FakeAgentRepository:
         self.plan["device_id"] = None
 
 
+class FakeCreditRepository:
+    def get_wallet(self, user_id):
+        return type("Wallet", (), {"pack_id": "pro_pack", "is_pack_active": True})()
+
+
 class FakeProjectRepository:
     def get_project(self, owner, project):
         return {"id": project, "user_id": owner, "status": "active", "name": "Projet test"}
@@ -121,6 +126,9 @@ class FakeRuntimeService:
 
 
 def make_service(monkeypatch, model, repository=None, sync_repository=None):
+    monkeypatch.setenv("ORIA_OPENAI_ENABLED", "1")
+    monkeypatch.setenv("ORIA_OPENROUTER_ENABLED", "0")
+    monkeypatch.setenv("ORIA_CODE_AGENT_MODEL", "luna")
     monkeypatch.setattr(
         "app.services.oria_code_agent_service.TokenBillingService.estimate_reservation",
         lambda **kwargs: (200, 1.25),
@@ -140,6 +148,7 @@ def make_service(monkeypatch, model, repository=None, sync_repository=None):
         runtime_service=FakeRuntimeService(),
         project_service=FakeProjectService(),
         model_client_factory=lambda: model,
+        credit_repository=FakeCreditRepository(),
     )
 
 
