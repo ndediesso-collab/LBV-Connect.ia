@@ -8,9 +8,7 @@ import {
   Archive,
   ArrowLeft,
   Check,
-  ChevronDown,
   ChevronRight,
-  ChevronUp,
   Code2,
   Download,
   File,
@@ -873,7 +871,7 @@ export default function OriaCodePage() {
                 </div>
                 {showCodeOffers && <section id="oria-code-wallet-offers" className="absolute right-4 top-[calc(100%+8px)] z-50 w-[min(92vw,420px)] rounded-2xl border border-border bg-surface p-4 shadow-2xl">
                   <div className="flex items-start justify-between gap-3"><div><h3 className="text-xs font-semibold">Portefeuille Oria Code</h3><p className="mt-1 text-[10px] leading-4 text-muted">Recharge indépendante du portefeuille Chat Oria.</p></div><button type="button" onClick={() => setShowCodeOffers(false)} aria-label="Fermer les offres" className="grid size-7 place-items-center rounded-lg text-muted hover:bg-surface-secondary"><X size={14}/></button></div>
-                  {codeWalletOffers.length > 0 ? <div className="mt-3 space-y-2">{codeWalletOffers.map((offer) => <div key={offer.id} className="flex items-center justify-between gap-3 rounded-xl border border-border bg-background p-3"><div className="min-w-0"><p className="truncate text-xs font-semibold">{offer.label}</p><p className="mt-1 text-[10px] text-muted">{offer.credits.toLocaleString("fr-FR")} crédits Code · {offer.amount_xaf.toLocaleString("fr-FR")} FCFA</p></div><button type="button" onClick={() => void startCodeWalletCheckout(offer)} disabled={codeWalletCheckoutBusy} className="shrink-0 rounded-lg bg-accent px-3 py-2 text-[10px] font-semibold text-accent-foreground disabled:opacity-40">{codeWalletCheckoutBusy ? <Loader2 size={13} className="animate-spin"/> : "Recharger"}</button></div>)}</div> : <p className="mt-3 rounded-lg border border-dashed border-border px-3 py-3 text-[10px] leading-4 text-muted">Aucune offre Chariow Code n'est configurée pour le moment. Le portefeuille Chat ne sera jamais utilisé à la place.</p>}
+                  {codeWalletOffers.length > 0 ? <div className="mt-3 space-y-2">{codeWalletOffers.map((offer) => <div key={offer.id} className="flex items-center justify-between gap-3 rounded-xl border border-border bg-background p-3"><div className="min-w-0"><p className="truncate text-xs font-semibold">{offer.label}</p><p className="mt-1 text-[10px] text-muted">{offer.credits.toLocaleString("fr-FR")} crédits Code · {offer.amount_xaf.toLocaleString("fr-FR")} FCFA</p></div><button type="button" onClick={() => void startCodeWalletCheckout(offer)} disabled={codeWalletCheckoutBusy} className="shrink-0 rounded-lg bg-accent px-3 py-2 text-[10px] font-semibold text-accent-foreground disabled:opacity-40">{codeWalletCheckoutBusy ? <Loader2 size={13} className="animate-spin"/> : "Recharger"}</button></div>)}</div> : <p className="mt-3 rounded-lg border border-dashed border-border px-3 py-3 text-[10px] leading-4 text-muted">Aucune offre Chariow Code n&apos;est configurée pour le moment. Le portefeuille Chat ne sera jamais utilisé à la place.</p>}
                 </section>}
               </div>
 
@@ -904,10 +902,10 @@ export default function OriaCodePage() {
                     <div className="mx-auto w-full max-w-4xl">
                       <div className="mb-7 flex items-center gap-3">
                         <div className="grid size-10 shrink-0 place-items-center rounded-2xl bg-surface-tertiary"><Code2 size={19}/></div>
-                        <div className="min-w-0"><h2 className="text-sm font-semibold">Oria Code</h2><p className="mt-0.5 text-[11px] text-muted">Décris ce que tu veux construire. Oria coordonne l'agent et OpenCode sur ton ordinateur.</p></div>
+                        <div className="min-w-0"><h2 className="text-sm font-semibold">Oria Code</h2><p className="mt-0.5 text-[11px] text-muted">Décris ce que tu veux construire. Oria coordonne l&apos;agent et OpenCode sur ton ordinateur.</p></div>
                       </div>
                       {tasks.length === 0 ? <div className="grid min-h-[340px] place-items-center rounded-3xl border border-dashed border-border px-6 py-12 text-center">
-                        <div><div className="mx-auto grid size-14 place-items-center rounded-2xl bg-surface-tertiary"><Sparkles size={24}/></div><h3 className="mt-5 text-base font-semibold">Par quoi commence-t-on ?</h3><p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted">Décris ton idée, une fonctionnalité ou un problème à corriger. Tu pourras suivre chaque étape du travail dans le panneau d'activité.</p></div>
+                        <div><div className="mx-auto grid size-14 place-items-center rounded-2xl bg-surface-tertiary"><Sparkles size={24}/></div><h3 className="mt-5 text-base font-semibold">Par quoi commence-t-on ?</h3><p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted">Décris ton idée, une fonctionnalité ou un problème à corriger. Tu pourras suivre chaque étape du travail dans le panneau d&apos;activité.</p></div>
                       </div> : <div className="space-y-9">
                         {tasks.slice().reverse().map((task) => {
                           const active = ["queued", "running", "preparing", "verifying", "saving"].includes(task.status);
@@ -952,7 +950,7 @@ export default function OriaCodePage() {
                 {showActivityPanel && <aside aria-label="Progression de la mission" className="fixed inset-x-0 bottom-0 z-40 flex max-h-[58dvh] flex-col border-t border-border bg-surface shadow-2xl xl:relative xl:inset-auto xl:z-auto xl:h-full xl:max-h-none xl:w-[340px] xl:shrink-0 xl:border-l xl:border-t-0 xl:shadow-none">
                   <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-4">
                     <div className="flex min-w-0 items-center gap-2"><div className="grid size-8 shrink-0 place-items-center rounded-xl bg-surface-tertiary"><Activity size={15}/></div><div className="min-w-0"><h3 className="text-xs font-semibold">Progression en direct</h3><p className="mt-0.5 text-[9px] text-muted">Flux d'exécution du Runtime local</p></div></div>
-                    <button type="button" onClick={() => setShowActivityPanel(false)} aria-label="Fermer l'activité" className="grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface-secondary"><X size={15}/></button>
+                    <button type="button" onClick={() => setShowActivityPanel(false)} aria-label="Fermer l&apos;activité" className="grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface-secondary"><X size={15}/></button>
                   </div>
                   {focusedTask ? <div className="border-b border-border px-4 py-3">
                     <div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="text-[10px] font-semibold text-muted">MISSION SÉLECTIONNÉE</p><p className="mt-1 truncate text-xs font-medium">{focusedTask.prompt.slice(0, 90)}{focusedTask.prompt.length > 90 ? "…" : ""}</p></div><span className="shrink-0 rounded-full border border-border px-2 py-1 text-[9px] font-semibold text-muted">{statusLabel(focusedTask.status)}</span></div>
