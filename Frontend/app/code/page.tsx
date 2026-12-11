@@ -7,7 +7,9 @@ import {
   Archive,
   ArrowLeft,
   Check,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   Code2,
   Download,
   File,
@@ -26,6 +28,7 @@ import {
   Save,
   Search,
   TerminalSquare,
+  Wallet,
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -130,6 +133,15 @@ type EnrollmentCode = {
   expires_in: number;
 };
 
+const RUNTIME_ONLINE_WINDOW_MS = 90_000;
+
+function isRuntimeDeviceOnline(device: RuntimeDevice, now: number): boolean {
+  if (device.status !== "active" || !device.last_seen_at || !now) return false;
+  const lastSeen = new Date(device.last_seen_at).getTime();
+  const age = now - lastSeen;
+  return Number.isFinite(lastSeen) && age >= -30_000 && age <= RUNTIME_ONLINE_WINDOW_MS;
+}
+
 function formatBytes(value: number | null | undefined): string {
   if (!Number.isFinite(value) || !value || value < 0) return "—";
   if (value < 1024) return `${value} o`;
@@ -201,7 +213,10 @@ export default function OriaCodePage() {
   const [codeWallet, setCodeWallet] = useState<CodeWallet | null>(null);
   const [codeWalletOffers, setCodeWalletOffers] = useState<CodeWalletOffer[]>([]);
   const [codeWalletCheckoutBusy, setCodeWalletCheckoutBusy] = useState(false);
+  const [showCodeOffers, setShowCodeOffers] = useState(false);
   const [runtimeDevices, setRuntimeDevices] = useState<RuntimeDevice[]>([]);
+  const [runtimeDevicesLoaded, setRuntimeDevicesLoaded] = useState(false);
+  const [runtimeDeviceError, setRuntimeDeviceError] = useState<string | null>(null);
   const [showDeviceManager, setShowDeviceManager] = useState(false);
   const [enrollmentCode, setEnrollmentCode] = useState<EnrollmentCode | null>(null);
   const [deviceBusy, setDeviceBusy] = useState(false);
@@ -218,6 +233,11 @@ export default function OriaCodePage() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  const onlineRuntimeDeviceCount = useMemo(
+    () => runtimeDevices.filter((device) => isRuntimeDeviceOnline(device, currentTimestamp)).length,
+    [runtimeDevices, currentTimestamp],
+  );
 
   const authFetch = useCallback(async (path: string, init: RequestInit = {}) => {
     const { data: { session } } = await supabase.auth.getSession();
@@ -242,8 +262,17 @@ export default function OriaCodePage() {
   }, [authFetch]);
 
   const loadRuntimeDevices = useCallback(async () => {
-    const result = await api<{ devices: RuntimeDevice[] }>("/oria-code/runtime/devices");
-    setRuntimeDevices(Array.isArray(result.devices) ? result.devices : []);
+    try {
+      const result = await api<{ devices: RuntimeDevice[] }>("/oria-code/runtime/devices");
+      setRuntimeDevices(Array.isArray(result.devices) ? result.devices : []);
+      setRuntimeDeviceError(null);
+      setRuntimeDevicesLoaded(true);
+      return Array.isArray(result.devices) ? result.devices : [];
+    } catch (reason) {
+      setRuntimeDeviceError(reason instanceof Error ? reason.message : "Impossible de vérifier les appareils Runtime.");
+      setRuntimeDevicesLoaded(true);
+      throw reason;
+    }
   }, [api]);
 
   const loadProjects = useCallback(async (includeArchived = showArchived) => {
@@ -345,7 +374,7 @@ export default function OriaCodePage() {
 
   useEffect(() => {
     const initial = window.setTimeout(() => setCurrentTimestamp(Date.now()), 0);
-    const timer = window.setInterval(() => setCurrentTimestamp(Date.now()), 30_000);
+    const timer = window.setInterval(() => setCurrentTimestamp(Date.now()), 15_000);
     return () => {
       window.clearTimeout(initial);
       window.clearInterval(timer);
@@ -382,9 +411,7 @@ export default function OriaCodePage() {
     void api<{ offers: CodeWalletOffer[] }>("/oria-code/wallet/offers")
       .then((result) => { if (!cancelled) setCodeWalletOffers(Array.isArray(result.offers) ? result.offers : []); })
       .catch(() => { if (!cancelled) setCodeWalletOffers([]); });
-    void api<{ devices: RuntimeDevice[] }>("/oria-code/runtime/devices")
-      .then((result) => { if (!cancelled) setRuntimeDevices(Array.isArray(result.devices) ? result.devices : []); })
-      .catch(() => { if (!cancelled) setRuntimeDevices([]); });
+    void loadRuntimeDevices().catch(() => undefined);
     void api<{ projects: Project[] }>(`/oria-code/projects?include_archived=${showArchived ? "true" : "false"}`)
       .then((result) => {
         if (cancelled) return;
@@ -397,7 +424,15 @@ export default function OriaCodePage() {
         if (!cancelled) setLoading(false);
       });
     return () => { cancelled = true; };
-  }, [userId, showArchived, api]);
+  }, [userId, showArchived, api, loadRuntimeDevices]);
+
+  useEffect(() => {
+    if (!userId) return;
+    const timer = window.setInterval(() => {
+      void loadRuntimeDevices().catch(() => undefined);
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [userId, loadRuntimeDevices]);
 
   useEffect(() => {
     if (!showDeviceManager || !userId) return;
@@ -726,9 +761,9 @@ export default function OriaCodePage() {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <button type="button" onClick={() => setShowDeviceManager(true)} className="inline-flex h-9 items-center gap-2 rounded-xl border border-border bg-surface px-3 text-xs font-medium hover:bg-surface-secondary"><Monitor size={14} /><span className="hidden sm:inline">Mes PC</span><span className="rounded-full bg-surface-tertiary px-1.5 py-0.5 text-[9px] tabular-nums">{runtimeDevices.filter((item) => item.status === "active").length}</span></button>
+          <button type="button" onClick={() => setShowDeviceManager(true)} title={runtimeDeviceError || `${onlineRuntimeDeviceCount} PC connecté(s) récemment`} className="inline-flex h-9 items-center gap-2 rounded-xl border border-border bg-surface px-3 text-xs font-medium hover:bg-surface-secondary"><Monitor size={14} /><span className="hidden sm:inline">Mes PC</span><span className={`rounded-full px-1.5 py-0.5 text-[9px] tabular-nums ${runtimeDeviceError ? "bg-amber-500/10 text-amber-600" : onlineRuntimeDeviceCount > 0 ? "bg-emerald-500/10 text-emerald-600" : "bg-surface-tertiary text-muted"}`}>{runtimeDeviceError ? "!" : runtimeDevicesLoaded ? onlineRuntimeDeviceCount : "…"}</span></button>
           <span className="hidden rounded-full border border-border px-2.5 py-1 text-[10px] font-medium text-muted sm:inline-flex">Bêta</span>
-          <button type="button" onClick={() => void loadProjects(showArchived).catch((reason) => setError(reason.message))} disabled={loading || working} className="inline-flex h-9 items-center gap-2 rounded-xl border border-border bg-surface px-3 text-xs font-medium hover:bg-surface-secondary disabled:opacity-50"><RefreshCw size={14} className={loading ? "animate-spin" : ""} /> <span className="hidden sm:inline">Actualiser</span></button>
+          <button type="button" onClick={() => { void loadProjects(showArchived).catch((reason) => setError(reason.message)); void loadRuntimeDevices().catch(() => undefined); }} disabled={loading || working} className="inline-flex h-9 items-center gap-2 rounded-xl border border-border bg-surface px-3 text-xs font-medium hover:bg-surface-secondary disabled:opacity-50"><RefreshCw size={14} className={loading ? "animate-spin" : ""} /> <span className="hidden sm:inline">Actualiser</span></button>
         </div>
       </header>
 
@@ -817,10 +852,10 @@ export default function OriaCodePage() {
                 {versions.length === 0 ? <div className="rounded-2xl border border-dashed border-border p-8 text-center"><History size={22} className="mx-auto text-muted" /><p className="mt-3 text-sm font-medium">Aucune version sauvegardée</p><p className="mt-1 text-xs text-muted">Aucune ancienne archive ZIP. Les checkpoints Runtime sont enregistrés automatiquement dans Supabase.</p></div> : <div className="space-y-3">{versions.map((version) => <article key={version.id} className="rounded-2xl border border-border bg-surface p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div className="flex min-w-0 items-start gap-3"><div className="grid size-9 shrink-0 place-items-center rounded-xl bg-surface-tertiary"><History size={16} /></div><div className="min-w-0"><p className="text-sm font-semibold">Version {version.version_no} <span className="ml-1 rounded-full border border-border px-2 py-0.5 text-[9px] font-medium text-muted">{reasonLabel(version.reason)}</span></p><p className="mt-1 text-[11px] text-muted">{formatDate(version.created_at)} · {formatBytes(version.archive_size)}</p>{version.comment && <p className="mt-2 text-xs text-muted-strong">{version.comment}</p>}<p className="mt-2 max-w-2xl truncate font-mono text-[9px] text-muted" title={version.sha256}>SHA-256 · {version.sha256}</p></div></div><div className="flex shrink-0 items-center gap-2"><button type="button" onClick={() => void downloadProjectZip(version.id)} disabled={working} className="grid size-9 place-items-center rounded-lg border border-border text-muted hover:bg-surface-secondary disabled:opacity-40" title="Télécharger cette version"><Download size={14} /></button></div></div></article>)}</div>}
               </div>}
 
-              {activeTab === "tasks" && <div className="mx-auto w-full max-w-4xl flex-1 overflow-y-auto px-4 py-5 sm:px-6"><div className="mb-5 flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-sm font-semibold">Agent de développement Oria</h2><p className="mt-1 max-w-2xl text-xs leading-5 text-muted">Oria transmet ta demande à l&apos;agent approprié et à OpenCode sur ton PC. Les modifications, commandes et étapes de travail remontent ici en temps réel ; les crédits suivent les appels IA réellement consommés.</p></div><div className="rounded-xl border border-border bg-surface px-3 py-2"><p className="text-[9px] uppercase tracking-wide text-muted">Portefeuille Code</p><p className="mt-1 text-sm font-semibold tabular-nums">{(codeWallet?.balance_credits ?? 0).toLocaleString("fr-FR")} crédits</p><p className="text-[9px] text-muted">Séparé du Chat Oria</p></div></div>
-                <section className="mb-4 rounded-xl border border-border bg-surface p-4"><div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="text-xs font-semibold">Recharger le portefeuille Code</h3><p className="mt-1 text-[10px] leading-4 text-muted">Paiement Chariow indépendant du portefeuille Chat. Première offre à partir de 2 000 FCFA ; la quantité de crédits dépend du catalogue configuré.</p></div><span className="rounded-full border border-border px-2 py-1 text-[9px] text-muted">XAF</span></div>
+              {activeTab === "tasks" && <div className="mx-auto w-full max-w-4xl flex-1 overflow-y-auto px-4 py-5 sm:px-6"><div className="mb-5 flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-sm font-semibold">Agent de développement Oria</h2><p className="mt-1 max-w-2xl text-xs leading-5 text-muted">Oria transmet ta demande à l&apos;agent approprié et à OpenCode sur ton PC. Les modifications, commandes et étapes de travail remontent ici en temps réel ; les crédits suivent les appels IA réellement consommés.</p></div><div className="flex flex-wrap items-center justify-end gap-2"><div className="rounded-xl border border-border bg-surface px-3 py-2"><p className="text-[9px] uppercase tracking-wide text-muted">Portefeuille Code</p><p className="mt-1 text-sm font-semibold tabular-nums">{(codeWallet?.balance_credits ?? 0).toLocaleString("fr-FR")} crédits</p><p className="text-[9px] text-muted">Séparé du Chat Oria</p></div><button type="button" onClick={() => setShowCodeOffers((visible) => !visible)} aria-expanded={showCodeOffers} aria-controls="oria-code-wallet-offers" className={`inline-flex h-10 items-center gap-2 rounded-xl border px-3 text-xs font-semibold shadow-sm transition-colors ${showCodeOffers ? "border-foreground bg-foreground text-background" : "border-border bg-background hover:bg-surface-secondary"}`}><Wallet size={14} /><span>Offres</span><span className="rounded-full bg-surface-tertiary px-1.5 py-0.5 text-[9px] tabular-nums text-foreground">{codeWalletOffers.length}</span>{showCodeOffers ? <ChevronUp size={14} /> : <ChevronDown size={14} />}</button></div></div>
+                {showCodeOffers && <section id="oria-code-wallet-offers" className="mb-4 rounded-2xl border border-border bg-surface p-4 shadow-sm"><div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="text-xs font-semibold">Recharger le portefeuille Code</h3><p className="mt-1 text-[10px] leading-4 text-muted">Paiement Chariow indépendant du portefeuille Chat. Première offre à partir de 2 000 FCFA ; la quantité de crédits dépend du catalogue configuré.</p></div><span className="rounded-full border border-border px-2 py-1 text-[9px] text-muted">XAF</span></div>
                   {codeWalletOffers.length > 0 ? <div className="mt-3 grid gap-2 sm:grid-cols-2">{codeWalletOffers.map((offer) => <div key={offer.id} className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background p-3"><div className="min-w-0"><p className="truncate text-xs font-semibold">{offer.label}</p><p className="mt-1 text-[10px] text-muted">{offer.credits.toLocaleString("fr-FR")} crédits Code</p><p className="mt-1 text-xs font-semibold tabular-nums">{offer.amount_xaf.toLocaleString("fr-FR")} FCFA</p></div><button type="button" onClick={() => void startCodeWalletCheckout(offer)} disabled={codeWalletCheckoutBusy} className="shrink-0 rounded-lg bg-accent px-3 py-2 text-[10px] font-semibold text-accent-foreground disabled:opacity-40">{codeWalletCheckoutBusy ? <Loader2 size={13} className="animate-spin" /> : "Recharger"}</button></div>)}</div> : <p className="mt-3 rounded-lg border border-dashed border-border px-3 py-2 text-[10px] leading-4 text-muted">Aucune offre Chariow Code n&apos;est configurée sur le serveur pour le moment. Le portefeuille Chat ne sera jamais utilisé à la place.</p>}
-                </section>
+                </section>}
                 <form onSubmit={createTask} className="rounded-2xl border border-border bg-surface p-4"><label htmlFor="oria-code-task" className="text-xs font-semibold">Que souhaites-tu construire ou modifier ?</label><textarea id="oria-code-task" value={taskPrompt} onChange={(event) => setTaskPrompt(event.target.value)} maxLength={8000} rows={4} disabled={working || activeProject.status === "archived"} placeholder="Ex. : Ajoute une page de connexion responsive et vérifie les validations…" className="mt-3 w-full resize-y rounded-xl border border-border bg-background p-3 text-sm leading-6 outline-none focus:border-muted-strong disabled:opacity-50" /><div className="mt-3 flex flex-wrap items-center justify-between gap-2"><p className="text-[10px] text-muted">{taskPrompt.length}/8 000 caractères · Les crédits sont facturés selon la consommation réelle des appels IA OpenAI ou OpenRouter.</p><button type="submit" disabled={!taskPrompt.trim() || working || activeProject.status === "archived"} className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-foreground disabled:opacity-40">{working ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />} Lancer la mission</button></div></form>
                 {tasks.length === 0 ? <div className="mt-5 rounded-2xl border border-dashed border-border p-7 text-center"><TerminalSquare size={22} className="mx-auto text-muted" /><p className="mt-3 text-sm font-medium">Aucune mission</p><p className="mt-1 text-xs text-muted">Les missions confiées aux agents Oria apparaîtront ici.</p></div> : <div className="mt-5 space-y-3">{tasks.map((task) => <article key={task.id} className="rounded-xl border border-border bg-surface p-4"><div className="flex items-start justify-between gap-3"><p className="min-w-0 flex-1 whitespace-pre-wrap text-xs leading-5">{task.prompt}</p><span className="shrink-0 rounded-full border border-border px-2 py-1 text-[9px] font-semibold text-muted">{statusLabel(task.status)}</span></div><p className="mt-3 text-[10px] text-muted">{formatDate(task.created_at)} · ID {task.id.slice(0, 8)}</p>{task.result_summary && <p className="mt-2 whitespace-pre-wrap text-xs leading-5 text-muted">{task.result_summary}</p>}{["queued", "running", "preparing", "verifying", "saving"].includes(task.status) && <div className="mt-3 flex justify-end"><button type="button" onClick={() => void cancelCodeTask(task)} disabled={working} className="inline-flex h-8 items-center gap-2 rounded-lg border border-border px-3 text-[10px] font-semibold text-muted disabled:opacity-40"><X size={12}/> Interrompre</button></div>}</article>)}</div>}
                 {taskEvents.length > 0 && <section className="mt-5 rounded-xl border border-border bg-surface p-4"><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold">Activité OpenCode</h3><span className="text-[9px] text-muted">Événements du Runtime local</span></div><ol className="mt-3 space-y-3">{taskEvents.slice(-30).map((event) => { const payload = event.payload || {}; const message = typeof payload.message === "string" ? payload.message : event.event_type; const stage = typeof payload.stage === "string" ? payload.stage : event.event_type; const file = typeof payload.file === "string" ? payload.file : ""; const tool = typeof payload.tool === "string" ? payload.tool : ""; return <li key={event.event_id} className="border-l-2 border-border pl-3"><p className="text-[10px] font-medium">{message}</p><p className="mt-0.5 text-[9px] text-muted">{stage} · {formatDate(event.created_at)}</p>{file && <p className="mt-1 truncate text-[9px] text-muted">{file}</p>}{tool && <p className="mt-1 text-[9px] text-muted">Outil : {tool}</p>}</li>; })}</ol></section>}
@@ -833,7 +868,7 @@ export default function OriaCodePage() {
       {showDeviceManager && <div role="dialog" aria-modal="true" aria-labelledby="oria-code-devices-title" className="fixed inset-0 z-[60] grid place-items-center bg-black/60 p-4">
         <section className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border bg-surface p-5 shadow-2xl">
           <div className="flex items-start justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-muted">ORIA CODE / RUNTIME</p><h2 id="oria-code-devices-title" className="mt-1 text-lg font-semibold">Mes ordinateurs</h2><p className="mt-1 text-xs leading-5 text-muted">Associe tes PC Windows. Le Runtime établit une connexion sortante sécurisée vers Oria.</p></div><button type="button" onClick={() => { setShowDeviceManager(false); setEnrollmentCode(null); }} aria-label="Fermer" className="grid size-8 place-items-center rounded-lg text-muted hover:bg-surface-secondary"><X size={16} /></button></div>
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-3"><p className="text-xs font-semibold">Appareils associés ({runtimeDevices.length})</p><button type="button" onClick={() => void createRuntimeEnrollment()} disabled={deviceBusy} className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-foreground disabled:opacity-40"><Plus size={14} /> Générer le code temporaire (quand PowerShell le demande)</button></div>
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3"><p className="text-xs font-semibold">Appareils associés ({runtimeDevices.length}) · {onlineRuntimeDeviceCount} connecté(s)</p><button type="button" onClick={() => void createRuntimeEnrollment()} disabled={deviceBusy} className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-foreground disabled:opacity-40"><Plus size={14} /> Générer le code temporaire (quand PowerShell le demande)</button></div>
           <div className="mt-3 rounded-xl border border-border bg-surface-secondary p-3">
             <p className="text-xs font-semibold">Installer Oria Runtime sur cet ordinateur</p>
             <p className="mt-2 text-[10px] leading-5 text-muted">L&apos;installation se fait une seule fois. OpenCode est inclus et sera démarré discrètement par Oria. OpenCode est inclus ; aucun Python, Node.js, npm, pip, WinGet, MSIX ou droit administrateur n&apos;est requis sur ce PC.</p>
@@ -871,7 +906,7 @@ export default function OriaCodePage() {
               <p className="mt-2 text-[10px] leading-4 text-muted">Colle ce code dans l&apos;invite PowerShell déjà ouverte qui attend la saisie masquée, puis appuie sur Entrée. Ne le colle pas dans la commande d&apos;installation.</p>
             </div>
           )}
-          <div className="mt-4 space-y-2">{runtimeDevices.length === 0 ? <div className="rounded-xl border border-dashed border-border p-6 text-center"><Monitor size={22} className="mx-auto text-muted"/><p className="mt-2 text-xs font-medium">Aucun PC associé</p><p className="mt-1 text-[10px] text-muted">Génère un code pour associer ton premier Runtime Windows.</p></div> : runtimeDevices.map((device) => { const seen = device.last_seen_at ? new Date(device.last_seen_at).getTime() : 0; const online = device.status === "active" && seen > 0 && currentTimestamp > 0 && currentTimestamp - seen <= 90000; return <article key={device.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border p-3"><div className="flex min-w-0 items-center gap-3"><div className="grid size-9 shrink-0 place-items-center rounded-lg bg-surface-secondary"><Monitor size={16}/></div><div className="min-w-0"><p className="truncate text-xs font-semibold">{device.device_name}</p><p className="mt-1 text-[10px] text-muted">Windows · Runtime {device.runtime_version} · {online ? "Connecté" : device.status === "active" ? "Hors ligne" : "Révoqué"}</p><p className="mt-1 text-[9px] text-muted">Dernier contact : {formatDate(device.last_seen_at)}</p></div></div>{device.status === "active" && <button type="button" onClick={() => void revokeRuntimeDevice(device)} disabled={deviceBusy} className="h-8 rounded-lg border border-border px-3 text-[10px] font-semibold text-muted hover:bg-surface-secondary disabled:opacity-40">Révoquer</button>}</article>; })}</div>
+          <div className="mt-4 space-y-2">{runtimeDevices.length === 0 ? <div className="rounded-xl border border-dashed border-border p-6 text-center"><Monitor size={22} className="mx-auto text-muted"/><p className="mt-2 text-xs font-medium">{runtimeDeviceError ? "État des appareils indisponible" : runtimeDevicesLoaded ? "Aucun PC associé à ce compte" : "Recherche des appareils…"}</p><p className="mt-1 text-[10px] text-muted">{runtimeDeviceError || (runtimeDevicesLoaded ? "Génère un code temporaire pour associer un nouveau Runtime Windows." : "Oria interroge le registre sécurisé des appareils.")}</p>{runtimeDeviceError && <button type="button" onClick={() => void loadRuntimeDevices().catch(() => undefined)} className="mt-3 inline-flex h-8 items-center gap-2 rounded-lg border border-border px-3 text-[10px] font-semibold hover:bg-surface-secondary"><RefreshCw size={12}/> Réessayer</button>}</div> : runtimeDevices.map((device) => { const online = isRuntimeDeviceOnline(device, currentTimestamp); return <article key={device.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border p-3"><div className="flex min-w-0 items-center gap-3"><div className="grid size-9 shrink-0 place-items-center rounded-lg bg-surface-secondary"><Monitor size={16}/></div><div className="min-w-0"><p className="truncate text-xs font-semibold">{device.device_name}</p><p className="mt-1 text-[10px] text-muted">Windows · Runtime {device.runtime_version} · {online ? "Connecté" : device.status === "active" ? "Hors ligne" : "Révoqué"}</p><p className="mt-1 text-[9px] text-muted">Dernier contact : {formatDate(device.last_seen_at)}</p></div></div>{device.status === "active" && <button type="button" onClick={() => void revokeRuntimeDevice(device)} disabled={deviceBusy} className="h-8 rounded-lg border border-border px-3 text-[10px] font-semibold text-muted hover:bg-surface-secondary disabled:opacity-40">Révoquer</button>}</article>; })}</div>
           <div className="mt-5 flex justify-end"><button type="button" onClick={() => { setShowDeviceManager(false); setEnrollmentCode(null); }} className="h-9 rounded-lg border border-border px-3 text-xs font-semibold">Fermer</button></div>
         </section>
       </div>}
