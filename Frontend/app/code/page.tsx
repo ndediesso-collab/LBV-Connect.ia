@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
+  Activity,
   AlertCircle,
   Archive,
   ArrowLeft,
@@ -27,11 +28,13 @@ import {
   RefreshCw,
   Save,
   Search,
+  Send,
   TerminalSquare,
   Wallet,
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { OriaRichMessage } from "@/components/oria-chat/OriaRichMessage";
 
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ||
@@ -210,6 +213,8 @@ export default function OriaCodePage() {
   const [versions, setVersions] = useState<CodeVersion[]>([]);
   const [tasks, setTasks] = useState<CodeTask[]>([]);
   const [taskEvents, setTaskEvents] = useState<TaskEvent[]>([]);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [showActivityPanel, setShowActivityPanel] = useState(true);
   const [codeWallet, setCodeWallet] = useState<CodeWallet | null>(null);
   const [codeWalletOffers, setCodeWalletOffers] = useState<CodeWalletOffer[]>([]);
   const [codeWalletCheckoutBusy, setCodeWalletCheckoutBusy] = useState(false);
@@ -221,7 +226,7 @@ export default function OriaCodePage() {
   const [enrollmentCode, setEnrollmentCode] = useState<EnrollmentCode | null>(null);
   const [deviceBusy, setDeviceBusy] = useState(false);
   const [currentTimestamp, setCurrentTimestamp] = useState(0);
-  const [activeTab, setActiveTab] = useState<TabKey>("files");
+  const [activeTab, setActiveTab] = useState<TabKey>("tasks");
   const [loading, setLoading] = useState(true);
   const [fileLoading, setFileLoading] = useState(false);
   const [working, setWorking] = useState(false);
@@ -329,7 +334,9 @@ export default function OriaCodePage() {
     setTaskEvents([]);
     setCloudCheckpoint(null);
     setDirectory("");
-    setActiveTab("files");
+    setActiveTab("tasks");
+    setSelectedTaskId(null);
+    setShowActivityPanel(true);
     setError(null);
     setNotice(null);
     setLoading(true);
@@ -348,7 +355,11 @@ export default function OriaCodePage() {
       const activeOrLatest = tasksResult.value.find((task) =>
         ["queued", "running", "preparing", "verifying", "saving"].includes(task.status)
       ) || tasksResult.value[0];
+      setSelectedTaskId(activeOrLatest.id);
       void loadTaskEvents(project.id, activeOrLatest.id).catch(() => undefined);
+    } else if (tasksResult.status === "fulfilled") {
+      setSelectedTaskId(null);
+      setTaskEvents([]);
     }
     setLoading(false);
   }, [loadFiles, loadTaskEvents, loadTasks, loadVersions]);
@@ -361,10 +372,12 @@ export default function OriaCodePage() {
     const timer = window.setInterval(() => {
       if (activeTab === "tasks") {
         void loadTasks(projectId).then((nextTasks) => {
-          const activeOrLatest = nextTasks.find((task) =>
+          const focused = nextTasks.find((task) => task.id === selectedTaskId);
+          const activeOrLatest = focused || nextTasks.find((task) =>
             ["queued", "running", "preparing", "verifying", "saving"].includes(task.status)
           ) || nextTasks[0];
           if (activeOrLatest) {
+            if (!selectedTaskId) setSelectedTaskId(activeOrLatest.id);
             void loadTaskEvents(projectId, activeOrLatest.id).catch(() => undefined);
           } else {
             setTaskEvents([]);
@@ -372,9 +385,9 @@ export default function OriaCodePage() {
         }).catch(() => undefined);
       }
       if (activeTab === "files") void loadFiles(projectId, directory).catch(() => undefined);
-    }, 2500);
+    }, 1500);
     return () => window.clearInterval(timer);
-  }, [activeProjectId, activeTab, directory, loadFiles, loadTaskEvents, loadTasks]);
+  }, [activeProjectId, activeTab, directory, selectedTaskId, loadFiles, loadTaskEvents, loadTasks]);
 
   useEffect(() => {
     const initial = window.setTimeout(() => setCurrentTimestamp(Date.now()), 0);
@@ -599,6 +612,9 @@ export default function OriaCodePage() {
     try {
       const result = await api<{ task: CodeTask; device: { device_name?: string } }>(`/oria-code/projects/${encodeURIComponent(activeProject.id)}/checkpoint`, { method: "POST" });
       await loadTasks(activeProject.id);
+      setSelectedTaskId(result.task.id);
+      await loadTaskEvents(activeProject.id, result.task.id).catch(() => undefined);
+      setShowActivityPanel(true);
       setNotice(`Demande de checkpoint transmise à ${result.device?.device_name || "ton PC"}. La sauvegarde sera confirmée après synchronisation cloud.`);
       setActiveTab("tasks");
     } catch (reason) {
@@ -669,7 +685,10 @@ export default function OriaCodePage() {
       });
       setTaskPrompt("");
       setTaskEvents([]);
+      setSelectedTaskId(result.task.id);
       await loadTasks(activeProject.id);
+      await loadTaskEvents(activeProject.id, result.task.id).catch(() => undefined);
+      setShowActivityPanel(true);
       setActiveTab("tasks");
       const agent = result.agent?.name ? ` · ${result.agent.name}` : "";
       const model = result.model?.name ? ` · ${result.model.name}` : "";
@@ -736,6 +755,12 @@ export default function OriaCodePage() {
     if (!normalized) return projects;
     return projects.filter((project) => `${project.name} ${project.description || ""}`.toLocaleLowerCase("fr").includes(normalized));
   }, [projects, search]);
+
+  const focusedTask = tasks.find((task) => task.id === selectedTaskId)
+    || tasks.find((task) => ["queued", "running", "preparing", "verifying", "saving"].includes(task.status))
+    || tasks[0]
+    || null;
+  const focusedTaskIsActive = Boolean(focusedTask && ["queued", "running", "preparing", "verifying", "saving"].includes(focusedTask.status));
 
   const parentDirectory = directory.includes("/") ? directory.slice(0, directory.lastIndexOf("/")) : "";
   const currentDirectoryName = directory ? directory.split("/").filter(Boolean).at(-1) : "Racine du projet";
@@ -832,11 +857,23 @@ export default function OriaCodePage() {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2 sm:px-6">
-                <div className="flex items-center gap-1 overflow-x-auto">
-                  {([ ["files", "Fichiers", FileCode2], ["versions", "Archives", History], ["tasks", "Demandes", TerminalSquare] ] as const).map(([key, label, Icon]) => <button key={key} type="button" onClick={() => setActiveTab(key)} className={`inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition ${activeTab === key ? "bg-surface-tertiary text-foreground" : "text-muted hover:bg-surface-secondary hover:text-foreground"}`}><Icon size={14} />{label}{key === "versions" ? <span className="text-[10px] text-muted">{versions.length}</span> : key === "tasks" ? <span className="text-[10px] text-muted">{tasks.length}</span> : null}</button>)}
+              <div className="relative flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2.5 sm:px-6">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="inline-flex h-9 items-center gap-2 rounded-xl bg-surface-tertiary px-3 text-xs font-semibold text-foreground"><TerminalSquare size={14}/> Demandes <span className="rounded-full bg-background/70 px-1.5 py-0.5 text-[9px] tabular-nums">{tasks.length}</span></span>
+                  <span className="hidden items-center gap-1.5 text-[10px] text-muted sm:inline-flex">{cloudCheckpoint ? <><span className="size-1.5 rounded-full bg-emerald-500" />Checkpoint v{cloudCheckpoint.version_no}</> : <><span className="size-1.5 rounded-full bg-amber-500" />Aucun checkpoint</>}</span>
                 </div>
-                <div className="flex items-center gap-2 text-[10px] text-muted">{cloudCheckpoint ? <><span className="size-1.5 rounded-full bg-emerald-500" />Checkpoint cloud v{cloudCheckpoint.version_no} · {formatDate(cloudCheckpoint.created_at)}</> : <><span className="size-1.5 rounded-full bg-amber-500" />Aucun checkpoint confirmé</>}</div>
+                <div className="flex flex-wrap items-center justify-end gap-1.5">
+                  <button type="button" onClick={() => setActiveTab("files")} className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition ${activeTab === "files" ? "border-foreground/20 bg-surface-tertiary text-foreground" : "border-border bg-surface text-muted hover:text-foreground"}`}><FileCode2 size={13}/> Fichiers <span className="text-[9px] tabular-nums">{files.length}</span></button>
+                  <button type="button" onClick={() => setActiveTab("versions")} className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition ${activeTab === "versions" ? "border-foreground/20 bg-surface-tertiary text-foreground" : "border-border bg-surface text-muted hover:text-foreground"}`}><History size={13}/> Archives <span className="text-[9px] tabular-nums">{versions.length}</span></button>
+                  <div className="hidden h-7 w-px bg-border sm:block"/>
+                  <div className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-surface px-2.5"><Wallet size={13} className="text-muted"/><span className="text-[11px] font-semibold tabular-nums">{(codeWallet?.balance_credits ?? 0).toLocaleString("fr-FR")}</span><span className="text-[9px] text-muted">crédits</span></div>
+                  <button type="button" onClick={() => setShowCodeOffers((visible) => !visible)} aria-expanded={showCodeOffers} aria-controls="oria-code-wallet-offers" className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold transition ${showCodeOffers ? "border-foreground bg-foreground text-background" : "border-border bg-surface hover:bg-surface-secondary"}`}><Plus size={13}/> Offres <span className="rounded-full bg-surface-tertiary px-1.5 py-0.5 text-[9px] tabular-nums text-foreground">{codeWalletOffers.length}</span></button>
+                  <button type="button" onClick={() => setShowActivityPanel((value) => !value)} aria-expanded={showActivityPanel} className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold transition ${showActivityPanel ? "border-foreground/20 bg-surface-tertiary text-foreground" : "border-border bg-surface text-muted hover:text-foreground"}`}><Activity size={13}/> Activité</button>
+                </div>
+                {showCodeOffers && <section id="oria-code-wallet-offers" className="absolute right-4 top-[calc(100%+8px)] z-50 w-[min(92vw,420px)] rounded-2xl border border-border bg-surface p-4 shadow-2xl">
+                  <div className="flex items-start justify-between gap-3"><div><h3 className="text-xs font-semibold">Portefeuille Oria Code</h3><p className="mt-1 text-[10px] leading-4 text-muted">Recharge indépendante du portefeuille Chat Oria.</p></div><button type="button" onClick={() => setShowCodeOffers(false)} aria-label="Fermer les offres" className="grid size-7 place-items-center rounded-lg text-muted hover:bg-surface-secondary"><X size={14}/></button></div>
+                  {codeWalletOffers.length > 0 ? <div className="mt-3 space-y-2">{codeWalletOffers.map((offer) => <div key={offer.id} className="flex items-center justify-between gap-3 rounded-xl border border-border bg-background p-3"><div className="min-w-0"><p className="truncate text-xs font-semibold">{offer.label}</p><p className="mt-1 text-[10px] text-muted">{offer.credits.toLocaleString("fr-FR")} crédits Code · {offer.amount_xaf.toLocaleString("fr-FR")} FCFA</p></div><button type="button" onClick={() => void startCodeWalletCheckout(offer)} disabled={codeWalletCheckoutBusy} className="shrink-0 rounded-lg bg-accent px-3 py-2 text-[10px] font-semibold text-accent-foreground disabled:opacity-40">{codeWalletCheckoutBusy ? <Loader2 size={13} className="animate-spin"/> : "Recharger"}</button></div>)}</div> : <p className="mt-3 rounded-lg border border-dashed border-border px-3 py-3 text-[10px] leading-4 text-muted">Aucune offre Chariow Code n'est configurée pour le moment. Le portefeuille Chat ne sera jamais utilisé à la place.</p>}
+                </section>}
               </div>
 
               {activeTab === "files" && <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
@@ -860,13 +897,87 @@ export default function OriaCodePage() {
                 {versions.length === 0 ? <div className="rounded-2xl border border-dashed border-border p-8 text-center"><History size={22} className="mx-auto text-muted" /><p className="mt-3 text-sm font-medium">Aucune version sauvegardée</p><p className="mt-1 text-xs text-muted">Aucune ancienne archive ZIP. Les checkpoints Runtime sont enregistrés automatiquement dans Supabase.</p></div> : <div className="space-y-3">{versions.map((version) => <article key={version.id} className="rounded-2xl border border-border bg-surface p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div className="flex min-w-0 items-start gap-3"><div className="grid size-9 shrink-0 place-items-center rounded-xl bg-surface-tertiary"><History size={16} /></div><div className="min-w-0"><p className="text-sm font-semibold">Version {version.version_no} <span className="ml-1 rounded-full border border-border px-2 py-0.5 text-[9px] font-medium text-muted">{reasonLabel(version.reason)}</span></p><p className="mt-1 text-[11px] text-muted">{formatDate(version.created_at)} · {formatBytes(version.archive_size)}</p>{version.comment && <p className="mt-2 text-xs text-muted-strong">{version.comment}</p>}<p className="mt-2 max-w-2xl truncate font-mono text-[9px] text-muted" title={version.sha256}>SHA-256 · {version.sha256}</p></div></div><div className="flex shrink-0 items-center gap-2"><button type="button" onClick={() => void downloadProjectZip(version.id)} disabled={working} className="grid size-9 place-items-center rounded-lg border border-border text-muted hover:bg-surface-secondary disabled:opacity-40" title="Télécharger cette version"><Download size={14} /></button></div></div></article>)}</div>}
               </div>}
 
-              {activeTab === "tasks" && <div className="mx-auto w-full max-w-4xl flex-1 overflow-y-auto px-4 py-5 sm:px-6"><div className="mb-5 flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-sm font-semibold">Agent de développement Oria</h2><p className="mt-1 max-w-2xl text-xs leading-5 text-muted">Oria transmet ta demande à l&apos;agent approprié et à OpenCode sur ton PC. Les modifications, commandes et étapes de travail remontent ici en temps réel ; les crédits suivent les appels IA réellement consommés.</p></div><div className="flex flex-wrap items-center justify-end gap-2"><div className="rounded-xl border border-border bg-surface px-3 py-2"><p className="text-[9px] uppercase tracking-wide text-muted">Portefeuille Code</p><p className="mt-1 text-sm font-semibold tabular-nums">{(codeWallet?.balance_credits ?? 0).toLocaleString("fr-FR")} crédits</p><p className="text-[9px] text-muted">Séparé du Chat Oria</p></div><button type="button" onClick={() => setShowCodeOffers((visible) => !visible)} aria-expanded={showCodeOffers} aria-controls="oria-code-wallet-offers" className={`inline-flex h-10 items-center gap-2 rounded-xl border px-3 text-xs font-semibold shadow-sm transition-colors ${showCodeOffers ? "border-foreground bg-foreground text-background" : "border-border bg-background hover:bg-surface-secondary"}`}><Wallet size={14} /><span>Offres</span><span className="rounded-full bg-surface-tertiary px-1.5 py-0.5 text-[9px] tabular-nums text-foreground">{codeWalletOffers.length}</span>{showCodeOffers ? <ChevronUp size={14} /> : <ChevronDown size={14} />}</button></div></div>
-                {showCodeOffers && <section id="oria-code-wallet-offers" className="mb-4 rounded-2xl border border-border bg-surface p-4 shadow-sm"><div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="text-xs font-semibold">Recharger le portefeuille Code</h3><p className="mt-1 text-[10px] leading-4 text-muted">Paiement Chariow indépendant du portefeuille Chat. Première offre à partir de 2 000 FCFA ; la quantité de crédits dépend du catalogue configuré.</p></div><span className="rounded-full border border-border px-2 py-1 text-[9px] text-muted">XAF</span></div>
-                  {codeWalletOffers.length > 0 ? <div className="mt-3 grid gap-2 sm:grid-cols-2">{codeWalletOffers.map((offer) => <div key={offer.id} className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background p-3"><div className="min-w-0"><p className="truncate text-xs font-semibold">{offer.label}</p><p className="mt-1 text-[10px] text-muted">{offer.credits.toLocaleString("fr-FR")} crédits Code</p><p className="mt-1 text-xs font-semibold tabular-nums">{offer.amount_xaf.toLocaleString("fr-FR")} FCFA</p></div><button type="button" onClick={() => void startCodeWalletCheckout(offer)} disabled={codeWalletCheckoutBusy} className="shrink-0 rounded-lg bg-accent px-3 py-2 text-[10px] font-semibold text-accent-foreground disabled:opacity-40">{codeWalletCheckoutBusy ? <Loader2 size={13} className="animate-spin" /> : "Recharger"}</button></div>)}</div> : <p className="mt-3 rounded-lg border border-dashed border-border px-3 py-2 text-[10px] leading-4 text-muted">Aucune offre Chariow Code n&apos;est configurée sur le serveur pour le moment. Le portefeuille Chat ne sera jamais utilisé à la place.</p>}
-                </section>}
-                <form onSubmit={createTask} className="rounded-2xl border border-border bg-surface p-4"><label htmlFor="oria-code-task" className="text-xs font-semibold">Que souhaites-tu construire ou modifier ?</label><textarea id="oria-code-task" value={taskPrompt} onChange={(event) => setTaskPrompt(event.target.value)} maxLength={8000} rows={4} disabled={working || activeProject.status === "archived"} placeholder="Ex. : Ajoute une page de connexion responsive et vérifie les validations…" className="mt-3 w-full resize-y rounded-xl border border-border bg-background p-3 text-sm leading-6 outline-none focus:border-muted-strong disabled:opacity-50" /><div className="mt-3 flex flex-wrap items-center justify-between gap-2"><p className="text-[10px] text-muted">{taskPrompt.length}/8 000 caractères · Les crédits sont facturés selon la consommation réelle des appels IA OpenAI ou OpenRouter.</p><button type="submit" disabled={!taskPrompt.trim() || working || activeProject.status === "archived"} className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-foreground disabled:opacity-40">{working ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />} Lancer la mission</button></div></form>
-                {tasks.length === 0 ? <div className="mt-5 rounded-2xl border border-dashed border-border p-7 text-center"><TerminalSquare size={22} className="mx-auto text-muted" /><p className="mt-3 text-sm font-medium">Aucune mission</p><p className="mt-1 text-xs text-muted">Les missions confiées aux agents Oria apparaîtront ici.</p></div> : <div className="mt-5 space-y-3">{tasks.map((task) => <article key={task.id} className="rounded-xl border border-border bg-surface p-4"><div className="flex items-start justify-between gap-3"><p className="min-w-0 flex-1 whitespace-pre-wrap text-xs leading-5">{task.prompt}</p><span className="shrink-0 rounded-full border border-border px-2 py-1 text-[9px] font-semibold text-muted">{statusLabel(task.status)}</span></div><p className="mt-3 text-[10px] text-muted">{formatDate(task.created_at)} · ID {task.id.slice(0, 8)}</p>{task.result_summary && <p className="mt-2 whitespace-pre-wrap text-xs leading-5 text-muted">{task.result_summary}</p>}{["queued", "running", "preparing", "verifying", "saving"].includes(task.status) && <div className="mt-3 flex justify-end"><button type="button" onClick={() => void cancelCodeTask(task)} disabled={working} className="inline-flex h-8 items-center gap-2 rounded-lg border border-border px-3 text-[10px] font-semibold text-muted disabled:opacity-40"><X size={12}/> Interrompre</button></div>}</article>)}</div>}
-                {taskEvents.length > 0 && <section className="mt-5 rounded-xl border border-border bg-surface p-4"><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold">Activité OpenCode</h3><span className="text-[9px] text-muted">Événements du Runtime local</span></div><ol className="mt-3 space-y-3">{taskEvents.slice(-30).map((event) => { const payload = event.payload || {}; const message = typeof payload.message === "string" ? payload.message : event.event_type; const stage = typeof payload.stage === "string" ? payload.stage : event.event_type; const file = typeof payload.file === "string" ? payload.file : ""; const tool = typeof payload.tool === "string" ? payload.tool : ""; return <li key={event.event_id} className="border-l-2 border-border pl-3"><p className="text-[10px] font-medium">{message}</p><p className="mt-0.5 text-[9px] text-muted">{stage} · {formatDate(event.created_at)}</p>{file && <p className="mt-1 truncate text-[9px] text-muted">{file}</p>}{tool && <p className="mt-1 text-[9px] text-muted">Outil : {tool}</p>}</li>; })}</ol></section>}
+              {activeTab === "tasks" && <div className="flex min-h-0 flex-1">
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+                    <div className="mx-auto w-full max-w-4xl">
+                      <div className="mb-7 flex items-center gap-3">
+                        <div className="grid size-10 shrink-0 place-items-center rounded-2xl bg-surface-tertiary"><Code2 size={19}/></div>
+                        <div className="min-w-0"><h2 className="text-sm font-semibold">Oria Code</h2><p className="mt-0.5 text-[11px] text-muted">Décris ce que tu veux construire. Oria coordonne l'agent et OpenCode sur ton ordinateur.</p></div>
+                      </div>
+                      {tasks.length === 0 ? <div className="grid min-h-[340px] place-items-center rounded-3xl border border-dashed border-border px-6 py-12 text-center">
+                        <div><div className="mx-auto grid size-14 place-items-center rounded-2xl bg-surface-tertiary"><Sparkles size={24}/></div><h3 className="mt-5 text-base font-semibold">Par quoi commence-t-on ?</h3><p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted">Décris ton idée, une fonctionnalité ou un problème à corriger. Tu pourras suivre chaque étape du travail dans le panneau d'activité.</p></div>
+                      </div> : <div className="space-y-9">
+                        {tasks.slice().reverse().map((task) => {
+                          const active = ["queued", "running", "preparing", "verifying", "saving"].includes(task.status);
+                          const selected = focusedTask?.id === task.id;
+                          return <article key={task.id} className="space-y-4">
+                            <div className="flex justify-end">
+                              <div className="max-w-[92%] rounded-3xl rounded-br-md border border-border bg-surface-secondary px-4 py-3.5 sm:max-w-[86%]">
+                                <div className="mb-2 flex items-center justify-end gap-2 text-[10px] text-muted"><span>Vous</span><span>·</span><span>{formatDate(task.created_at)}</span></div>
+                                <div className="text-sm leading-6"><OriaRichMessage content={task.prompt} language="fr"/></div>
+                              </div>
+                            </div>
+                            <div className="flex items-start gap-3">
+                              <div className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl border border-border bg-surface"><Code2 size={16}/></div>
+                              <div className="min-w-0 flex-1">
+                                <div className="mb-2 flex flex-wrap items-center gap-2"><span className="text-xs font-semibold">Oria Code</span><span className="text-[10px] text-muted">· {statusLabel(task.status)}</span>{selected && <span className="inline-flex items-center gap-1 text-[10px] text-muted"><span className={`size-1.5 rounded-full ${active ? "animate-pulse bg-emerald-500" : "bg-muted"}`}/>{active ? "Mission suivie" : "Mission sélectionnée"}</span>}</div>
+                                <div className="rounded-2xl border border-border bg-surface px-4 py-4 text-sm leading-6">
+                                  {task.result_summary ? <OriaRichMessage content={task.result_summary} language="fr"/> : active ? <div className="flex items-center gap-2 text-sm text-muted"><Loader2 size={15} className="animate-spin"/> Oria prépare et exécute ta demande…</div> : <p className="text-sm text-muted">Aucun compte rendu disponible pour cette mission.</p>}
+                                </div>
+                                <div className="mt-2 flex flex-wrap items-center gap-2">
+                                  <button type="button" onClick={() => { setSelectedTaskId(task.id); setShowActivityPanel(true); void loadTaskEvents(activeProject.id, task.id).catch(() => undefined); }} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border px-2.5 text-[10px] font-semibold text-muted hover:bg-surface-secondary hover:text-foreground"><Activity size={12}/>{selected ? "Activité affichée" : "Voir la progression"}</button>
+                                  {active && <button type="button" onClick={() => void cancelCodeTask(task)} disabled={working} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border px-2.5 text-[10px] font-semibold text-muted hover:bg-surface-secondary disabled:opacity-40"><X size={12}/> Interrompre</button>}
+                                  <span className="ml-auto text-[9px] text-muted">ID {task.id.slice(0, 8)}</span>
+                                </div>
+                              </div>
+                            </div>
+                          </article>;
+                        })}
+                      </div>}
+                    </div>
+                  </div>
+                  <form onSubmit={createTask} className="shrink-0 border-t border-border bg-background/95 px-4 py-4 backdrop-blur sm:px-6">
+                    <div className="mx-auto w-full max-w-4xl rounded-3xl border border-border bg-surface p-3 shadow-sm transition focus-within:border-muted-strong">
+                      <label htmlFor="oria-code-task" className="sr-only">Écris à Oria Code</label>
+                      <textarea id="oria-code-task" value={taskPrompt} onChange={(event) => setTaskPrompt(event.target.value)} onKeyDown={(event) => { if (event.nativeEvent.isComposing) return; if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (taskPrompt.trim() && !working && activeProject.status !== "archived") event.currentTarget.form?.requestSubmit(); } }} rows={4} disabled={working || activeProject.status === "archived"} placeholder="Écris à Oria Code… Décris une fonctionnalité, partage du contexte ou précise le résultat attendu." className="max-h-[260px] min-h-[112px] w-full resize-y border-0 bg-transparent px-2 py-2 text-[16px] leading-6 outline-none placeholder:text-muted/80 focus:ring-0 disabled:opacity-50"/>
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+                        <p className="text-[10px] text-muted">Entrée pour envoyer · Maj + Entrée pour une nouvelle ligne · Les réponses prennent en charge le Markdown.</p>
+                        <button type="submit" disabled={!taskPrompt.trim() || working || activeProject.status === "archived"} className="inline-flex h-10 items-center gap-2 rounded-xl bg-accent px-4 text-xs font-semibold text-accent-foreground transition hover:opacity-90 disabled:opacity-40">{working ? <Loader2 size={15} className="animate-spin"/> : <Send size={15}/>} Envoyer</button>
+                      </div>
+                    </div>
+                  </form>
+                </div>
+                {showActivityPanel && <aside aria-label="Progression de la mission" className="fixed inset-x-0 bottom-0 z-40 flex max-h-[58dvh] flex-col border-t border-border bg-surface shadow-2xl xl:relative xl:inset-auto xl:z-auto xl:h-full xl:max-h-none xl:w-[340px] xl:shrink-0 xl:border-l xl:border-t-0 xl:shadow-none">
+                  <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-4">
+                    <div className="flex min-w-0 items-center gap-2"><div className="grid size-8 shrink-0 place-items-center rounded-xl bg-surface-tertiary"><Activity size={15}/></div><div className="min-w-0"><h3 className="text-xs font-semibold">Progression en direct</h3><p className="mt-0.5 text-[9px] text-muted">Flux d'exécution du Runtime local</p></div></div>
+                    <button type="button" onClick={() => setShowActivityPanel(false)} aria-label="Fermer l'activité" className="grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface-secondary"><X size={15}/></button>
+                  </div>
+                  {focusedTask ? <div className="border-b border-border px-4 py-3">
+                    <div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="text-[10px] font-semibold text-muted">MISSION SÉLECTIONNÉE</p><p className="mt-1 truncate text-xs font-medium">{focusedTask.prompt.slice(0, 90)}{focusedTask.prompt.length > 90 ? "…" : ""}</p></div><span className="shrink-0 rounded-full border border-border px-2 py-1 text-[9px] font-semibold text-muted">{statusLabel(focusedTask.status)}</span></div>
+                    <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-surface-tertiary"><div className={`h-full rounded-full transition-all ${focusedTask.status === "completed" ? "w-full bg-emerald-500" : ["failed", "cancelled", "interrupted", "action_required", "insufficient_credits"].includes(focusedTask.status) ? "w-full bg-red-500" : "w-2/5 animate-pulse bg-foreground/70"}`}/></div>
+                    <p className="mt-2 text-[9px] text-muted">{taskEvents.length} événement(s) reçu(s) · Actualisation automatique</p>
+                  </div> : <div className="border-b border-border px-4 py-3 text-[11px] text-muted">En attente de ta première mission.</div>}
+                  <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4" aria-live="polite" aria-relevant="additions text">
+                    {taskEvents.length > 0 ? <ol className="space-y-4">{taskEvents.slice(-40).map((event) => {
+                      const payload = event.payload || {};
+                      const message = typeof payload.message === "string" ? payload.message : event.event_type;
+                      const stage = typeof payload.stage === "string" ? payload.stage : event.event_type;
+                      const file = typeof payload.file === "string" ? payload.file : "";
+                      const tool = typeof payload.tool === "string" ? payload.tool : "";
+                      const command = typeof payload.command === "string" ? payload.command : "";
+                      return <li key={event.event_id} className="relative border-l border-border pl-4">
+                        <span className="absolute -left-[5px] top-1 size-2 rounded-full bg-foreground/70"/>
+                        <p className="text-[11px] font-medium leading-5">{message}</p>
+                        <p className="mt-1 text-[9px] text-muted">{stage} · {formatDate(event.created_at)}</p>
+                        {file && <p className="mt-1 break-all font-mono text-[9px] text-muted">{file}</p>}
+                        {tool && <p className="mt-1 text-[9px] text-muted">Outil · {tool}</p>}
+                        {command && <pre className="mt-2 overflow-x-auto rounded-lg bg-surface-secondary p-2 text-[9px] leading-4">{command}</pre>}
+                      </li>;
+                    })}</ol> : <div className="grid min-h-[180px] place-items-center text-center"><div><Activity size={22} className="mx-auto text-muted"/><p className="mt-3 text-xs font-medium">{focusedTaskIsActive ? "Connexion au flux d'activité…" : "Aucune activité à afficher"}</p><p className="mx-auto mt-1 max-w-[230px] text-[10px] leading-4 text-muted">{focusedTaskIsActive ? "Les événements OpenCode apparaîtront ici au fil de l'exécution." : "Sélectionne une mission pour consulter son historique d'exécution."}</p></div></div>}
+                  </div>
+                  {focusedTaskIsActive && <div className="border-t border-border px-4 py-3"><div className="flex items-center gap-2 text-[10px] text-muted"><span className="size-1.5 animate-pulse rounded-full bg-emerald-500"/>Runtime actif · événements synchronisés en continu</div><button type="button" onClick={() => focusedTask && void cancelCodeTask(focusedTask)} disabled={working} className="mt-3 inline-flex h-8 items-center gap-1.5 rounded-lg border border-border px-2.5 text-[10px] font-semibold text-muted hover:bg-surface-secondary disabled:opacity-40"><X size={12}/> Interrompre la mission</button></div>}
+                </aside>}
               </div>}
             </div>
           )}
