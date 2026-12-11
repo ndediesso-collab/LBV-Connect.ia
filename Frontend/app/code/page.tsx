@@ -23,7 +23,6 @@ import {
   PanelLeftOpen,
   Plus,
   RefreshCw,
-  RotateCcw,
   Save,
   Search,
   TerminalSquare,
@@ -206,6 +205,7 @@ export default function OriaCodePage() {
   const [showDeviceManager, setShowDeviceManager] = useState(false);
   const [enrollmentCode, setEnrollmentCode] = useState<EnrollmentCode | null>(null);
   const [deviceBusy, setDeviceBusy] = useState(false);
+  const [currentTimestamp, setCurrentTimestamp] = useState(0);
   const [activeTab, setActiveTab] = useState<TabKey>("files");
   const [loading, setLoading] = useState(true);
   const [fileLoading, setFileLoading] = useState(false);
@@ -320,9 +320,11 @@ export default function OriaCodePage() {
     setLoading(false);
   }, [loadFiles, loadTaskEvents, loadTasks, loadVersions]);
 
+  const activeProjectId = activeProject?.id;
+
   useEffect(() => {
-    if (!activeProject) return;
-    const projectId = activeProject.id;
+    if (!activeProjectId) return;
+    const projectId = activeProjectId;
     const timer = window.setInterval(() => {
       if (activeTab === "tasks") {
         void loadTasks(projectId).then((nextTasks) => {
@@ -339,7 +341,16 @@ export default function OriaCodePage() {
       if (activeTab === "files") void loadFiles(projectId, directory).catch(() => undefined);
     }, 2500);
     return () => window.clearInterval(timer);
-  }, [activeProject?.id, activeTab, directory, loadFiles, loadTaskEvents, loadTasks]);
+  }, [activeProjectId, activeTab, directory, loadFiles, loadTaskEvents, loadTasks]);
+
+  useEffect(() => {
+    const initial = window.setTimeout(() => setCurrentTimestamp(Date.now()), 0);
+    const timer = window.setInterval(() => setCurrentTimestamp(Date.now()), 30_000);
+    return () => {
+      window.clearTimeout(initial);
+      window.clearInterval(timer);
+    };
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -806,9 +817,9 @@ export default function OriaCodePage() {
                 {versions.length === 0 ? <div className="rounded-2xl border border-dashed border-border p-8 text-center"><History size={22} className="mx-auto text-muted" /><p className="mt-3 text-sm font-medium">Aucune version sauvegardée</p><p className="mt-1 text-xs text-muted">Aucune ancienne archive ZIP. Les checkpoints Runtime sont enregistrés automatiquement dans Supabase.</p></div> : <div className="space-y-3">{versions.map((version) => <article key={version.id} className="rounded-2xl border border-border bg-surface p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div className="flex min-w-0 items-start gap-3"><div className="grid size-9 shrink-0 place-items-center rounded-xl bg-surface-tertiary"><History size={16} /></div><div className="min-w-0"><p className="text-sm font-semibold">Version {version.version_no} <span className="ml-1 rounded-full border border-border px-2 py-0.5 text-[9px] font-medium text-muted">{reasonLabel(version.reason)}</span></p><p className="mt-1 text-[11px] text-muted">{formatDate(version.created_at)} · {formatBytes(version.archive_size)}</p>{version.comment && <p className="mt-2 text-xs text-muted-strong">{version.comment}</p>}<p className="mt-2 max-w-2xl truncate font-mono text-[9px] text-muted" title={version.sha256}>SHA-256 · {version.sha256}</p></div></div><div className="flex shrink-0 items-center gap-2"><button type="button" onClick={() => void downloadProjectZip(version.id)} disabled={working} className="grid size-9 place-items-center rounded-lg border border-border text-muted hover:bg-surface-secondary disabled:opacity-40" title="Télécharger cette version"><Download size={14} /></button></div></div></article>)}</div>}
               </div>}
 
-              {activeTab === "tasks" && <div className="mx-auto w-full max-w-4xl flex-1 overflow-y-auto px-4 py-5 sm:px-6"><div className="mb-5 flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-sm font-semibold">Agent de développement Oria</h2><p className="mt-1 max-w-2xl text-xs leading-5 text-muted">Oria analyse le dernier checkpoint cloud, prépare un plan facturé sur le portefeuille Code, puis attend ta validation avant toute écriture sur ton PC.</p></div><div className="rounded-xl border border-border bg-surface px-3 py-2"><p className="text-[9px] uppercase tracking-wide text-muted">Portefeuille Code</p><p className="mt-1 text-sm font-semibold tabular-nums">{(codeWallet?.balance_credits ?? 0).toLocaleString("fr-FR")} crédits</p><p className="text-[9px] text-muted">Séparé du Chat Oria</p></div></div>
+              {activeTab === "tasks" && <div className="mx-auto w-full max-w-4xl flex-1 overflow-y-auto px-4 py-5 sm:px-6"><div className="mb-5 flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-sm font-semibold">Agent de développement Oria</h2><p className="mt-1 max-w-2xl text-xs leading-5 text-muted">Oria transmet ta demande à l&apos;agent approprié et à OpenCode sur ton PC. Les modifications, commandes et étapes de travail remontent ici en temps réel ; les crédits suivent les appels IA réellement consommés.</p></div><div className="rounded-xl border border-border bg-surface px-3 py-2"><p className="text-[9px] uppercase tracking-wide text-muted">Portefeuille Code</p><p className="mt-1 text-sm font-semibold tabular-nums">{(codeWallet?.balance_credits ?? 0).toLocaleString("fr-FR")} crédits</p><p className="text-[9px] text-muted">Séparé du Chat Oria</p></div></div>
                 <section className="mb-4 rounded-xl border border-border bg-surface p-4"><div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="text-xs font-semibold">Recharger le portefeuille Code</h3><p className="mt-1 text-[10px] leading-4 text-muted">Paiement Chariow indépendant du portefeuille Chat. Première offre à partir de 2 000 FCFA ; la quantité de crédits dépend du catalogue configuré.</p></div><span className="rounded-full border border-border px-2 py-1 text-[9px] text-muted">XAF</span></div>
-                  {codeWalletOffers.length > 0 ? <div className="mt-3 grid gap-2 sm:grid-cols-2">{codeWalletOffers.map((offer) => <div key={offer.id} className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background p-3"><div className="min-w-0"><p className="truncate text-xs font-semibold">{offer.label}</p><p className="mt-1 text-[10px] text-muted">{offer.credits.toLocaleString("fr-FR")} crédits Code</p><p className="mt-1 text-xs font-semibold tabular-nums">{offer.amount_xaf.toLocaleString("fr-FR")} FCFA</p></div><button type="button" onClick={() => void startCodeWalletCheckout(offer)} disabled={codeWalletCheckoutBusy} className="shrink-0 rounded-lg bg-accent px-3 py-2 text-[10px] font-semibold text-accent-foreground disabled:opacity-40">{codeWalletCheckoutBusy ? <Loader2 size={13} className="animate-spin" /> : "Recharger"}</button></div>)}</div> : <p className="mt-3 rounded-lg border border-dashed border-border px-3 py-2 text-[10px] leading-4 text-muted">Aucune offre Chariow Code n'est configurée sur le serveur pour le moment. Le portefeuille Chat ne sera jamais utilisé à la place.</p>}
+                  {codeWalletOffers.length > 0 ? <div className="mt-3 grid gap-2 sm:grid-cols-2">{codeWalletOffers.map((offer) => <div key={offer.id} className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background p-3"><div className="min-w-0"><p className="truncate text-xs font-semibold">{offer.label}</p><p className="mt-1 text-[10px] text-muted">{offer.credits.toLocaleString("fr-FR")} crédits Code</p><p className="mt-1 text-xs font-semibold tabular-nums">{offer.amount_xaf.toLocaleString("fr-FR")} FCFA</p></div><button type="button" onClick={() => void startCodeWalletCheckout(offer)} disabled={codeWalletCheckoutBusy} className="shrink-0 rounded-lg bg-accent px-3 py-2 text-[10px] font-semibold text-accent-foreground disabled:opacity-40">{codeWalletCheckoutBusy ? <Loader2 size={13} className="animate-spin" /> : "Recharger"}</button></div>)}</div> : <p className="mt-3 rounded-lg border border-dashed border-border px-3 py-2 text-[10px] leading-4 text-muted">Aucune offre Chariow Code n&apos;est configurée sur le serveur pour le moment. Le portefeuille Chat ne sera jamais utilisé à la place.</p>}
                 </section>
                 <form onSubmit={createTask} className="rounded-2xl border border-border bg-surface p-4"><label htmlFor="oria-code-task" className="text-xs font-semibold">Que souhaites-tu construire ou modifier ?</label><textarea id="oria-code-task" value={taskPrompt} onChange={(event) => setTaskPrompt(event.target.value)} maxLength={8000} rows={4} disabled={working || activeProject.status === "archived"} placeholder="Ex. : Ajoute une page de connexion responsive et vérifie les validations…" className="mt-3 w-full resize-y rounded-xl border border-border bg-background p-3 text-sm leading-6 outline-none focus:border-muted-strong disabled:opacity-50" /><div className="mt-3 flex flex-wrap items-center justify-between gap-2"><p className="text-[10px] text-muted">{taskPrompt.length}/8 000 caractères · Les crédits sont facturés selon la consommation réelle des appels IA OpenAI ou OpenRouter.</p><button type="submit" disabled={!taskPrompt.trim() || working || activeProject.status === "archived"} className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-foreground disabled:opacity-40">{working ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />} Lancer la mission</button></div></form>
                 {tasks.length === 0 ? <div className="mt-5 rounded-2xl border border-dashed border-border p-7 text-center"><TerminalSquare size={22} className="mx-auto text-muted" /><p className="mt-3 text-sm font-medium">Aucune mission</p><p className="mt-1 text-xs text-muted">Les missions confiées aux agents Oria apparaîtront ici.</p></div> : <div className="mt-5 space-y-3">{tasks.map((task) => <article key={task.id} className="rounded-xl border border-border bg-surface p-4"><div className="flex items-start justify-between gap-3"><p className="min-w-0 flex-1 whitespace-pre-wrap text-xs leading-5">{task.prompt}</p><span className="shrink-0 rounded-full border border-border px-2 py-1 text-[9px] font-semibold text-muted">{statusLabel(task.status)}</span></div><p className="mt-3 text-[10px] text-muted">{formatDate(task.created_at)} · ID {task.id.slice(0, 8)}</p>{task.result_summary && <p className="mt-2 whitespace-pre-wrap text-xs leading-5 text-muted">{task.result_summary}</p>}{["queued", "running", "preparing", "verifying", "saving"].includes(task.status) && <div className="mt-3 flex justify-end"><button type="button" onClick={() => void cancelCodeTask(task)} disabled={working} className="inline-flex h-8 items-center gap-2 rounded-lg border border-border px-3 text-[10px] font-semibold text-muted disabled:opacity-40"><X size={12}/> Interrompre</button></div>}</article>)}</div>}
@@ -825,42 +836,42 @@ export default function OriaCodePage() {
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3"><p className="text-xs font-semibold">Appareils associés ({runtimeDevices.length})</p><button type="button" onClick={() => void createRuntimeEnrollment()} disabled={deviceBusy} className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-foreground disabled:opacity-40"><Plus size={14} /> Générer le code temporaire (quand PowerShell le demande)</button></div>
           <div className="mt-3 rounded-xl border border-border bg-surface-secondary p-3">
             <p className="text-xs font-semibold">Installer Oria Runtime sur cet ordinateur</p>
-            <p className="mt-2 text-[10px] leading-5 text-muted">L'installation se fait une seule fois. OpenCode est inclus et sera démarré discrètement par Oria. OpenCode est inclus ; aucun Python, Node.js, npm, pip, WinGet, MSIX ou droit administrateur n'est requis sur ce PC.</p>
+            <p className="mt-2 text-[10px] leading-5 text-muted">L&apos;installation se fait une seule fois. OpenCode est inclus et sera démarré discrètement par Oria. OpenCode est inclus ; aucun Python, Node.js, npm, pip, WinGet, MSIX ou droit administrateur n&apos;est requis sur ce PC.</p>
             <div className="mt-3 rounded-lg border border-border bg-background p-3">
               <p className="text-[11px] font-semibold">Étape 1 — Copier la commande</p>
               <button type="button" onClick={() => void copyRuntimeInstallCommand()} className="mt-2 inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-foreground hover:opacity-90">
-                <Monitor size={13} /> Copier la commande d'installation
+                <Monitor size={13} /> Copier la commande d&apos;installation
               </button>
-              <p className="mt-2 text-[10px] leading-5 text-muted">La commande utilise le site Oria actuellement ouvert pour télécharger l'installateur officiel.</p>
+              <p className="mt-2 text-[10px] leading-5 text-muted">La commande utilise le site Oria actuellement ouvert pour télécharger l&apos;installateur officiel.</p>
             </div>
             <div className="mt-2 rounded-lg border border-border bg-background p-3">
               <p className="text-[11px] font-semibold">Étape 2 — Ouvrir Windows PowerShell</p>
-              <p className="mt-1 text-[10px] leading-5 text-muted">Sur Windows, ouvre le menu Démarrer, tape « Windows PowerShell », puis ouvre l'application normalement. Ne choisis pas « Exécuter en tant qu'administrateur ». N'utilise ni CMD ni PowerShell ISE.</p>
+              <p className="mt-1 text-[10px] leading-5 text-muted">Sur Windows, ouvre le menu Démarrer, tape « Windows PowerShell », puis ouvre l&apos;application normalement. Ne choisis pas « Exécuter en tant qu&apos;administrateur ». N&apos;utilise ni CMD ni PowerShell ISE.</p>
             </div>
             <div className="mt-2 rounded-lg border border-border bg-background p-3">
-              <p className="text-[11px] font-semibold">Étape 3 — Lancer l'installation</p>
-              <p className="mt-1 text-[10px] leading-5 text-muted">Dans la fenêtre PowerShell, à l'invite qui ressemble à <code>PS C:\Users\...&gt;</code>, colle la commande avec Ctrl+V, puis appuie sur Entrée. Tu n'as pas besoin de changer de dossier. Garde la fenêtre ouverte pendant le téléchargement et les vérifications.</p>
+              <p className="text-[11px] font-semibold">Étape 3 — Lancer l&apos;installation</p>
+              <p className="mt-1 text-[10px] leading-5 text-muted">Dans la fenêtre PowerShell, à l&apos;invite qui ressemble à <code>PS C:\Users\...&gt;</code>, colle la commande avec Ctrl+V, puis appuie sur Entrée. Tu n&apos;as pas besoin de changer de dossier. Garde la fenêtre ouverte pendant le téléchargement et les vérifications.</p>
             </div>
             <div className="mt-2 rounded-lg border border-border bg-background p-3">
               <p className="text-[11px] font-semibold">Étape 4 — Générer le code au bon moment</p>
               <p className="mt-1 text-[10px] leading-5 text-muted">Attends que PowerShell affiche « Association sécurisée » puis demande le code temporaire. Reviens ici et clique alors sur le bouton de génération situé en haut de cette fenêtre. Cela évite que le code expire pendant le téléchargement.</p>
-              <p className="mt-1 text-[10px] leading-5 text-muted">Quand le code est affiché, copie-le avec le bouton ci-dessous. Reviens dans PowerShell, clique dans la fenêtre, colle avec Ctrl+V et appuie sur Entrée. Les caractères ne s'affichent pas : c'est normal, la saisie est masquée. Le code n'est pas une commande et ne doit pas être ajouté à la première ligne.</p>
+              <p className="mt-1 text-[10px] leading-5 text-muted">Quand le code est affiché, copie-le avec le bouton ci-dessous. Reviens dans PowerShell, clique dans la fenêtre, colle avec Ctrl+V et appuie sur Entrée. Les caractères ne s&apos;affichent pas : c&apos;est normal, la saisie est masquée. Le code n&apos;est pas une commande et ne doit pas être ajouté à la première ligne.</p>
               <p className="mt-2 text-[10px] leading-5 text-muted">Utilise le bouton « Générer le code temporaire (quand PowerShell le demande) » situé en haut de cette fenêtre.</p>
             </div>
-            <p className="mt-2 text-[10px] leading-4 text-muted">Compatible Windows 11 x64 et Windows 10 sous ESU/LTSC. Windows ARM64 n'est pas encore pris en charge. ne désactive jamais les protections du PC (SmartScreen ou Defender). Un avertissement Windows peut apparaître sur un exécutable non signé.</p>
+            <p className="mt-2 text-[10px] leading-4 text-muted">Compatible Windows 11 x64 et Windows 10 sous ESU/LTSC. Windows ARM64 n&apos;est pas encore pris en charge. ne désactive jamais les protections du PC (SmartScreen ou Defender). Un avertissement Windows peut apparaître sur un exécutable non signé.</p>
           </div>
           {enrollmentCode && (
             <div className="mt-3 rounded-xl border border-border bg-surface-secondary p-3">
               <p className="text-xs font-semibold">Code temporaire — à coller dans PowerShell maintenant</p>
               <code className="mt-2 block break-all rounded-lg border border-border bg-background p-3 text-xs">{enrollmentCode.enrollment_token}</code>
-              <p className="mt-2 text-[10px] text-muted">Valable {Math.max(1, Math.ceil(enrollmentCode.expires_in / 60))} minute(s), jusqu'au {formatDate(enrollmentCode.expires_at)}. Utilise-le immédiatement et uniquement sur ce PC.</p>
+              <p className="mt-2 text-[10px] text-muted">Valable {Math.max(1, Math.ceil(enrollmentCode.expires_in / 60))} minute(s), jusqu&apos;au {formatDate(enrollmentCode.expires_at)}. Utilise-le immédiatement et uniquement sur ce PC.</p>
               <button type="button" onClick={() => void copyRuntimeEnrollmentToken()} className="mt-3 inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-background px-3 text-xs font-semibold hover:bg-surface">
                 <Copy size={13} /> Copier le code temporaire
               </button>
-              <p className="mt-2 text-[10px] leading-4 text-muted">Colle ce code dans l'invite PowerShell déjà ouverte qui attend la saisie masquée, puis appuie sur Entrée. Ne le colle pas dans la commande d'installation.</p>
+              <p className="mt-2 text-[10px] leading-4 text-muted">Colle ce code dans l&apos;invite PowerShell déjà ouverte qui attend la saisie masquée, puis appuie sur Entrée. Ne le colle pas dans la commande d&apos;installation.</p>
             </div>
           )}
-          <div className="mt-4 space-y-2">{runtimeDevices.length === 0 ? <div className="rounded-xl border border-dashed border-border p-6 text-center"><Monitor size={22} className="mx-auto text-muted"/><p className="mt-2 text-xs font-medium">Aucun PC associé</p><p className="mt-1 text-[10px] text-muted">Génère un code pour associer ton premier Runtime Windows.</p></div> : runtimeDevices.map((device) => { const seen = device.last_seen_at ? new Date(device.last_seen_at).getTime() : 0; const online = device.status === "active" && seen > 0 && Date.now() - seen <= 90000; return <article key={device.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border p-3"><div className="flex min-w-0 items-center gap-3"><div className="grid size-9 shrink-0 place-items-center rounded-lg bg-surface-secondary"><Monitor size={16}/></div><div className="min-w-0"><p className="truncate text-xs font-semibold">{device.device_name}</p><p className="mt-1 text-[10px] text-muted">Windows · Runtime {device.runtime_version} · {online ? "Connecté" : device.status === "active" ? "Hors ligne" : "Révoqué"}</p><p className="mt-1 text-[9px] text-muted">Dernier contact : {formatDate(device.last_seen_at)}</p></div></div>{device.status === "active" && <button type="button" onClick={() => void revokeRuntimeDevice(device)} disabled={deviceBusy} className="h-8 rounded-lg border border-border px-3 text-[10px] font-semibold text-muted hover:bg-surface-secondary disabled:opacity-40">Révoquer</button>}</article>; })}</div>
+          <div className="mt-4 space-y-2">{runtimeDevices.length === 0 ? <div className="rounded-xl border border-dashed border-border p-6 text-center"><Monitor size={22} className="mx-auto text-muted"/><p className="mt-2 text-xs font-medium">Aucun PC associé</p><p className="mt-1 text-[10px] text-muted">Génère un code pour associer ton premier Runtime Windows.</p></div> : runtimeDevices.map((device) => { const seen = device.last_seen_at ? new Date(device.last_seen_at).getTime() : 0; const online = device.status === "active" && seen > 0 && currentTimestamp > 0 && currentTimestamp - seen <= 90000; return <article key={device.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border p-3"><div className="flex min-w-0 items-center gap-3"><div className="grid size-9 shrink-0 place-items-center rounded-lg bg-surface-secondary"><Monitor size={16}/></div><div className="min-w-0"><p className="truncate text-xs font-semibold">{device.device_name}</p><p className="mt-1 text-[10px] text-muted">Windows · Runtime {device.runtime_version} · {online ? "Connecté" : device.status === "active" ? "Hors ligne" : "Révoqué"}</p><p className="mt-1 text-[9px] text-muted">Dernier contact : {formatDate(device.last_seen_at)}</p></div></div>{device.status === "active" && <button type="button" onClick={() => void revokeRuntimeDevice(device)} disabled={deviceBusy} className="h-8 rounded-lg border border-border px-3 text-[10px] font-semibold text-muted hover:bg-surface-secondary disabled:opacity-40">Révoquer</button>}</article>; })}</div>
           <div className="mt-5 flex justify-end"><button type="button" onClick={() => { setShowDeviceManager(false); setEnrollmentCode(null); }} className="h-9 rounded-lg border border-border px-3 text-xs font-semibold">Fermer</button></div>
         </section>
       </div>}
