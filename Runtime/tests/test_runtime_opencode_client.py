@@ -7,6 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from oria_runtime.app import decode_opencode_log_item
 from oria_runtime.opencode_client import OpenCodeClient, OpenCodeInterrupted
 from oria_runtime.state import RuntimeState
 
@@ -34,7 +35,8 @@ def test_configure_workspace_registers_oria_provider_and_model(tmp_path: Path):
     assert config["theme"] == "dark"
     assert "local" in config["providers"]
     assert config["providers"]["oria"]["settings"]["baseURL"] == "http://127.0.0.1:4097/v1"
-    assert config["providers"]["oria"]["settings"]["apiKey"] == "{env:ORIA_CODE_GATEWAY_API_KEY}"
+    assert config["providers"]["oria"]["env"] == ["ORIA_CODE_GATEWAY_API_KEY"]
+    assert "apiKey" not in config["providers"]["oria"]["settings"]
     assert config["providers"]["oria"]["models"]["agent"]["modelID"] == "oria-agent"
     assert config["model"] == "oria/agent"
     assert config["default_agent"] == agent_id
@@ -178,7 +180,7 @@ def test_interrupt_uses_resume_false(tmp_path: Path):
 
     def handler(request: httpx.Request) -> httpx.Response:
         captured.append(request)
-        return httpx.Response(200, json={"interrupted": True})
+        return httpx.Response(200, json={"data": {"interrupted": True}})
 
     client = OpenCodeClient(
         "http://127.0.0.1:4096", "password",
@@ -190,3 +192,42 @@ def test_interrupt_uses_resume_false(tmp_path: Path):
         assert captured[0].url.params.get("resume") == "false"
     finally:
         client.close()
+
+
+def test_decode_opencode_durable_log_item_from_json_string():
+    inner = {
+        "id": "evt_01",
+        "created": 1,
+        "type": "session.tool.input.started",
+        "durable": {"aggregateID": "ses_01", "seq": 42, "version": 1},
+        "data": {
+            "sessionID": "ses_01",
+            "assistantMessageID": "msg_01",
+            "id": "call_01",
+            "name": "write",
+        },
+    }
+    encoded = json.dumps(json.dumps(inner))
+    decoded = decode_opencode_log_item(encoded)
+    assert decoded == inner
+    assert decoded["durable"]["seq"] == 42
+    assert decoded["data"]["name"] == "write"
+
+
+def test_decode_opencode_log_item_from_sse_envelope():
+    inner = {
+        "id": "evt_02",
+        "created": 2,
+        "type": "filesystem.changed",
+        "data": {"file": "src/app.py", "event": "change"},
+    }
+    envelope = {"event": "filesystem.changed", "data": json.dumps(inner)}
+    decoded = decode_opencode_log_item(json.dumps(envelope))
+    assert decoded == inner
+    assert decoded["data"]["file"] == "src/app.py"
+
+
+def test_decode_opencode_log_item_rejects_malformed_or_non_object_data():
+    assert decode_opencode_log_item("not-json") is None
+    assert decode_opencode_log_item(json.dumps("not-an-event")) is None
+    assert decode_opencode_log_item(json.dumps([1, 2, 3])) is None

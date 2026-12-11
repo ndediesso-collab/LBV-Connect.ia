@@ -119,6 +119,14 @@ class LocalEngineSupervisor:
         if self._port_open():
             raise RuntimeError("Le port local Oria est déjà utilisé par un processus non reconnu.")
         env = os.environ.copy()
+        # OpenCode is deliberately limited to Oria's local gateway. Never
+        # inherit provider API credentials that might exist in the user's shell.
+        for secret_name in (
+            "OPENAI_API_KEY", "OPENAI_KEY", "OPENROUTER_API_KEY",
+            "ANTHROPIC_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY",
+            "AZURE_OPENAI_API_KEY",
+        ):
+            env.pop(secret_name, None)
         env["OPENCODE_PASSWORD"] = self.password
         for key, value in (extra_env or {}).items():
             if key.startswith("ORIA_CODE_"):

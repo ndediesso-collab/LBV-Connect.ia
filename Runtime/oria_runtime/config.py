@@ -17,11 +17,11 @@ class RuntimeConfig:
     runtime_version: str = "0.1.0"
     engine_command: str = "opencode"
     engine_port: int = 4096
-    inference_port: int = 4097
     heartbeat_seconds: int = 20
     sync_interval_seconds: int = 10
     max_task_seconds: int = 1800
     max_output_bytes: int = 65536
+    inference_port: int = 4097
 
     @classmethod
     def load(cls, path: str | Path) -> "RuntimeConfig":
@@ -38,7 +38,11 @@ class RuntimeConfig:
         workspace_root = Path(raw.get("workspace_root") or (data_dir / "Projects")).expanduser().resolve()
         port = int(raw.get("engine_port", 4096))
         inference_port = int(raw.get("inference_port", 4097))
-        if not 1024 <= port <= 65535 or not 1024 <= inference_port <= 65535 or port == inference_port:
+        if (
+            not 1024 <= port <= 65535
+            or not 1024 <= inference_port <= 65535
+            or port == inference_port
+        ):
             raise ValueError("Les ports locaux configurés sont invalides.")
         return cls(
             backend_url=backend_url,

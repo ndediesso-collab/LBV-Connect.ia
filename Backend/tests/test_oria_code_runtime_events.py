@@ -84,3 +84,24 @@ def test_event_payload_limit_and_type_are_checked():
     with pytest.raises(HTTPException) as exc:
         service.accept_event({"id": device_id, "user_id": user_id, "public_key": b64u(public_key)}, event)
     assert exc.value.status_code == 422
+
+
+def test_cancelled_event_type_is_accepted_only_with_valid_device_signature():
+    private_key = Ed25519PrivateKey.generate()
+    public_key = private_key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    )
+    device_id, user_id, project_id = str(uuid4()), str(uuid4()), str(uuid4())
+    device = {
+        "id": device_id,
+        "user_id": user_id,
+        "public_key": b64u(public_key),
+        "status": "active",
+    }
+    event = make_event(private_key, device_id, project_id)
+    event["event_type"] = "cancelled"
+    event["task_id"] = str(uuid4())
+    event["signature"] = b64u(private_key.sign(canonical_runtime_event(event)))
+    service = OriaCodeRuntimeEventService(FakeRepo())
+    result = service.accept_event(device, event)
+    assert result["accepted"] is True

@@ -97,7 +97,6 @@ class OpenCodeClient:
             "package": "@opencode/ai/providers/openai-compatible",
             "settings": {
                 "baseURL": gateway_url.rstrip("/"),
-                "apiKey": "{env:ORIA_CODE_GATEWAY_API_KEY}",
                 "timeout": 1200000,
                 "chunkTimeout": 120000,
             },
@@ -138,7 +137,7 @@ class OpenCodeClient:
                 {"action": "glob", "resource": "*", "effect": "allow"},
                 {"action": "grep", "resource": "*", "effect": "allow"},
                 {"action": "edit", "resource": "*", "effect": "allow"},
-                {"action": "shell", "resource": "*", "effect": "ask"},
+                {"action": "shell", "resource": "*", "effect": "deny"},
                 {"action": "shell", "resource": "npm install", "effect": "allow"},
                 {"action": "shell", "resource": "npm install *", "effect": "allow"},
                 {"action": "shell", "resource": "npm ci", "effect": "allow"},
@@ -151,6 +150,9 @@ class OpenCodeClient:
                 {"action": "shell", "resource": "yarn run *", "effect": "allow"},
                 {"action": "shell", "resource": "pytest *", "effect": "allow"},
                 {"action": "shell", "resource": "python -m pytest *", "effect": "allow"},
+                {"action": "shell", "resource": "py -m pytest *", "effect": "allow"},
+                {"action": "shell", "resource": "python -m compileall *", "effect": "allow"},
+                {"action": "shell", "resource": "python -m pip install *", "effect": "allow"},
                 {"action": "shell", "resource": "dotnet test *", "effect": "allow"},
                 {"action": "shell", "resource": "cargo test *", "effect": "allow"},
                 {"action": "shell", "resource": "go test *", "effect": "allow"},
@@ -159,6 +161,8 @@ class OpenCodeClient:
                 {"action": "shell", "resource": "git diff", "effect": "allow"},
                 {"action": "shell", "resource": "git diff *", "effect": "allow"},
                 {"action": "shell", "resource": "git log *", "effect": "allow"},
+                {"action": "shell", "resource": "git branch --show-current", "effect": "allow"},
+                {"action": "shell", "resource": "git rev-parse *", "effect": "allow"},
                 {"action": "read", "resource": "**/.env*", "effect": "deny"},
                 {"action": "read", "resource": "**/*credentials*", "effect": "deny"},
                 {"action": "read", "resource": "**/*private*key*", "effect": "deny"},
@@ -278,6 +282,8 @@ class OpenCodeClient:
                 "POST", f"/api/session/{quote(session_id, safe='')}/interrupt?resume=false",
                 directory=workspace, timeout=10.0,
             ).json()
-            return bool(result.get("interrupted")) if isinstance(result, dict) else False
+            data = result.get("data") if isinstance(result, dict) else None
+            payload = data if isinstance(data, dict) else result
+            return bool(payload.get("interrupted")) if isinstance(payload, dict) else False
         except OpenCodeError:
             return False

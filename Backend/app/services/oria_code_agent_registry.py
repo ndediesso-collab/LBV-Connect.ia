@@ -1,8 +1,7 @@
 """Server-owned Oria Code agent registry.
 
-OpenCode is the local execution engine. Agent identity, instructions and policy
-remain owned by Oria and are written into the local OpenCode project config by
-the authenticated Runtime task payload.
+OpenCode is an execution engine only. Agent identities, prompts, and policies
+are owned by Oria Backend and injected into each authenticated Runtime session.
 """
 from __future__ import annotations
 
@@ -31,13 +30,13 @@ _AGENT_DEFINITIONS = {
         specialization="fullstack",
         system_prompt=(
             "Tu es Oria Developer, l'agent principal de développement logiciel d'Oria. "
-            "Analyse le dépôt et son architecture avant toute modification. Travaille directement "
+            "Analyse le dépôt et son architecture avant toute modification. Travaille uniquement "
             "dans le workspace local attribué. Préserve les conventions et fonctionnalités existantes. "
-            "Fais des changements ciblés, installe uniquement les dépendances nécessaires au projet, "
-            "exécute les tests et builds pertinents, corrige les échecs et résume précisément les fichiers "
-            "modifiés, commandes et résultats. Ne prétends jamais qu'un test a réussi sans l'avoir exécuté. "
-            "Ne lis ni n'affiche les secrets, fichiers .env, clés privées ou identifiants. Ne sors pas du "
-            "workspace et ne lance aucune opération destructive ou publication distante sans accord explicite."
+            "Fais des changements ciblés, exécute les tests et builds pertinents, corrige les échecs "
+            "et résume précisément les fichiers modifiés, commandes et résultats. Ne prétends jamais "
+            "qu'un test a réussi sans l'avoir exécuté. Ne lis ni n'affiche les secrets, fichiers .env, "
+            "clés privées ou identifiants. Ne sors pas du workspace. Ne lance jamais de publication "
+            "Git distante, de migration de production ou d'opération destructive."
         ),
     ),
     "frontend": OriaCodeAgent(
@@ -60,7 +59,7 @@ _AGENT_DEFINITIONS = {
         system_prompt=(
             "Tu es Oria Backend. Priorise la conception des API, la logique métier, les transactions, "
             "l'isolation des utilisateurs, la validation des entrées et la sécurité. Examine les schémas "
-            "et conventions existants. Ne modifie jamais une base distante ni ne lance une migration "
+            "et conventions existants. Ne modifie jamais une base distante et ne lance jamais une migration "
             "de production. Ajoute ou adapte les tests pertinents et vérifie les erreurs."
         ),
     ),
@@ -91,19 +90,17 @@ _AGENT_DEFINITIONS = {
 
 
 def select_oria_code_agent(prompt: str) -> OriaCodeAgent:
-    """Select a server-owned profile; the browser cannot choose an arbitrary agent."""
+    """Select an Oria-owned profile; the browser cannot submit arbitrary agents."""
     value = str(prompt or "").lower()
     if re.search(r"\b(test|tests|pytest|jest|vitest|bug|reproduire|régression|regression|qa)\b", value):
-        key = "tester"
-    elif re.search(r"\b(revue|review|audit|sécurité|security|vulnérabilit|code review)\b", value):
-        key = "reviewer"
-    elif re.search(r"\b(api|backend|base de données|database|sql|supabase|authentification|endpoint|serveur)\b", value):
-        key = "backend"
-    elif re.search(r"\b(interface|frontend|front-end|design|css|tailwind|responsive|page web|composant)\b", value):
-        key = "frontend"
-    else:
-        key = "developer"
-    return _AGENT_DEFINITIONS[key]
+        return _AGENT_DEFINITIONS["tester"]
+    if re.search(r"\b(revue|review|audit|sécurité|security|vulnérabilit|code review)\b", value):
+        return _AGENT_DEFINITIONS["reviewer"]
+    if re.search(r"\b(api|backend|base de données|database|sql|supabase|authentification|endpoint|serveur)\b", value):
+        return _AGENT_DEFINITIONS["backend"]
+    if re.search(r"\b(interface|frontend|front-end|design|css|tailwind|responsive|page web|composant)\b", value):
+        return _AGENT_DEFINITIONS["frontend"]
+    return _AGENT_DEFINITIONS["developer"]
 
 
 def get_oria_code_agent(agent_id: str) -> OriaCodeAgent:
@@ -114,50 +111,42 @@ def get_oria_code_agent(agent_id: str) -> OriaCodeAgent:
 
 
 def open_code_agent_config(profile: OriaCodeAgent, model: str = "oria/agent") -> dict[str, Any]:
-    """Return OpenCode V2 config for an Oria-owned profile."""
-    base_permissions = [
+    """Return the same ordered policy shape used by Runtime for tests and audits."""
+    read_only = profile.id == "oria-reviewer"
+    permissions = [
+        {"action": "*", "resource": "*", "effect": "deny"}
+    ] if read_only else [
         {"action": "read", "resource": "*", "effect": "allow"},
         {"action": "glob", "resource": "*", "effect": "allow"},
         {"action": "grep", "resource": "*", "effect": "allow"},
+        {"action": "edit", "resource": "*", "effect": "allow"},
+        {"action": "shell", "resource": "*", "effect": "deny"},
+        {"action": "shell", "resource": "npm install *", "effect": "allow"},
+        {"action": "shell", "resource": "npm ci", "effect": "allow"},
+        {"action": "shell", "resource": "npm run *", "effect": "allow"},
+        {"action": "shell", "resource": "pnpm install *", "effect": "allow"},
+        {"action": "shell", "resource": "pnpm run *", "effect": "allow"},
+        {"action": "shell", "resource": "yarn install *", "effect": "allow"},
+        {"action": "shell", "resource": "yarn run *", "effect": "allow"},
+        {"action": "shell", "resource": "pytest *", "effect": "allow"},
+        {"action": "shell", "resource": "python -m pytest *", "effect": "allow"},
+        {"action": "shell", "resource": "git status *", "effect": "allow"},
+        {"action": "shell", "resource": "git diff *", "effect": "allow"},
     ]
-    if profile.id == "oria-reviewer":
-        permissions = [
-            {"action": "*", "resource": "*", "effect": "deny"},
-            *base_permissions,
-            {"action": "read", "resource": "**/.env*", "effect": "deny"},
-            {"action": "read", "resource": "**/*credentials*", "effect": "deny"},
-            {"action": "read", "resource": "**/*private*key*", "effect": "deny"},
-            {"action": "external_directory", "resource": "*", "effect": "deny"},
-        ]
-    else:
-        permissions = [
-            *base_permissions,
-            {"action": "edit", "resource": "*", "effect": "allow"},
-            {"action": "shell", "resource": "*", "effect": "ask"},
-            {"action": "shell", "resource": "npm install", "effect": "allow"},
-            {"action": "shell", "resource": "npm install *", "effect": "allow"},
-            {"action": "shell", "resource": "npm ci", "effect": "allow"},
-            {"action": "shell", "resource": "npm run *", "effect": "allow"},
-            {"action": "shell", "resource": "pnpm install", "effect": "allow"},
-            {"action": "shell", "resource": "pnpm install *", "effect": "allow"},
-            {"action": "shell", "resource": "pnpm run *", "effect": "allow"},
-            {"action": "shell", "resource": "yarn install", "effect": "allow"},
-            {"action": "shell", "resource": "yarn install *", "effect": "allow"},
-            {"action": "shell", "resource": "yarn run *", "effect": "allow"},
-            {"action": "shell", "resource": "pytest *", "effect": "allow"},
-            {"action": "shell", "resource": "python -m pytest *", "effect": "allow"},
-            {"action": "shell", "resource": "dotnet test *", "effect": "allow"},
-            {"action": "shell", "resource": "cargo test *", "effect": "allow"},
-            {"action": "shell", "resource": "go test *", "effect": "allow"},
-            {"action": "shell", "resource": "git status", "effect": "allow"},
-            {"action": "shell", "resource": "git diff *", "effect": "allow"},
-            {"action": "read", "resource": "**/.env*", "effect": "deny"},
-            {"action": "read", "resource": "**/*credentials*", "effect": "deny"},
-            {"action": "read", "resource": "**/*private*key*", "effect": "deny"},
-            {"action": "external_directory", "resource": "*", "effect": "deny"},
-            {"action": "webfetch", "resource": "*", "effect": "deny"},
-            {"action": "websearch", "resource": "*", "effect": "deny"},
-        ]
+    if read_only:
+        permissions.extend([
+            {"action": "read", "resource": "*", "effect": "allow"},
+            {"action": "glob", "resource": "*", "effect": "allow"},
+            {"action": "grep", "resource": "*", "effect": "allow"},
+        ])
+    permissions.extend([
+        {"action": "read", "resource": "**/.env*", "effect": "deny"},
+        {"action": "read", "resource": "**/*credentials*", "effect": "deny"},
+        {"action": "read", "resource": "**/*private*key*", "effect": "deny"},
+        {"action": "external_directory", "resource": "*", "effect": "deny"},
+        {"action": "webfetch", "resource": "*", "effect": "deny"},
+        {"action": "websearch", "resource": "*", "effect": "deny"},
+    ])
     return {
         "description": profile.description,
         "mode": "primary",

@@ -109,12 +109,14 @@ def get_oria_code_task_events(
     task_id: UUID,
     owner_user_id: str = Depends(_owner_headers),
 ):
-    service._project(owner_user_id, str(project_id))
+    service.project_service.get_project(owner_user_id, str(project_id))
     task = service.project_service.get_task(owner_user_id, str(task_id))
     if str(task.get("project_id") or "") != str(project_id):
         raise HTTPException(404, "Tâche introuvable dans ce projet.")
     try:
-        events = event_repository.list_task_events(owner_user_id, str(project_id), str(task_id))
+        events = event_repository.list_task_events(
+            owner_user_id, str(project_id), str(task_id)
+        )
     except Exception as exc:
         raise HTTPException(503, "Le journal d'activité Oria Code est indisponible.") from exc
     return {"success": True, "events": events, "task_id": str(task_id)}

@@ -1,0 +1,95 @@
+name: Oria Code OpenCode integration checks
+
+on:
+  push:
+    branches:
+      - work/oria-code-opencode-completion
+    paths:
+      - "Backend/app/route/oria_code*.py"
+      - "Backend/app/services/oria_code*.py"
+      - "Backend/app/repositories/oria_code*.py"
+      - "Backend/tests/test_oria_code_agent_registry.py"
+      - "Backend/tests/test_oria_code_runtime_events.py"
+      - "Runtime/**"
+      - "Frontend/app/code/page.tsx"
+      - "Frontend/package.json"
+      - "Frontend/package-lock.json"
+      - ".github/workflows/oria-code-opencode.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "Backend/app/route/oria_code*.py"
+      - "Backend/app/services/oria_code*.py"
+      - "Backend/app/repositories/oria_code*.py"
+      - "Backend/tests/test_oria_code_agent_registry.py"
+      - "Backend/tests/test_oria_code_runtime_events.py"
+      - "Runtime/**"
+      - "Frontend/app/code/page.tsx"
+      - "Frontend/package.json"
+      - "Frontend/package-lock.json"
+      - ".github/workflows/oria-code-opencode.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: oria-code-opencode-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-contract-tests:
+    name: Backend agent and Runtime event contracts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install test dependencies
+        run: python -m pip install --upgrade pip pytest fastapi cryptography
+      - name: Run Oria Code backend contracts
+        working-directory: Backend
+        run: >-
+          python -m pytest -q
+          tests/test_oria_code_agent_registry.py
+          tests/test_oria_code_runtime_events.py
+
+  runtime-contract-tests:
+    name: Runtime state, OpenCode API and engine contracts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: Runtime/requirements.txt
+      - name: Install Runtime dependencies
+        working-directory: Runtime
+        run: python -m pip install --upgrade pip && python -m pip install -r requirements.txt pytest
+      - name: Run Runtime contracts
+        working-directory: Runtime
+        run: >-
+          python -m pytest -q
+          tests/test_runtime_state.py
+          tests/test_runtime_engine.py
+          tests/test_runtime_opencode_client.py
+
+  frontend-lint:
+    name: Oria Code frontend lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: Frontend/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: Frontend
+        run: npm ci
+      - name: Lint Oria Code screen
+        working-directory: Frontend
+        run: npx eslint app/code/page.tsx

@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 import httpx
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import psutil
 import websockets
@@ -28,6 +28,35 @@ from .state import RuntimeState
 from .sync import RuntimeSyncEngine
 
 logger = logging.getLogger("oria_runtime")
+
+
+def decode_opencode_log_item(raw_data: str) -> dict | None:
+    """Decode OpenCode SessionLogItemEncoded (JSON text inside the SSE data field)."""
+    try:
+        value = json.loads(raw_data)
+    except (TypeError, ValueError):
+        return None
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (TypeError, ValueError):
+            return None
+    if not isinstance(value, dict):
+        return None
+
+    # Some SSE transports preserve the outer {event, data} envelope.
+    nested = value.get("data")
+    if isinstance(nested, str):
+        try:
+            decoded = json.loads(nested)
+        except (TypeError, ValueError):
+            decoded = None
+        if isinstance(decoded, dict):
+            return decoded
+    if isinstance(value.get("payload"), dict):
+        return value["payload"]
+    return value
+
 
 
 class OriaRuntime:
@@ -128,6 +157,7 @@ class OriaRuntime:
             self.config.workspace_root,
             extra_env={"ORIA_CODE_GATEWAY_API_KEY": self.inference_proxy.api_key},
         )
+        await self._report_recovered_tasks()
         self._worker_task = asyncio.create_task(self._task_worker())
         self._sync_task = asyncio.create_task(self._sync_worker())
         delay = 2
@@ -168,11 +198,13 @@ class OriaRuntime:
             ready = json.loads(raw_ready)
             if not isinstance(ready, dict) or ready.get("type") != "ready" or int(ready.get("protocol") or 0) != 1:
                 raise RuntimeError("Le canal sécurisé Oria n'a pas confirmé la connexion.")
+            await self._flush_event_outbox()
             last_heartbeat = 0.0
             while not self._stop.is_set():
                 now = time.monotonic()
                 if now - last_heartbeat >= self.config.heartbeat_seconds:
                     await ws.send(json.dumps({"type": "heartbeat"}))
+                    await self._flush_event_outbox()
                     last_heartbeat = now
                 try:
                     raw = await asyncio.wait_for(ws.recv(), timeout=1.0)
@@ -257,6 +289,62 @@ class OriaRuntime:
                         "message": "Annulation en attente de prise en compte par le Runtime.",
                     })
 
+    async def _report_recovered_tasks(self) -> None:
+        """Mark remote tasks interrupted by an abrupt Runtime process stop."""
+        recovered = await asyncio.to_thread(self.state.unreported_interrupted_tasks)
+        for task in recovered:
+            payload = task.get("payload") if isinstance(task.get("payload"), dict) else {}
+            task_id = str(payload.get("task_id") or "")
+            result = {
+                "ok": False,
+                "interrupted": True,
+                "reason": "runtime_process_stopped_during_execution",
+            }
+            await asyncio.to_thread(
+                self.state.finish_task,
+                task["message_id"],
+                status="interrupted",
+                result=result,
+            )
+            if task_id:
+                await self._post_event(task["project_id"], task_id, "failed", {
+                    "message_id": task["message_id"],
+                    "error": "Le Runtime s'est arrêté pendant l'exécution. La mission n'a pas été relancée automatiquement.",
+                    "message": "Mission interrompue par l'arrêt du Runtime.",
+                    "result": result,
+                })
+        if recovered:
+            await self._flush_event_outbox()
+
+    async def _flush_event_outbox(self, limit: int = 100) -> bool:
+        if not self.config.device_id:
+            return False
+        if self._private_key is None:
+            try:
+                self._private_key = self._load_private_key()
+            except Exception:
+                return False
+        pending = await asyncio.to_thread(self.state.pending_events, limit)
+        for event in pending:
+            try:
+                await asyncio.to_thread(
+                    self.backend.post_event,
+                    event,
+                    self.config.device_id,
+                    self._private_key,
+                )
+                await asyncio.to_thread(
+                    self.state.mark_event_sent,
+                    str(event.get("event_id") or ""),
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Événement Runtime en attente de retransmission (%s).",
+                    type(exc).__name__,
+                )
+                return False
+        return await asyncio.to_thread(self.state.pending_event_count) == 0
+
     async def _task_worker(self):
         while not self._stop.is_set():
             task = self.state.next_task()
@@ -285,11 +373,16 @@ class OriaRuntime:
                     })
                     continue
 
-                await self._post_event(project_id, task_id or None, "started", {
+                started_reported = await self._post_event(project_id, task_id or None, "started", {
                     "message_id": task["message_id"],
                     "stage": "received",
                     "message": "Oria Runtime a reçu la mission.",
                 })
+                if payload.get("operation") == "opencode.run" and not started_reported:
+                    raise RuntimeError(
+                        "Le Backend n'a pas confirmé l'événement signé de démarrage. "
+                        "La mission reste en attente et aucun appel IA n'a été lancé."
+                    )
 
                 # Hydrate only a missing local workspace; the PC remains authoritative.
                 await asyncio.to_thread(self.sync_engine.restore_if_missing, project_id)
@@ -485,11 +578,9 @@ class OriaRuntime:
         project_id: str,
         task_id: str,
     ) -> None:
-        from urllib.parse import quote
-
         url = (
             f"http://127.0.0.1:{self.config.engine_port}"
-            f"/api/experimental/session/{quote(session_id, safe='')}/log"
+            f"/api/experimental/session/{session_id}/log"
         )
         timeout = httpx.Timeout(None, connect=5.0)
         cursor = self.state.get_session_cursor(project_id)
@@ -510,98 +601,93 @@ class OriaRuntime:
                             return
                         if not line.startswith("data:"):
                             continue
-                        try:
-                            encoded_item = json.loads(line[5:].strip())
-                            # Some OpenCode builds JSON-encode the complete log item
-                            # inside the SSE data field (string containing JSON).
-                            if isinstance(encoded_item, str):
-                                encoded_item = json.loads(encoded_item)
-                        except (ValueError, TypeError):
-                            continue
-                        if not isinstance(encoded_item, dict):
+                        event = decode_opencode_log_item(line[5:].strip())
+                        if not isinstance(event, dict):
                             continue
 
-                        durable = (
-                            encoded_item.get("durable")
-                            if isinstance(encoded_item.get("durable"), dict)
-                            else {}
+                        event_type = str(event.get("type") or event.get("event") or "")
+                        event_data = event.get("data") if isinstance(event.get("data"), dict) else {}
+                        session_ref = str(event_data.get("sessionID") or event.get("sessionID") or "")
+                        durable = event.get("durable") if isinstance(event.get("durable"), dict) else {}
+                        sequence = (
+                            durable.get("seq")
+                            if durable.get("seq") is not None
+                            else event.get("seq")
                         )
-                        sequence = durable.get("seq") or encoded_item.get("seq")
-                        event = encoded_item
-                        nested = encoded_item.get("data")
-                        if isinstance(nested, str):
-                            try:
-                                nested = json.loads(nested)
-                            except (ValueError, TypeError):
-                                nested = None
-                        if isinstance(nested, dict):
-                            event = nested
-
-                        event_type = str(
-                            event.get("type")
-                            or event.get("event")
-                            or encoded_item.get("type")
-                            or encoded_item.get("event")
-                            or ""
-                        )
-                        event_data = (
-                            event.get("properties")
-                            if isinstance(event.get("properties"), dict)
-                            else event.get("data")
-                            if isinstance(event.get("data"), dict)
-                            else {}
-                        )
-                        session_ref = str(
-                            event_data.get("sessionID")
-                            or event.get("sessionID")
-                            or encoded_item.get("sessionID")
-                            or ""
-                        )
-                        if sequence is not None:
-                            self.state.set_session_cursor(project_id, str(sequence))
                         if session_ref and session_ref != session_id:
                             continue
 
                         lower = event_type.lower()
-                        raw_tool = (
-                            event_data.get("name")
-                            or event_data.get("tool")
-                            or event_data.get("id")
-                        )
+                        raw_tool = event_data.get("name") or event_data.get("tool") or event_data.get("id")
                         if isinstance(raw_tool, dict):
                             raw_tool = raw_tool.get("name") or raw_tool.get("id")
                         tool = str(raw_tool)[:80] if raw_tool else None
+                        shell = event_data.get("shell") if isinstance(event_data.get("shell"), dict) else {}
+                        shell_command = str(shell.get("command") or "").strip()
                         file_path = self._event_file_path(event_data)
+                        changed_files = event_data.get("files")
+                        if isinstance(changed_files, list):
+                            clean_files = [
+                                path for path in (
+                                    self._event_file_path(item) for item in changed_files[:20]
+                                ) if path
+                            ]
+                            if clean_files:
+                                file_path = clean_files[0]
 
-                        if lower.startswith("session.tool.") or ".tool." in lower:
+                        if lower.startswith("session.tool."):
                             stage = "tool"
                             message = f"OpenCode utilise l'outil {tool or 'de développement'}."
-                        elif lower.startswith("session.execution.") or ".execution." in lower:
+                        elif lower.startswith("session.shell."):
                             stage = "execution"
-                            message = "OpenCode exécute la mission."
-                        elif (
-                            lower.startswith("session.step.")
-                            or lower.startswith("session.text.")
-                            or lower.startswith("session.reasoning.")
-                            or ".step." in lower
-                        ):
+                            message = (
+                                f"Commande : {shell_command[:180]}"
+                                if shell_command else "OpenCode exécute une commande dans le projet."
+                            )
+                        elif lower.startswith("session.execution."):
+                            stage = "execution"
+                            message = "OpenCode fait évoluer l'exécution de la mission."
+                        elif lower.startswith("session.step."):
                             stage = "step"
                             message = "L'agent Oria analyse et développe."
-                        elif "filesystem.changed" in lower or "file" in lower:
+                        elif lower.startswith("session.text.") or lower.startswith("session.reasoning."):
+                            stage = "step"
+                            message = "L'agent Oria rédige et affine sa réponse."
+                        elif lower == "filesystem.changed":
                             stage = "file"
-                            message = "OpenCode a modifié un fichier."
+                            change = str(event_data.get("event") or "change")
+                            message = {
+                                "add": "OpenCode a créé un fichier.",
+                                "unlink": "OpenCode a supprimé un fichier.",
+                                "change": "OpenCode a modifié un fichier.",
+                            }.get(change, "Le système de fichiers du projet a changé.")
                         else:
                             continue
 
-                        await self._post_event(project_id, task_id, "progress", {
+                        event_payload = {
                             "source": "opencode",
                             "stage": stage,
                             "event_type": event_type[:100],
                             "tool": tool,
+                            "command": shell_command[:180] if shell_command else None,
                             "file": file_path,
+                            "files": clean_files[:20] if isinstance(changed_files, list) else [],
                             "message": message,
                             "sequence": str(sequence) if sequence is not None else None,
-                        })
+                        }
+                        # Derive a stable event UUID from OpenCode's durable sequence.
+                        # Replayed log rows after a network interruption then deduplicate.
+                        event_id = None
+                        if sequence is not None:
+                            event_id = str(uuid5(
+                                NAMESPACE_URL,
+                                f"oria-code-opencode:{self.config.device_id}:{session_id}:{sequence}",
+                            ))
+                        delivered = await self._post_event(
+                            project_id, task_id, "progress", event_payload, event_id=event_id
+                        )
+                        if delivered and sequence is not None:
+                            self.state.set_session_cursor(project_id, str(sequence))
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -618,22 +704,33 @@ class OriaRuntime:
                     logger.warning("Synchronisation locale en attente (%s).", type(exc).__name__)
             await asyncio.sleep(self.config.sync_interval_seconds)
 
-    async def _post_event(self, project_id, task_id, event_type: str, payload: dict):
+    async def _post_event(
+        self,
+        project_id,
+        task_id,
+        event_type: str,
+        payload: dict,
+        *,
+        event_id: str | None = None,
+    ) -> bool:
+        event_id = str(event_id or uuid4())
         try:
             if self._private_key is None:
                 self._private_key = self._load_private_key()
             event = {
-                "event_id": str(uuid4()),
+                "event_id": event_id,
                 "device_id": self.config.device_id,
                 "project_id": project_id,
                 "task_id": task_id,
                 "event_type": event_type,
                 "payload": payload,
             }
-            await asyncio.to_thread(self.backend.post_event, event, self.config.device_id, self._private_key)
+            # Persist before sending so network loss cannot silently erase the timeline.
+            await asyncio.to_thread(self.state.queue_event, event)
+            return await self._flush_event_outbox()
         except Exception as exc:
-            # A task remains locally recorded even when reporting is temporarily unavailable.
-            logger.warning("Événement Runtime non transmis (%s).", type(exc).__name__)
+            logger.warning("Événement Runtime non conservé (%s).", type(exc).__name__)
+            return False
 
     @staticmethod
     def _resource_summary():

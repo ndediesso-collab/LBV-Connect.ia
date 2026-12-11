@@ -103,13 +103,17 @@ class OriaCodeRuntimeEventRepository:
             .eq("project_id", self._uuid(project_id, "projet"))
             .eq("user_id", self._uuid(user_id, "utilisateur"))
         )
-        # Late progress/heartbeat events must never reopen a user-cancelled task.
-        if event_type in {"started", "progress", "action_required"}:
-            query = query.neq("status", "cancelled")
+        # Runtime events may only advance active tasks. Delayed events from
+        # a disconnected Runtime must never reopen a terminal task.
+        query = query.in_(
+            "status",
+            ["queued", "preparing", "running", "verifying", "saving"],
+        )
         self._execute(
             query.select("id"),
             "mise à jour état tâche Runtime",
         )
+
 
     def update_agent_plan_from_event(self, payload: dict[str, Any]) -> None:
         task_id = payload.get("task_id")
@@ -167,16 +171,17 @@ class OriaCodeRuntimeEventRepository:
         owner = self._uuid(user_id, "utilisateur")
         project = self._uuid(project_id, "projet")
         task = self._uuid(task_id, "tâche")
-        return self._execute(
+        rows = self._execute(
             self.client.table(self.TABLE)
             .select("event_id,device_id,task_id,event_type,payload,created_at")
             .eq("user_id", owner)
             .eq("project_id", project)
             .eq("task_id", task)
-            .order("created_at", desc=False)
+            .order("created_at", desc=True)
             .limit(max(1, min(int(limit), 200))),
             "lecture chronologie tâche",
         )
+        return list(reversed(rows))
 
     def get_device_for_task(
         self, user_id: str, project_id: str, task_id: str

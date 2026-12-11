@@ -42,6 +42,13 @@ class RuntimeState:
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
                 CREATE INDEX IF NOT EXISTS runtime_tasks_queue_idx ON runtime_tasks(status, created_at);
+                CREATE TABLE IF NOT EXISTS runtime_event_outbox (
+                    event_id TEXT PRIMARY KEY,
+                    event_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE INDEX IF NOT EXISTS runtime_event_outbox_created_idx
+                    ON runtime_event_outbox(created_at);
             """)
             # A process that died while a task was running must never silently repeat it.
             db.execute("UPDATE runtime_tasks SET status='interrupted', updated_at=CURRENT_TIMESTAMP WHERE status='running'")
@@ -170,6 +177,70 @@ class RuntimeState:
         with self._connect() as db:
             row = db.execute("SELECT status FROM runtime_tasks WHERE message_id=?", (message_id,)).fetchone()
             return str(row[0]) if row else None
+
+    def queue_event(self, event: dict[str, Any]) -> None:
+        event_id = str(event.get("event_id") or "")
+        if not event_id:
+            raise ValueError("Un événement Runtime doit avoir un identifiant.")
+        payload = json.dumps(event, ensure_ascii=False, separators=(",", ":"))
+        if len(payload.encode("utf-8")) > 72 * 1024:
+            raise ValueError("Événement Runtime trop volumineux.")
+        with self._connect() as db:
+            db.execute(
+                "INSERT OR IGNORE INTO runtime_event_outbox(event_id,event_json) VALUES(?,?)",
+                (event_id, payload),
+            )
+
+    def pending_events(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT event_id,event_json FROM runtime_event_outbox "
+                "ORDER BY created_at, rowid LIMIT ?",
+                (max(1, min(int(limit), 200)),),
+            ).fetchall()
+            result: list[dict[str, Any]] = []
+            for row in rows:
+                try:
+                    event = json.loads(row["event_json"])
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(event, dict):
+                    result.append(event)
+            return result
+
+    def mark_event_sent(self, event_id: str) -> None:
+        with self._connect() as db:
+            db.execute(
+                "DELETE FROM runtime_event_outbox WHERE event_id=?",
+                (str(event_id),),
+            )
+
+    def pending_event_count(self) -> int:
+        with self._connect() as db:
+            row = db.execute("SELECT COUNT(*) FROM runtime_event_outbox").fetchone()
+            return int(row[0]) if row else 0
+
+    def unreported_interrupted_tasks(self, limit: int = 100) -> list[dict[str, Any]]:
+        """Recover tasks that were running when the Runtime process stopped."""
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT message_id,project_id,payload_json FROM runtime_tasks "
+                "WHERE status='interrupted' AND result_json IS NULL "
+                "ORDER BY updated_at LIMIT ?",
+                (max(1, min(int(limit), 500)),),
+            ).fetchall()
+            recovered: list[dict[str, Any]] = []
+            for row in rows:
+                try:
+                    payload = json.loads(row["payload_json"])
+                except (TypeError, ValueError):
+                    continue
+                recovered.append({
+                    "message_id": str(row["message_id"]),
+                    "project_id": str(row["project_id"]),
+                    "payload": payload if isinstance(payload, dict) else {},
+                })
+            return recovered
 
     def tracked_projects(self) -> list[str]:
         """Projects ready for autosync; never checkpoint a project mid-task."""
