@@ -1,5 +1,7 @@
 [CmdletBinding()]
-param()
+param(
+    [switch]$ForceEnrollment
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -230,10 +232,13 @@ try {
         }
     }
 
-    if ($existingDeviceId) {
+    if ($existingDeviceId -and -not $ForceEnrollment) {
         Write-Step ("Reprise de l association existante du PC ($existingDeviceId), sans nouveau code temporaire...")
         $runtimeProcess = Start-Process -FilePath $installedExe -WindowStyle Hidden -PassThru
     } else {
+        if ($ForceEnrollment -and $existingDeviceId) {
+            Write-Step "Nouvelle association demandee. La cle locale et les projets sont conserves ; un nouvel identifiant Runtime sera attribue a ce compte."
+        }
         # Le code temporaire n est demande qu apres verification complete du package.
         $token = Read-OriaEnrollmentToken
         $secretFolder = Join-Path $dataRoot 'secrets'
