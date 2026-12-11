@@ -405,13 +405,15 @@ export default function OriaCodePage() {
   useEffect(() => {
     if (!userId) return;
     let cancelled = false;
+    const initialDeviceRefresh = window.setTimeout(() => {
+      void loadRuntimeDevices().catch(() => undefined);
+    }, 0);
     void api<{ wallet: CodeWallet }>("/oria-code/wallet")
       .then((result) => { if (!cancelled) setCodeWallet(result.wallet || null); })
       .catch(() => { if (!cancelled) setCodeWallet(null); });
     void api<{ offers: CodeWalletOffer[] }>("/oria-code/wallet/offers")
       .then((result) => { if (!cancelled) setCodeWalletOffers(Array.isArray(result.offers) ? result.offers : []); })
       .catch(() => { if (!cancelled) setCodeWalletOffers([]); });
-    void loadRuntimeDevices().catch(() => undefined);
     void api<{ projects: Project[] }>(`/oria-code/projects?include_archived=${showArchived ? "true" : "false"}`)
       .then((result) => {
         if (cancelled) return;
@@ -423,7 +425,7 @@ export default function OriaCodePage() {
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
-    return () => { cancelled = true; };
+    return () => { cancelled = true; window.clearTimeout(initialDeviceRefresh); };
   }, [userId, showArchived, api, loadRuntimeDevices]);
 
   useEffect(() => {
