@@ -602,13 +602,13 @@ export default function OriaCodePage() {
     try {
       const idempotencyKey = typeof crypto !== "undefined" && "randomUUID" in crypto
         ? crypto.randomUUID()
-        : \`oria-code-\${Date.now()}-\${Math.random().toString(36).slice(2, 10)}\`;
+        : `oria-code-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       const result = await api<{
         task: CodeTask;
         device: { id: string; device_name: string };
         agent?: { id: string; name: string };
         model?: { provider: string; name: string };
-      }>(\`/oria-code/projects/\${encodeURIComponent(activeProject.id)}/agent/run\`, {
+      }>(`/oria-code/projects/${encodeURIComponent(activeProject.id)}/agent/run`, {
         method: "POST",
         headers: { "Idempotency-Key": idempotencyKey },
         body: JSON.stringify({ prompt: taskPrompt.trim() }),
@@ -617,9 +617,9 @@ export default function OriaCodePage() {
       setTaskEvents([]);
       await loadTasks(activeProject.id);
       setActiveTab("tasks");
-      const agent = result.agent?.name ? \` · \${result.agent.name}\` : "";
-      const model = result.model?.name ? \` · \${result.model.name}\` : "";
-      setNotice(\`Mission transmise à \${result.device?.device_name || "ton PC"}\${agent}\${model}. OpenCode travaille sur le workspace local.\`);
+      const agent = result.agent?.name ? ` · ${result.agent.name}` : "";
+      const model = result.model?.name ? ` · ${result.model.name}` : "";
+      setNotice(`Mission transmise à ${result.device?.device_name || "ton PC"}${agent}${model}. OpenCode travaille sur le workspace local.`);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Impossible de transmettre la mission à Oria Runtime.");
     } finally {
@@ -633,7 +633,7 @@ export default function OriaCodePage() {
     setWorking(true);
     setError(null);
     try {
-      await api(\`/oria-code/tasks/\${encodeURIComponent(task.id)}/cancel\`, { method: "POST" });
+      await api(`/oria-code/tasks/${encodeURIComponent(task.id)}/cancel`, { method: "POST" });
       await loadTasks(activeProject.id);
       await loadTaskEvents(activeProject.id, task.id);
       setNotice("Demande d'annulation transmise à ton ordinateur.");

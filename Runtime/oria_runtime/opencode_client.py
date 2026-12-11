@@ -5,7 +5,7 @@ import re
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import parse_qsl, quote, urlsplit
 
 import httpx
 
@@ -44,15 +44,19 @@ class OpenCodeClient:
 
     def _request(self, method: str, path: str, *, directory: Path | None = None,
                  json_body: dict[str, Any] | None = None, timeout: float | None = None):
-        params = {"directory": str(directory.resolve())} if directory else None
+        parsed_path = urlsplit(path)
+        params = dict(parse_qsl(parsed_path.query, keep_blank_values=True))
+        if directory:
+            params["directory"] = str(directory.resolve())
+        request_path = parsed_path.path
         request_kwargs = {
-            "params": params,
+            "params": params or None,
             "timeout": timeout if timeout is not None else httpx.USE_CLIENT_DEFAULT,
         }
         if json_body is not None:
             request_kwargs["json"] = json_body
         try:
-            response = self._http.request(method, path, **request_kwargs)
+            response = self._http.request(method, request_path, **request_kwargs)
         except httpx.TimeoutException:
             raise
         except httpx.HTTPError as exc:
@@ -207,13 +211,21 @@ class OpenCodeClient:
 
         created = self._request(
             "POST", "/api/session",
-            directory=workspace,
-            json_body={"title": f"Oria Code · {workspace.name}", "agent": profile_id,
-                       "model": {"providerID": "oria", "id": "agent"}},
+            json_body={
+                "title": f"Oria Code · {workspace.name}",
+                "agent": profile_id,
+                "model": {"providerID": "oria", "id": "agent"},
+                "location": {"directory": str(workspace.resolve())},
+            },
         ).json()
-        if not isinstance(created, dict) or not created.get("id"):
+        session_data = (
+            created.get("data")
+            if isinstance(created, dict) and isinstance(created.get("data"), dict)
+            else created
+        )
+        if not isinstance(session_data, dict) or not session_data.get("id"):
             raise OpenCodeError("OpenCode n'a pas confirmé la création de la session.")
-        return str(created["id"])
+        return str(session_data["id"])
 
     def submit_and_wait(self, session_id: str, workspace: Path, prompt: str,
                         task_id: str, timeout_seconds: int,
