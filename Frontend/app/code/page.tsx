@@ -233,6 +233,7 @@ export default function OriaCodePage() {
   const [projectName, setProjectName] = useState("");
   const [projectDescription, setProjectDescription] = useState("");
   const [taskPrompt, setTaskPrompt] = useState("");
+  const [expandedTaskMessages, setExpandedTaskMessages] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState("");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -782,8 +783,8 @@ export default function OriaCodePage() {
   }
 
   return (
-    <main className="min-h-dvh bg-background text-foreground">
-      <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-border bg-background/95 px-4 backdrop-blur sm:px-6">
+    <main className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
+      <header className="relative z-30 flex h-16 shrink-0 items-center justify-between border-b border-border bg-background/95 px-4 backdrop-blur sm:px-6">
         <div className="flex min-w-0 items-center gap-3">
           <Link href="/chat" aria-label="Retour au Chat Oria" className="grid size-10 shrink-0 place-items-center rounded-xl border border-border bg-surface hover:bg-surface-secondary"><ArrowLeft size={17} /></Link>
           <div className="grid size-9 shrink-0 place-items-center rounded-xl bg-accent text-accent-foreground"><Code2 size={19} /></div>
@@ -799,13 +800,13 @@ export default function OriaCodePage() {
         </div>
       </header>
 
-      <div className="flex items-center gap-2 overflow-x-auto border-b border-border bg-surface/60 px-3 py-2 md:hidden">
+      <div className="flex shrink-0 items-center gap-2 overflow-x-auto border-b border-border bg-surface/60 px-3 py-2 md:hidden">
         <button type="button" onClick={() => setCreatingProject(true)} className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-accent px-2.5 text-[10px] font-semibold text-accent-foreground"><Plus size={13} /> Nouveau</button>
         {projects.slice(0, 12).map((project) => <button key={project.id} type="button" onClick={() => void openProject(project)} className={`max-w-[160px] shrink-0 truncate rounded-lg border px-2.5 py-1.5 text-[10px] font-medium ${activeProject?.id === project.id ? "border-transparent bg-surface-tertiary text-foreground" : "border-border text-muted-strong"}`}>{project.name}</button>)}
       </div>
 
-      <div className="mx-auto flex min-h-[calc(100dvh-4rem)] max-w-[1800px]">
-        <aside className={`${sidebarCollapsed ? "w-[68px]" : "w-[280px]"} hidden shrink-0 flex-col border-r border-border bg-surface/60 transition-[width] duration-200 md:flex`}>
+      <div className="mx-auto flex min-h-0 w-full max-w-[1800px] flex-1 overflow-hidden">
+        <aside className={`${sidebarCollapsed ? "w-[68px]" : "w-[280px]"} hidden min-h-0 shrink-0 flex-col border-r border-border bg-surface/60 transition-[width] duration-200 md:flex`}>
           <div className="flex items-center justify-between gap-2 border-b border-border p-4">
             {!sidebarCollapsed && <div className="min-w-0"><p className="text-xs font-semibold">Mes projets</p><p className="mt-0.5 text-[10px] text-muted">{projects.length} projet(s)</p></div>}
             <button type="button" onClick={() => setSidebarCollapsed((value) => !value)} className="grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface-secondary" aria-label={sidebarCollapsed ? "Développer la liste" : "Réduire la liste"}>{sidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}</button>
@@ -827,12 +828,12 @@ export default function OriaCodePage() {
           {!sidebarCollapsed && <div className="border-t border-border p-3"><div className="rounded-xl border border-border bg-background p-3"><div className="flex items-center gap-2 text-xs font-semibold"><TerminalSquare size={14} /> Environnement Oria Code</div><p className="mt-1.5 text-[10px] leading-4 text-muted">Les commandes et appels IA seront pilotés par les services Oria, jamais directement depuis le navigateur.</p></div><Link href="/chat" className="mt-3 flex items-center gap-2 rounded-lg px-2 py-2 text-xs text-muted hover:bg-surface-secondary hover:text-foreground"><ArrowLeft size={13} /> Retour au Chat</Link></div>}
         </aside>
 
-        <section className="flex min-w-0 flex-1 flex-col">
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {error && <div role="alert" className="mx-4 mt-4 flex items-start gap-2 rounded-xl border border-red-500/25 bg-red-500/5 px-3 py-2.5 text-xs text-red-600 dark:text-red-300 sm:mx-6"><AlertCircle size={15} className="mt-0.5 shrink-0" /><span className="min-w-0 flex-1">{error}</span><button type="button" onClick={() => setError(null)} aria-label="Fermer" className="shrink-0"><X size={14} /></button></div>}
           {notice && <div role="status" className="mx-4 mt-4 flex items-start gap-2 rounded-xl border border-border bg-surface-secondary px-3 py-2.5 text-xs text-muted-strong sm:mx-6"><Check size={15} className="mt-0.5 shrink-0" /><span className="min-w-0 flex-1">{notice}</span><button type="button" onClick={() => setNotice(null)} aria-label="Fermer" className="shrink-0"><X size={14} /></button></div>}
 
           {!activeProject ? (
-            <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col px-4 py-8 sm:px-8 sm:py-12">
+            <div className="mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col overflow-y-auto px-4 py-8 sm:px-8 sm:py-12">
               <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
                 <div><p className="text-xs font-semibold uppercase tracking-[0.2em] text-muted">ORIA / CODE</p><h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">Vos projets, au même endroit.</h1><p className="mt-3 max-w-xl text-sm leading-6 text-muted">Créez un espace de travail, parcourez vos fichiers et conservez des versions restaurables de vos projets.</p></div>
                 <button type="button" onClick={() => setCreatingProject(true)} className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-accent px-4 text-sm font-semibold text-accent-foreground hover:opacity-90"><FolderPlus size={17} /> Nouveau projet</button>
@@ -899,30 +900,36 @@ export default function OriaCodePage() {
               {activeTab === "tasks" && <div className="flex min-h-0 flex-1">
                 <div className="flex min-w-0 flex-1 flex-col">
                   <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
-                    <div className="mx-auto w-full max-w-4xl">
+                    <div className="mx-auto w-full max-w-3xl">
                       <div className="mb-7 flex items-center gap-3">
                         <div className="grid size-10 shrink-0 place-items-center rounded-2xl bg-surface-tertiary"><Code2 size={19}/></div>
                         <div className="min-w-0"><h2 className="text-sm font-semibold">Oria Code</h2><p className="mt-0.5 text-[11px] text-muted">Décris ce que tu veux construire. Oria coordonne l&apos;agent et OpenCode sur ton ordinateur.</p></div>
                       </div>
                       {tasks.length === 0 ? <div className="grid min-h-[340px] place-items-center rounded-3xl border border-dashed border-border px-6 py-12 text-center">
                         <div><div className="mx-auto grid size-14 place-items-center rounded-2xl bg-surface-tertiary"><Sparkles size={24}/></div><h3 className="mt-5 text-base font-semibold">Par quoi commence-t-on ?</h3><p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted">Décris ton idée, une fonctionnalité ou un problème à corriger. Tu pourras suivre chaque étape du travail dans le panneau d&apos;activité.</p></div>
-                      </div> : <div className="space-y-9">
+                      </div> : <div className="space-y-6">
                         {tasks.slice().reverse().map((task) => {
                           const active = ["queued", "running", "preparing", "verifying", "saving"].includes(task.status);
                           const selected = focusedTask?.id === task.id;
-                          return <article key={task.id} className="space-y-4">
+                          const promptIsLong = task.prompt.length > 700;
+                          const resultIsLong = (task.result_summary?.length || 0) > 1400;
+                          const promptExpanded = Boolean(expandedTaskMessages[`${task.id}:prompt`]);
+                          const resultExpanded = Boolean(expandedTaskMessages[`${task.id}:result`]);
+                          return <article key={task.id} className="space-y-3">
                             <div className="flex justify-end">
-                              <div className="max-w-[92%] rounded-3xl rounded-br-md border border-border bg-surface-secondary px-4 py-3.5 sm:max-w-[86%]">
+                              <div className="max-w-[92%] rounded-2xl rounded-br-md bg-surface-secondary px-4 py-3 sm:max-w-[78%]">
                                 <div className="mb-2 flex items-center justify-end gap-2 text-[10px] text-muted"><span>Vous</span><span>·</span><span>{formatDate(task.created_at)}</span></div>
-                                <div className="text-sm leading-6"><OriaRichMessage content={task.prompt} language="fr"/></div>
+                                <div className={`text-sm leading-6 ${promptIsLong && !promptExpanded ? "line-clamp-6" : ""}`}><OriaRichMessage content={task.prompt} language="fr"/></div>
+                                {promptIsLong && <button type="button" onClick={() => setExpandedTaskMessages((current) => ({ ...current, [`${task.id}:prompt`]: !promptExpanded }))} aria-expanded={promptExpanded} className="mt-2 text-[11px] font-semibold text-muted-strong hover:text-foreground">{promptExpanded ? "Réduire" : "Afficher la demande complète"}</button>}
                               </div>
                             </div>
                             <div className="flex items-start gap-3">
                               <div className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl border border-border bg-surface"><Code2 size={16}/></div>
                               <div className="min-w-0 flex-1">
                                 <div className="mb-2 flex flex-wrap items-center gap-2"><span className="text-xs font-semibold">Oria Code</span><span className="text-[10px] text-muted">· {statusLabel(task.status)}</span>{selected && <span className="inline-flex items-center gap-1 text-[10px] text-muted"><span className={`size-1.5 rounded-full ${active ? "animate-pulse bg-emerald-500" : "bg-muted"}`}/>{active ? "Mission suivie" : "Mission sélectionnée"}</span>}</div>
-                                <div className="rounded-2xl border border-border bg-surface px-4 py-4 text-sm leading-6">
-                                  {task.result_summary ? <OriaRichMessage content={task.result_summary} language="fr"/> : active ? <div className="flex items-center gap-2 text-sm text-muted"><Loader2 size={15} className="animate-spin"/> Oria prépare et exécute ta demande…</div> : <p className="text-sm text-muted">Aucun compte rendu disponible pour cette mission.</p>}
+                                <div className="rounded-2xl bg-surface-secondary/55 px-4 py-3.5 text-sm leading-6">
+                                  {task.result_summary ? <div className={resultIsLong && !resultExpanded ? "max-h-[320px] overflow-hidden" : ""}><OriaRichMessage content={task.result_summary} language="fr"/></div> : active ? <div className="flex items-center gap-2 text-sm text-muted"><Loader2 size={15} className="animate-spin"/> Oria prépare et exécute ta demande…</div> : <p className="text-sm text-muted">Aucun compte rendu disponible pour cette mission.</p>}
+                                  {resultIsLong && <button type="button" onClick={() => setExpandedTaskMessages((current) => ({ ...current, [`${task.id}:result`]: !resultExpanded }))} aria-expanded={resultExpanded} className="mt-2 text-[11px] font-semibold text-muted-strong hover:text-foreground">{resultExpanded ? "Réduire le compte rendu" : "Afficher le compte rendu complet"}</button>}
                                 </div>
                                 <div className="mt-2 flex flex-wrap items-center gap-2">
                                   <button type="button" onClick={() => { setSelectedTaskId(task.id); setShowActivityPanel(true); void loadTaskEvents(activeProject.id, task.id).catch(() => undefined); }} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border px-2.5 text-[10px] font-semibold text-muted hover:bg-surface-secondary hover:text-foreground"><Activity size={12}/>{selected ? "Activité affichée" : "Voir la progression"}</button>
@@ -936,18 +943,18 @@ export default function OriaCodePage() {
                       </div>}
                     </div>
                   </div>
-                  <form onSubmit={createTask} className="shrink-0 border-t border-border bg-background/95 px-4 py-4 backdrop-blur sm:px-6">
-                    <div className="mx-auto w-full max-w-4xl rounded-3xl border border-border bg-surface p-3 shadow-sm transition focus-within:border-muted-strong">
+                  <form onSubmit={createTask} className="relative z-50 shrink-0 border-t border-border bg-background/95 px-4 py-3 backdrop-blur sm:px-6">
+                    <div className="mx-auto w-full max-w-3xl rounded-2xl bg-transparent p-0">
                       <label htmlFor="oria-code-task" className="sr-only">Écris à Oria Code</label>
-                      <textarea id="oria-code-task" value={taskPrompt} onChange={(event) => setTaskPrompt(event.target.value)} onKeyDown={(event) => { if (event.nativeEvent.isComposing) return; if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (taskPrompt.trim() && !working && activeProject.status !== "archived") event.currentTarget.form?.requestSubmit(); } }} rows={4} disabled={working || activeProject.status === "archived"} placeholder="Écris à Oria Code… Décris une fonctionnalité, partage du contexte ou précise le résultat attendu." className="max-h-[260px] min-h-[112px] w-full resize-y border-0 bg-transparent px-2 py-2 text-[16px] leading-6 outline-none placeholder:text-muted/80 focus:ring-0 disabled:opacity-50"/>
-                      <div className="mt-2 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+                      <textarea id="oria-code-task" value={taskPrompt} onChange={(event) => setTaskPrompt(event.target.value)} onKeyDown={(event) => { if (event.nativeEvent.isComposing) return; if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (taskPrompt.trim() && !working && activeProject.status !== "archived") event.currentTarget.form?.requestSubmit(); } }} rows={3} disabled={working || activeProject.status === "archived"} placeholder="Écris à Oria Code… Décris une fonctionnalité, partage du contexte ou précise le résultat attendu." className="max-h-[160px] min-h-[76px] w-full resize-none rounded-2xl border-0 bg-surface-secondary px-4 py-3 text-[15px] leading-6 outline-none ring-0 placeholder:text-muted/80 focus:border-0 focus:outline-none focus:ring-0 disabled:opacity-50"/>
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
                         <p className="text-[10px] text-muted">Entrée pour envoyer · Maj + Entrée pour une nouvelle ligne · Les réponses prennent en charge le Markdown.</p>
                         <button type="submit" disabled={!taskPrompt.trim() || working || activeProject.status === "archived"} className="inline-flex h-10 items-center gap-2 rounded-xl bg-accent px-4 text-xs font-semibold text-accent-foreground transition hover:opacity-90 disabled:opacity-40">{working ? <Loader2 size={15} className="animate-spin"/> : <Send size={15}/>} Envoyer</button>
                       </div>
                     </div>
                   </form>
                 </div>
-                {showActivityPanel && <aside aria-label="Progression de la mission" className="fixed inset-x-0 bottom-0 z-40 flex max-h-[58dvh] flex-col border-t border-border bg-surface shadow-2xl xl:relative xl:inset-auto xl:z-auto xl:h-full xl:max-h-none xl:w-[340px] xl:shrink-0 xl:border-l xl:border-t-0 xl:shadow-none">
+                {showActivityPanel && <aside aria-label="Progression de la mission" className="fixed inset-x-0 bottom-0 z-40 flex max-h-[48dvh] flex-col border-t border-border bg-surface shadow-2xl xl:relative xl:inset-auto xl:z-auto xl:h-full xl:max-h-none xl:w-[340px] xl:shrink-0 xl:border-l xl:border-t-0 xl:shadow-none">
                   <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-4">
                     <div className="flex min-w-0 items-center gap-2"><div className="grid size-8 shrink-0 place-items-center rounded-xl bg-surface-tertiary"><Activity size={15}/></div><div className="min-w-0"><h3 className="text-xs font-semibold">Progression en direct</h3><p className="mt-0.5 text-[9px] text-muted">Flux d&apos;exécution du Runtime local</p></div></div>
                     <button type="button" onClick={() => setShowActivityPanel(false)} aria-label="Fermer l&apos;activité" className="grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface-secondary"><X size={15}/></button>
