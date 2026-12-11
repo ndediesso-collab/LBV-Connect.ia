@@ -495,14 +495,16 @@ export default function OriaCodePage() {
     }
   }
 
-  async function copyRuntimeInstallCommand() {
+  async function copyRuntimeInstallCommand(forceEnrollment = false) {
     const baseUrl = window.location.origin.replace(/\/$/, "");
-    const command = `$ErrorActionPreference = 'Stop'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $base = '${baseUrl}'; $response = Invoke-WebRequest -UseBasicParsing -ErrorAction Stop -Uri ($base + '/oria-runtime/install.ps1'); $installer = $response.Content; if ($installer -is [byte[]]) { $installer = [System.Text.Encoding]::UTF8.GetString($installer) } else { $installer = [string]$installer }; $installer = $installer.TrimStart([char]0xFEFF); if ([string]::IsNullOrWhiteSpace($installer)) { throw 'Installateur Oria vide ou indisponible.' }; if (-not $installer.StartsWith('[CmdletBinding()]')) { throw 'Contenu reçu invalide : installateur Oria non reconnu.' }; & ([scriptblock]::Create($installer))`;
+    const command = \`$ErrorActionPreference = 'Stop'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $base = '\${baseUrl}'; $response = Invoke-WebRequest -UseBasicParsing -ErrorAction Stop -Uri ($base + '/oria-runtime/install.ps1'); $installer = $response.Content; if ($installer -is [byte[]]) { $installer = [System.Text.Encoding]::UTF8.GetString($installer) } else { $installer = [string]$installer }; $installer = $installer.TrimStart([char]0xFEFF); if ([string]::IsNullOrWhiteSpace($installer)) { throw 'Installateur Oria vide ou indisponible.' }; if (-not $installer.StartsWith('[CmdletBinding()]')) { throw 'Contenu reçu invalide : installateur Oria non reconnu.' }; & ([scriptblock]::Create($installer))\${forceEnrollment ? " -ForceEnrollment" : ""}\`;
     try {
       await navigator.clipboard.writeText(command);
-      setNotice("Commande copiee. Ouvre Windows PowerShell normalement (sans administrateur), colle-la a l'invite PS C:\\Users\\...> avec Ctrl+V, puis appuie sur Entree.");
+      setNotice(forceEnrollment
+        ? "Commande de réassociation copiée. Lance-la dans PowerShell ; génère le code temporaire uniquement lorsque l'installateur le demande."
+        : "Commande copiée. Ouvre Windows PowerShell normalement (sans administrateur), colle-la à l'invite PS C:\\\\Users\\\\...> avec Ctrl+V, puis appuie sur Entrée.");
     } catch {
-      setError("La copie automatique est indisponible. Selectionne la commande affichee pour la copier.");
+      setError("La copie automatique est indisponible. Sélectionne la commande affichée pour la copier.");
     }
   }  async function handleCreateProject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -869,6 +871,7 @@ export default function OriaCodePage() {
         <section className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border bg-surface p-5 shadow-2xl">
           <div className="flex items-start justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-muted">ORIA CODE / RUNTIME</p><h2 id="oria-code-devices-title" className="mt-1 text-lg font-semibold">Mes ordinateurs</h2><p className="mt-1 text-xs leading-5 text-muted">Associe tes PC Windows. Le Runtime établit une connexion sortante sécurisée vers Oria.</p></div><button type="button" onClick={() => { setShowDeviceManager(false); setEnrollmentCode(null); }} aria-label="Fermer" className="grid size-8 place-items-center rounded-lg text-muted hover:bg-surface-secondary"><X size={16} /></button></div>
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3"><p className="text-xs font-semibold">Appareils associés ({runtimeDevices.length}) · {onlineRuntimeDeviceCount} connecté(s)</p><button type="button" onClick={() => void createRuntimeEnrollment()} disabled={deviceBusy} className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-foreground disabled:opacity-40"><Plus size={14} /> Générer le code temporaire (quand PowerShell le demande)</button></div>
+          {runtimeDevices.length === 0 && runtimeDevicesLoaded && !runtimeDeviceError && <div className="mt-3 rounded-xl border border-amber-500/25 bg-amber-500/5 p-3"><p className="text-xs font-semibold">Ce PC n&apos;apparaît pas dans ton compte</p><p className="mt-1 text-[10px] leading-5 text-muted">L&apos;installation précédente a peut-être repris une ancienne identité locale. Tu peux réassocier ce PC sans supprimer les fichiers de tes projets.</p><button type="button" onClick={() => void copyRuntimeInstallCommand(true)} className="mt-2 inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-background px-3 text-[10px] font-semibold hover:bg-surface-secondary"><RefreshCw size={13}/> Copier la commande de réassociation</button></div>}
           <div className="mt-3 rounded-xl border border-border bg-surface-secondary p-3">
             <p className="text-xs font-semibold">Installer Oria Runtime sur cet ordinateur</p>
             <p className="mt-2 text-[10px] leading-5 text-muted">L&apos;installation se fait une seule fois. OpenCode est inclus et sera démarré discrètement par Oria. OpenCode est inclus ; aucun Python, Node.js, npm, pip, WinGet, MSIX ou droit administrateur n&apos;est requis sur ce PC.</p>
