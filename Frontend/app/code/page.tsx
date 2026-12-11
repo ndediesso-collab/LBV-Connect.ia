@@ -90,16 +90,11 @@ type CodeTask = {
   error_code?: string | null;
 };
 
-type AgentPlan = {
-  id: string;
-  summary: string;
-  files: { path: string; content: string }[];
-  delete_files: string[];
-  commands: { command: string; args: string[]; working_directory: string; timeout_seconds: number }[];
-  notes: string[];
-  status: string;
-  expires_at?: string | null;
-  plan_sha256?: string;
+type TaskEvent = {
+  event_id: string;
+  event_type: string;
+  created_at?: string;
+  payload?: Record<string, unknown>;
 };
 
 type CodeWallet = {
@@ -203,7 +198,7 @@ export default function OriaCodePage() {
   const [cloudCheckpoint, setCloudCheckpoint] = useState<CloudCheckpointInfo | null>(null);
   const [versions, setVersions] = useState<CodeVersion[]>([]);
   const [tasks, setTasks] = useState<CodeTask[]>([]);
-  const [pendingAgentPlan, setPendingAgentPlan] = useState<AgentPlan | null>(null);
+  const [taskEvents, setTaskEvents] = useState<TaskEvent[]>([]);
   const [codeWallet, setCodeWallet] = useState<CodeWallet | null>(null);
   const [codeWalletOffers, setCodeWalletOffers] = useState<CodeWalletOffer[]>([]);
   const [codeWalletCheckoutBusy, setCodeWalletCheckoutBusy] = useState(false);
@@ -270,7 +265,16 @@ export default function OriaCodePage() {
 
   const loadTasks = useCallback(async (projectId: string) => {
     const result = await api<{ tasks: CodeTask[] }>(`/oria-code/projects/${encodeURIComponent(projectId)}/tasks`);
-    setTasks(Array.isArray(result.tasks) ? result.tasks : []);
+    const next = Array.isArray(result.tasks) ? result.tasks : [];
+    setTasks(next);
+    return next;
+  }, [api]);
+
+  const loadTaskEvents = useCallback(async (projectId: string, taskId: string) => {
+    const result = await api<{ events: TaskEvent[] }>(
+      `/oria-code/projects/${encodeURIComponent(projectId)}/agent/tasks/${encodeURIComponent(taskId)}/events`
+    );
+    setTaskEvents(Array.isArray(result.events) ? result.events : []);
   }, [api]);
 
   const loadFiles = useCallback(async (projectId: string, nextDirectory = "") => {
@@ -289,7 +293,7 @@ export default function OriaCodePage() {
     setFiles([]);
     setVersions([]);
     setTasks([]);
-    setPendingAgentPlan(null);
+    setTaskEvents([]);
     setCloudCheckpoint(null);
     setDirectory("");
     setActiveTab("files");
@@ -302,25 +306,40 @@ export default function OriaCodePage() {
       loadFiles(project.id, ""),
       loadVersions(project.id),
       loadTasks(project.id),
-      api<{ plan: AgentPlan | null }>(`/oria-code/projects/${encodeURIComponent(project.id)}/agent/plans/latest`),
     ]);
-    const [filesResult, versionsResult, tasksResult, planResult] = settled;
+    const [filesResult, versionsResult, tasksResult] = settled;
     if (filesResult.status === "rejected") setError(filesResult.reason instanceof Error ? filesResult.reason.message : "Impossible de charger les fichiers.");
     if (versionsResult.status === "rejected") setError(versionsResult.reason instanceof Error ? versionsResult.reason.message : "Impossible de charger les versions.");
     if (tasksResult.status === "rejected") setError(tasksResult.reason instanceof Error ? tasksResult.reason.message : "Impossible de charger les tâches.");
-    if (planResult.status === "fulfilled") setPendingAgentPlan(planResult.value.plan || null);
+    if (tasksResult.status === "fulfilled" && tasksResult.value.length > 0) {
+      const activeOrLatest = tasksResult.value.find((task) =>
+        ["queued", "running", "preparing", "verifying", "saving"].includes(task.status)
+      ) || tasksResult.value[0];
+      void loadTaskEvents(project.id, activeOrLatest.id).catch(() => undefined);
+    }
     setLoading(false);
-  }, [api, loadFiles, loadTasks, loadVersions]);
+  }, [loadFiles, loadTaskEvents, loadTasks, loadVersions]);
 
   useEffect(() => {
     if (!activeProject) return;
     const projectId = activeProject.id;
     const timer = window.setInterval(() => {
-      if (activeTab === "tasks") void loadTasks(projectId).catch(() => undefined);
+      if (activeTab === "tasks") {
+        void loadTasks(projectId).then((nextTasks) => {
+          const activeOrLatest = nextTasks.find((task) =>
+            ["queued", "running", "preparing", "verifying", "saving"].includes(task.status)
+          ) || nextTasks[0];
+          if (activeOrLatest) {
+            void loadTaskEvents(projectId, activeOrLatest.id).catch(() => undefined);
+          } else {
+            setTaskEvents([]);
+          }
+        }).catch(() => undefined);
+      }
       if (activeTab === "files") void loadFiles(projectId, directory).catch(() => undefined);
-    }, 5000);
+    }, 2500);
     return () => window.clearInterval(timer);
-  }, [activeProject?.id, activeTab, directory, loadFiles, loadTasks]);
+  }, [activeProject?.id, activeTab, directory, loadFiles, loadTaskEvents, loadTasks]);
 
   useEffect(() => {
     let mounted = true;
@@ -580,60 +599,46 @@ export default function OriaCodePage() {
     if (!activeProject || !taskPrompt.trim()) return;
     setWorking(true);
     setError(null);
-    setPendingAgentPlan(null);
     try {
       const idempotencyKey = typeof crypto !== "undefined" && "randomUUID" in crypto
         ? crypto.randomUUID()
-        : `oria-code-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        : \`oria-code-\${Date.now()}-\${Math.random().toString(36).slice(2, 10)}\`;
       const result = await api<{
-        plan: AgentPlan;
-        billing: { credits_consumed: number; model: string } | null;
-        wallet: CodeWallet;
-      }>(`/oria-code/projects/${encodeURIComponent(activeProject.id)}/agent/plans`, {
+        task: CodeTask;
+        device: { id: string; device_name: string };
+        agent?: { id: string; name: string };
+        model?: { provider: string; name: string };
+      }>(\`/oria-code/projects/\${encodeURIComponent(activeProject.id)}/agent/run\`, {
         method: "POST",
         headers: { "Idempotency-Key": idempotencyKey },
         body: JSON.stringify({ prompt: taskPrompt.trim() }),
       });
       setTaskPrompt("");
-      setPendingAgentPlan(result.plan || null);
-      setCodeWallet(result.wallet || null);
+      setTaskEvents([]);
       await loadTasks(activeProject.id);
       setActiveTab("tasks");
-      const used = result.billing?.credits_consumed;
-      setNotice(used !== undefined
-        ? `Plan préparé par Oria. ${used.toLocaleString("fr-FR")} crédits Code consommés. Vérifie-le avant application.`
-        : "Plan Oria retrouvé. Vérifie-le avant application.");
+      const agent = result.agent?.name ? \` · \${result.agent.name}\` : "";
+      const model = result.model?.name ? \` · \${result.model.name}\` : "";
+      setNotice(\`Mission transmise à \${result.device?.device_name || "ton PC"}\${agent}\${model}. OpenCode travaille sur le workspace local.\`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Impossible de préparer le plan Oria.");
+      setError(reason instanceof Error ? reason.message : "Impossible de transmettre la mission à Oria Runtime.");
     } finally {
       setWorking(false);
     }
   }
 
-  async function applyAgentPlan() {
-    if (!activeProject || !pendingAgentPlan) return;
-    const commands = pendingAgentPlan.commands || [];
-    const confirmation = window.confirm(
-      `Appliquer le plan « ${pendingAgentPlan.summary} » ?\n\n` +
-      `${pendingAgentPlan.files.length} fichier(s) à écrire, ${pendingAgentPlan.delete_files.length} suppression(s), ` +
-      `${commands.length} commande(s) locale(s).\n\nLe Runtime exécutera ces opérations sur le PC associé.`
-    );
-    if (!confirmation) return;
+  async function cancelCodeTask(task: CodeTask) {
+    if (!activeProject || !["queued", "running", "preparing", "verifying", "saving"].includes(task.status)) return;
+    if (!window.confirm("Interrompre cette mission OpenCode ? Les modifications déjà effectuées seront conservées.")) return;
     setWorking(true);
     setError(null);
     try {
-      const result = await api<{
-        task: CodeTask;
-        device: { id: string; device_name: string };
-        status: string;
-      }>(`/oria-code/projects/${encodeURIComponent(activeProject.id)}/agent/plans/${encodeURIComponent(pendingAgentPlan.id)}/apply`, {
-        method: "POST",
-      });
-      setPendingAgentPlan(null);
+      await api(\`/oria-code/tasks/\${encodeURIComponent(task.id)}/cancel\`, { method: "POST" });
       await loadTasks(activeProject.id);
-      setNotice(`Plan envoyé à ${result.device?.device_name || "ton PC"}. Le Runtime va l'exécuter et synchroniser le checkpoint.`);
+      await loadTaskEvents(activeProject.id, task.id);
+      setNotice("Demande d'annulation transmise à ton ordinateur.");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Le Runtime n'a pas accepté le plan.");
+      setError(reason instanceof Error ? reason.message : "Impossible d'interrompre cette mission.");
     } finally {
       setWorking(false);
     }
@@ -805,16 +810,9 @@ export default function OriaCodePage() {
                 <section className="mb-4 rounded-xl border border-border bg-surface p-4"><div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="text-xs font-semibold">Recharger le portefeuille Code</h3><p className="mt-1 text-[10px] leading-4 text-muted">Paiement Chariow indépendant du portefeuille Chat. Première offre à partir de 2 000 FCFA ; la quantité de crédits dépend du catalogue configuré.</p></div><span className="rounded-full border border-border px-2 py-1 text-[9px] text-muted">XAF</span></div>
                   {codeWalletOffers.length > 0 ? <div className="mt-3 grid gap-2 sm:grid-cols-2">{codeWalletOffers.map((offer) => <div key={offer.id} className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background p-3"><div className="min-w-0"><p className="truncate text-xs font-semibold">{offer.label}</p><p className="mt-1 text-[10px] text-muted">{offer.credits.toLocaleString("fr-FR")} crédits Code</p><p className="mt-1 text-xs font-semibold tabular-nums">{offer.amount_xaf.toLocaleString("fr-FR")} FCFA</p></div><button type="button" onClick={() => void startCodeWalletCheckout(offer)} disabled={codeWalletCheckoutBusy} className="shrink-0 rounded-lg bg-accent px-3 py-2 text-[10px] font-semibold text-accent-foreground disabled:opacity-40">{codeWalletCheckoutBusy ? <Loader2 size={13} className="animate-spin" /> : "Recharger"}</button></div>)}</div> : <p className="mt-3 rounded-lg border border-dashed border-border px-3 py-2 text-[10px] leading-4 text-muted">Aucune offre Chariow Code n'est configurée sur le serveur pour le moment. Le portefeuille Chat ne sera jamais utilisé à la place.</p>}
                 </section>
-                <form onSubmit={createTask} className="rounded-2xl border border-border bg-surface p-4"><label htmlFor="oria-code-task" className="text-xs font-semibold">Que souhaites-tu construire ou modifier ?</label><textarea id="oria-code-task" value={taskPrompt} onChange={(event) => setTaskPrompt(event.target.value)} maxLength={8000} rows={4} disabled={working || activeProject.status === "archived"} placeholder="Ex. : Ajoute une page de connexion responsive et vérifie les validations…" className="mt-3 w-full resize-y rounded-xl border border-border bg-background p-3 text-sm leading-6 outline-none focus:border-muted-strong disabled:opacity-50" /><div className="mt-3 flex flex-wrap items-center justify-between gap-2"><p className="text-[10px] text-muted">{taskPrompt.length}/8 000 caractères · La génération du plan consomme des crédits Code.</p><button type="submit" disabled={!taskPrompt.trim() || working || activeProject.status === "archived"} className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-foreground disabled:opacity-40">{working ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />} Préparer le plan Oria</button></div></form>
-                {pendingAgentPlan && <article className="mt-5 rounded-2xl border border-border bg-surface p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-wide text-muted">Plan à valider</p><h3 className="mt-1 text-sm font-semibold">{pendingAgentPlan.summary}</h3><p className="mt-1 text-[10px] text-muted">Expiration : {formatDate(pendingAgentPlan.expires_at)}</p></div><span className="rounded-full border border-border px-2 py-1 text-[9px] font-semibold text-muted">Validation requise</span></div>
-                  <div className="mt-4 grid gap-3 sm:grid-cols-3"><div className="rounded-lg bg-surface-secondary p-3"><p className="text-[10px] text-muted">Fichiers à écrire</p><p className="mt-1 text-lg font-semibold tabular-nums">{pendingAgentPlan.files.length}</p></div><div className="rounded-lg bg-surface-secondary p-3"><p className="text-[10px] text-muted">Suppressions</p><p className="mt-1 text-lg font-semibold tabular-nums">{pendingAgentPlan.delete_files.length}</p></div><div className="rounded-lg bg-surface-secondary p-3"><p className="text-[10px] text-muted">Commandes locales</p><p className="mt-1 text-lg font-semibold tabular-nums">{pendingAgentPlan.commands.length}</p></div></div>
-                  {pendingAgentPlan.files.length > 0 && <div className="mt-4"><p className="text-[10px] font-semibold text-muted">Fichiers concernés</p><div className="mt-2 space-y-1">{pendingAgentPlan.files.map((file) => <div key={file.path} className="flex items-center gap-2 rounded-lg bg-surface-secondary px-3 py-2 text-[11px]"><FileCode2 size={13} className="shrink-0 text-muted" /><span className="min-w-0 flex-1 truncate">{file.path}</span><span className="shrink-0 text-muted">{formatBytes(new TextEncoder().encode(file.content).length)}</span></div>)}</div></div>}
-                  {pendingAgentPlan.delete_files.length > 0 && <div className="mt-3"><p className="text-[10px] font-semibold text-muted">Fichiers à supprimer</p><p className="mt-1 text-xs text-muted">{pendingAgentPlan.delete_files.join(" · ")}</p></div>}
-                  {pendingAgentPlan.commands.length > 0 && <div className="mt-3"><p className="text-[10px] font-semibold text-muted">Commandes à exécuter après validation</p><div className="mt-2 space-y-2">{pendingAgentPlan.commands.map((command, index) => <div key={`${command.command}-${index}`} className="rounded-lg bg-surface-secondary px-3 py-2"><code className="break-all text-[10px]">{command.command} {command.args.join(" ")}</code><p className="mt-1 text-[9px] text-muted">Dossier : {command.working_directory} · délai max {command.timeout_seconds}s</p></div>)}</div></div>}
-                  {pendingAgentPlan.notes.length > 0 && <div className="mt-3 rounded-lg border border-border p-3"><p className="text-[10px] font-semibold">Notes de l'agent</p>{pendingAgentPlan.notes.map((note, index) => <p key={index} className="mt-1 text-xs leading-5 text-muted">{note}</p>)}</div>}
-                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2"><p className="max-w-xl text-[10px] leading-4 text-muted">Aucune modification locale n'est faite avant ton approbation. Vérifie les fichiers et commandes avant de continuer.</p><button type="button" onClick={() => void applyAgentPlan()} disabled={working} className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-foreground disabled:opacity-40"><Check size={14} /> Appliquer sur mon PC</button></div>
-                </article>}
-                {tasks.length === 0 ? <div className="mt-5 rounded-2xl border border-dashed border-border p-7 text-center"><TerminalSquare size={22} className="mx-auto text-muted" /><p className="mt-3 text-sm font-medium">Aucune exécution</p><p className="mt-1 text-xs text-muted">Les tâches validées apparaîtront ici avec leur statut Runtime.</p></div> : <div className="mt-5 space-y-3">{tasks.map((task) => <article key={task.id} className="rounded-xl border border-border bg-surface p-4"><div className="flex items-start justify-between gap-3"><p className="whitespace-pre-wrap text-xs leading-5">{task.prompt}</p><span className="shrink-0 rounded-full border border-border px-2 py-1 text-[9px] font-semibold text-muted">{statusLabel(task.status)}</span></div><p className="mt-3 text-[10px] text-muted">{formatDate(task.created_at)} · ID {task.id.slice(0, 8)}</p>{task.result_summary && <p className="mt-2 whitespace-pre-wrap text-xs leading-5 text-muted">{task.result_summary}</p>}</article>)}</div>}
+                <form onSubmit={createTask} className="rounded-2xl border border-border bg-surface p-4"><label htmlFor="oria-code-task" className="text-xs font-semibold">Que souhaites-tu construire ou modifier ?</label><textarea id="oria-code-task" value={taskPrompt} onChange={(event) => setTaskPrompt(event.target.value)} maxLength={8000} rows={4} disabled={working || activeProject.status === "archived"} placeholder="Ex. : Ajoute une page de connexion responsive et vérifie les validations…" className="mt-3 w-full resize-y rounded-xl border border-border bg-background p-3 text-sm leading-6 outline-none focus:border-muted-strong disabled:opacity-50" /><div className="mt-3 flex flex-wrap items-center justify-between gap-2"><p className="text-[10px] text-muted">{taskPrompt.length}/8 000 caractères · Les crédits sont facturés selon la consommation réelle des appels IA OpenAI ou OpenRouter.</p><button type="submit" disabled={!taskPrompt.trim() || working || activeProject.status === "archived"} className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-foreground disabled:opacity-40">{working ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />} Lancer la mission</button></div></form>
+                {tasks.length === 0 ? <div className="mt-5 rounded-2xl border border-dashed border-border p-7 text-center"><TerminalSquare size={22} className="mx-auto text-muted" /><p className="mt-3 text-sm font-medium">Aucune mission</p><p className="mt-1 text-xs text-muted">Les missions confiées aux agents Oria apparaîtront ici.</p></div> : <div className="mt-5 space-y-3">{tasks.map((task) => <article key={task.id} className="rounded-xl border border-border bg-surface p-4"><div className="flex items-start justify-between gap-3"><p className="min-w-0 flex-1 whitespace-pre-wrap text-xs leading-5">{task.prompt}</p><span className="shrink-0 rounded-full border border-border px-2 py-1 text-[9px] font-semibold text-muted">{statusLabel(task.status)}</span></div><p className="mt-3 text-[10px] text-muted">{formatDate(task.created_at)} · ID {task.id.slice(0, 8)}</p>{task.result_summary && <p className="mt-2 whitespace-pre-wrap text-xs leading-5 text-muted">{task.result_summary}</p>}{["queued", "running", "preparing", "verifying", "saving"].includes(task.status) && <div className="mt-3 flex justify-end"><button type="button" onClick={() => void cancelCodeTask(task)} disabled={working} className="inline-flex h-8 items-center gap-2 rounded-lg border border-border px-3 text-[10px] font-semibold text-muted disabled:opacity-40"><X size={12}/> Interrompre</button></div>}</article>)}</div>}
+                {taskEvents.length > 0 && <section className="mt-5 rounded-xl border border-border bg-surface p-4"><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold">Activité OpenCode</h3><span className="text-[9px] text-muted">Événements du Runtime local</span></div><ol className="mt-3 space-y-3">{taskEvents.slice(-30).map((event) => { const payload = event.payload || {}; const message = typeof payload.message === "string" ? payload.message : event.event_type; const stage = typeof payload.stage === "string" ? payload.stage : event.event_type; const file = typeof payload.file === "string" ? payload.file : ""; const tool = typeof payload.tool === "string" ? payload.tool : ""; return <li key={event.event_id} className="border-l-2 border-border pl-3"><p className="text-[10px] font-medium">{message}</p><p className="mt-0.5 text-[9px] text-muted">{stage} · {formatDate(event.created_at)}</p>{file && <p className="mt-1 truncate text-[9px] text-muted">{file}</p>}{tool && <p className="mt-1 text-[9px] text-muted">Outil : {tool}</p>}</li>; })}</ol></section>}
               </div>}
             </div>
           )}

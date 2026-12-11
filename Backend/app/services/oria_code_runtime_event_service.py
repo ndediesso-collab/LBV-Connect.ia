@@ -15,7 +15,7 @@ from app.repositories.oria_code_runtime_event_repository import (
     OriaCodeRuntimeEventRepositoryError,
 )
 
-_ALLOWED_EVENT_TYPES = {"started", "progress", "completed", "failed", "heartbeat", "action_required"}
+_ALLOWED_EVENT_TYPES = {"started", "progress", "completed", "failed", "heartbeat", "action_required", "cancelled"}
 
 
 def _decode(value: str) -> bytes:

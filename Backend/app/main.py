@@ -48,6 +48,7 @@ from app.route.oria_code_snapshots import router as oria_code_snapshots_router
 from app.route.oria_code_workspace import router as oria_code_workspace_router
 from app.route.oria_code_runtime import router as oria_code_runtime_router
 from app.route.oria_code_runtime_events import router as oria_code_runtime_events_router
+from app.route.oria_code_runtime_inference import router as oria_code_runtime_inference_router
 from app.route.oria_code_runtime_sync import router as oria_code_runtime_sync_router
 from app.services.oria_memory_middleware import OriaMemoryCleanupMiddleware
 
@@ -211,6 +212,7 @@ app.include_router(oria_code_snapshots_router)
 app.include_router(oria_code_workspace_router)
 app.include_router(oria_code_runtime_router)
 app.include_router(oria_code_runtime_events_router)
+app.include_router(oria_code_runtime_inference_router)
 app.include_router(oria_code_runtime_sync_router)
 app.include_router(oria_commerce_router)
 app.include_router(oria_commerce_customers_router)

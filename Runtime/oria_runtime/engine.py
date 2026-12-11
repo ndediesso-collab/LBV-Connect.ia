@@ -5,10 +5,12 @@ import secrets
 import shutil
 import socket
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 import httpx
+import psutil
 
 from .secure_store import SecretFile, WindowsDPAPI
 
@@ -38,16 +40,89 @@ class LocalEngineSupervisor:
         self.password_file.write(value.encode("utf-8"))
         return value
 
-    def ensure_started(self, workspace_root: Path, timeout_seconds: int = 40) -> dict:
-        executable = shutil.which(self.command)
+    def _resolve_executable(self) -> str | None:
+        configured = Path(self.command).expanduser()
+        if configured.is_absolute() and configured.is_file():
+            return str(configured.resolve())
+        executable_root = Path(sys.executable).resolve().parent
+        candidates = (
+            executable_root / "tools" / "engine" / "opencode.exe",
+            executable_root / "tools" / "engine" / "opencode",
+            executable_root.parent / "tools" / "engine" / "opencode.exe",
+        )
+        for candidate in candidates:
+            if candidate.is_file():
+                return str(candidate.resolve())
+        return shutil.which(self.command)
+
+    def _stop_orphaned_engine(self, executable: str) -> bool:
+        """Stop only an orphaned OpenCode process launched from this packaged binary."""
+        expected = os.path.normcase(str(Path(executable).resolve()))
+        matched: list[psutil.Process] = []
+        for process in psutil.process_iter(["pid", "exe", "cmdline"]):
+            try:
+                actual = process.info.get("exe")
+                command = process.info.get("cmdline") or []
+                if not actual or os.path.normcase(str(Path(actual).resolve())) != expected:
+                    continue
+                if "serve" not in command or "--port" not in command or str(self.port) not in command:
+                    continue
+                matched.append(process)
+            except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+                continue
+        if not matched:
+            return False
+
+        targets: dict[int, psutil.Process] = {}
+        for root in matched:
+            try:
+                targets[root.pid] = root
+                for child in root.children(recursive=True):
+                    targets[child.pid] = child
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+        processes = list(targets.values())
+        for process in processes:
+            try:
+                process.terminate()
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
+        _gone, alive = psutil.wait_procs(processes, timeout=3)
+        for process in alive:
+            try:
+                process.kill()
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
+        if alive:
+            psutil.wait_procs(alive, timeout=3)
+        self.process = None
+        return True
+
+    def ensure_started(
+        self, workspace_root: Path, timeout_seconds: int = 40,
+        extra_env: dict[str, str] | None = None,
+    ) -> dict:
+        executable = self._resolve_executable()
         if not executable:
-            raise RuntimeError("Le composant local de construction n'est pas installé. Réinstalle Oria Runtime.")
+            raise RuntimeError("OpenCode intégré est introuvable. Réinstalle Oria Runtime.")
         if self._healthy():
-            return {"healthy": True, "managed_by_this_process": False, "port": self.port}
+            if self.process is not None and self.process.poll() is None:
+                return {"healthy": True, "managed_by_this_process": True, "port": self.port}
+            if not self._stop_orphaned_engine(executable):
+                raise RuntimeError(
+                    "Un serveur OpenCode répond déjà, mais Oria ne peut pas confirmer qu'il "
+                    "s'agit de son exécutable intégré. Ferme ce serveur puis relance Oria Runtime."
+                )
+            deadline = time.monotonic() + 8
+            while self._port_open() and time.monotonic() < deadline:
+                time.sleep(0.2)
         if self._port_open():
             raise RuntimeError("Le port local Oria est déjà utilisé par un processus non reconnu.")
         env = os.environ.copy()
         env["OPENCODE_PASSWORD"] = self.password
+        for key, value in (extra_env or {}).items():
+            if key.startswith("ORIA_CODE_"):
+                env[key] = str(value)
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         arguments = [executable, "serve", "--hostname", "127.0.0.1", "--port", str(self.port)]
         if os.name == "nt" and executable.lower().endswith((".cmd", ".bat")):

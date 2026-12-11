@@ -2,7 +2,8 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "git": {
     "deploymentEnabled": {
-      "release/oria-runtime-0.2.2": false
+      "release/oria-runtime-0.2.2": false,
+      "work/oria-code-opencode-completion": false
     }
   }
 }

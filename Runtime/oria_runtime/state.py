@@ -61,6 +61,74 @@ class RuntimeState:
     def set_int(self, key: str, value: int) -> None:
         self.set_value(key, str(int(value)))
 
+    def get_value(self, key: str, default: str | None = None) -> str | None:
+        with self._connect() as db:
+            row = db.execute("SELECT value FROM runtime_kv WHERE key=?", (key,)).fetchone()
+            return str(row[0]) if row else default
+
+    def get_project_session(self, project_id: str) -> str | None:
+        return self.get_value(f"opencode:project:{project_id}:session")
+
+    def set_project_session(self, project_id: str, session_id: str) -> None:
+        self.set_value(f"opencode:project:{project_id}:session", session_id)
+
+    def get_session_cursor(self, project_id: str) -> str:
+        return self.get_value(f"opencode:project:{project_id}:event_cursor", "0") or "0"
+
+    def set_session_cursor(self, project_id: str, cursor: str) -> None:
+        value = str(cursor or "").strip()
+        if value and len(value) <= 128:
+            self.set_value(f"opencode:project:{project_id}:event_cursor", value)
+
+    def set_active_task_session(self, task_id: str, session_id: str) -> None:
+        self.set_value(f"opencode:task:{task_id}:session", session_id)
+
+    def get_active_task_session(self, task_id: str) -> str | None:
+        return self.get_value(f"opencode:task:{task_id}:session")
+
+    def clear_active_task_session(self, task_id: str) -> None:
+        with self._connect() as db:
+            db.execute("DELETE FROM runtime_kv WHERE key=?", (f"opencode:task:{task_id}:session",))
+
+    def request_cancel(self, task_id: str) -> None:
+        self.set_value(f"opencode:task:{task_id}:cancel_requested", "1")
+
+    def is_cancel_requested(self, task_id: str) -> bool:
+        return self.get_value(f"opencode:task:{task_id}:cancel_requested") == "1"
+
+    def clear_cancel_request(self, task_id: str) -> None:
+        with self._connect() as db:
+            db.execute(
+                "DELETE FROM runtime_kv WHERE key=?",
+                (f"opencode:task:{task_id}:cancel_requested",),
+            )
+
+    def cancel_queued_task(self, task_id: str) -> bool:
+        target = str(task_id)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute(
+                "SELECT message_id, payload_json FROM runtime_tasks WHERE status='queued'"
+            ).fetchall()
+            matches: list[str] = []
+            for row in rows:
+                try:
+                    payload = json.loads(row["payload_json"])
+                except (TypeError, ValueError):
+                    continue
+                if str(payload.get("task_id") or "") == target:
+                    matches.append(str(row["message_id"]))
+            for message_id in matches:
+                db.execute(
+                    "UPDATE runtime_tasks SET status='interrupted', result_json=?, updated_at=CURRENT_TIMESTAMP WHERE message_id=? AND status='queued'",
+                    (
+                        json.dumps({"ok": False, "cancelled": True, "reason": "cancelled_before_start"}),
+                        message_id,
+                    ),
+                )
+            db.commit()
+            return bool(matches)
+
     def enqueue_message(self, message: dict[str, Any]) -> bool:
         message_id = str(message.get("id") or "")
         project_id = str(message.get("project_id") or "")
