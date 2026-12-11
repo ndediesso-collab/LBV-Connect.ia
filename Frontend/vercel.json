@@ -3,7 +3,8 @@
   "git": {
     "deploymentEnabled": {
       "release/oria-runtime-0.2.2": false,
-      "work/oria-code-opencode-completion": false
+      "work/oria-code-opencode-completion": false,
+      "fix/oria-code-reenroll-revoked-device": false
     }
   }
 }

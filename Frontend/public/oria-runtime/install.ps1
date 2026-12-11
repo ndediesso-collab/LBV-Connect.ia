@@ -225,8 +225,8 @@ try {
             if (-not [guid]::TryParse($candidateDeviceId, [ref]$parsedDeviceId)) {
                 throw 'L identifiant de l appareil dans runtime.json est invalide. Les donnees ont ete conservees.'
             }
-            if (-not (Test-Path -LiteralPath $deviceKeyPath -PathType Leaf)) {
-                throw 'Une association Oria precedente existe mais sa cle locale est absente. Revoque cet ancien PC dans Oria Code avant une nouvelle association.'
+            if (-not $ForceEnrollment -and -not (Test-Path -LiteralPath $deviceKeyPath -PathType Leaf)) {
+                throw 'Une association Oria precedente existe mais sa cle locale est absente. Utilise la re-association depuis Mes PC apres verification des appareils.'
             }
             $existingDeviceId = $parsedDeviceId.ToString()
         }
@@ -236,8 +236,22 @@ try {
         Write-Step ("Reprise de l association existante du PC ($existingDeviceId), sans nouveau code temporaire...")
         $runtimeProcess = Start-Process -FilePath $installedExe -WindowStyle Hidden -PassThru
     } else {
-        if ($ForceEnrollment -and $existingDeviceId) {
-            Write-Step "Nouvelle association demandee. La cle locale et les projets sont conserves ; un nouvel identifiant Runtime sera attribue a ce compte."
+        if ($ForceEnrollment) {
+            # An old fingerprint remains unique to its (possibly revoked) device row.
+            # Rotate only the device signing key so enrollment creates a fresh identity.
+            # Project workspaces, checkpoints, Runtime state and the server pin are untouched.
+            if (Test-Path -LiteralPath $deviceKeyPath -PathType Leaf) {
+                Write-Step "Rotation de l ancienne cle d appareil pour creer une nouvelle association securisee..."
+                Remove-Item -LiteralPath $deviceKeyPath -Force -ErrorAction Stop
+                if (Test-Path -LiteralPath $deviceKeyPath -PathType Leaf) {
+                    throw "Impossible de renouveler la cle locale de cet appareil."
+                }
+            }
+            if ($existingDeviceId) {
+                Write-Step "Nouvelle association demandee. L ancienne identite est conservee comme revoquee ; les projets locaux sont conserves."
+            } else {
+                Write-Step "Nouvelle association securisee demandee."
+            }
         }
         # Le code temporaire n est demande qu apres verification complete du package.
         $token = Read-OriaEnrollmentToken
