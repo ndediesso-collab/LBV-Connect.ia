@@ -297,8 +297,8 @@ class OriaCodeAgentService:
         project = self._uuid(project_id, "projet")
         self._project(owner, project)
         clean_prompt = str(prompt or "").strip()
-        if not 1 <= len(clean_prompt) <= 8000:
-            raise HTTPException(422, "La demande doit contenir entre 1 et 8 000 caractères.")
+        if not 1 <= len(clean_prompt) <= 32000:
+            raise HTTPException(422, "La demande doit contenir entre 1 et 32 000 caractères.")
         key = str(request_key or "").strip()
         if not re.fullmatch(r"[A-Za-z0-9._:-]{8,120}", key):
             raise HTTPException(422, "Clé d'idempotence invalide.")
@@ -590,8 +590,8 @@ class OriaCodeAgentService:
         project = self._uuid(project_id, "projet")
         self._project(owner, project)
         clean_prompt = str(prompt or "").strip()
-        if not 1 <= len(clean_prompt) <= 8000:
-            raise HTTPException(422, "La demande doit contenir entre 1 et 8 000 caractères.")
+        if not 1 <= len(clean_prompt) <= 32000:
+            raise HTTPException(422, "La demande doit contenir entre 1 et 32 000 caractères.")
         key = str(request_key or "").strip()
         if not re.fullmatch(r"[A-Za-z0-9._:-]{8,120}", key):
             raise HTTPException(422, "Clé d'idempotence invalide.")
