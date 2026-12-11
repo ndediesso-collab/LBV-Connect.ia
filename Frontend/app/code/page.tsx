@@ -29,6 +29,7 @@ import {
   Save,
   Search,
   Send,
+  Sparkles,
   TerminalSquare,
   Wallet,
   X,
