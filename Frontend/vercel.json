@@ -4,7 +4,8 @@
     "deploymentEnabled": {
       "release/oria-runtime-0.2.2": false,
       "work/oria-code-opencode-completion": false,
-      "fix/oria-code-reenroll-revoked-device": false
+      "fix/oria-code-reenroll-revoked-device": false,
+      "feature/oria-code-chat-workspace": false
     }
   }
 }
