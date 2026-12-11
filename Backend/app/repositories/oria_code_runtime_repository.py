@@ -212,6 +212,25 @@ class OriaCodeRuntimeRepository:
                  .order("sequence").limit(max(1, min(int(limit), 100))))
         return self._execute(query, "list_unacked_messages")
 
+    def get_device_for_task(
+        self, user_id: str, project_id: str, task_id: str
+    ) -> str | None:
+        owner = self._uuid(user_id, "utilisateur")
+        project = self._uuid(project_id, "projet")
+        task = self._uuid(task_id, "tâche")
+        query = (
+            self.client.table(self.MESSAGES)
+            .select("device_id,created_at")
+            .eq("user_id", owner)
+            .eq("project_id", project)
+            .eq("message_type", "task")
+            .contains("payload", {"task_id": task})
+            .order("created_at", desc=True)
+            .limit(1)
+        )
+        rows = self._execute(query, "get_device_for_task")
+        return str(rows[0].get("device_id")) if rows and rows[0].get("device_id") else None
+
     def acknowledge_message(self, device_id: str, user_id: str, sequence: int) -> int:
         data = self._execute_rpc(
             self.client.rpc("oria_code_runtime_ack_message", {

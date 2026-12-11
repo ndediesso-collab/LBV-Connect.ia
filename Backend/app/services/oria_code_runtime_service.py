@@ -167,6 +167,16 @@ class OriaCodeRuntimeService:
             "revoked_at": row.get("revoked_at"),
         }
 
+    def get_device_for_task(
+        self, user_id: str, project_id: str, task_id: str
+    ) -> str | None:
+        owner = self._uuid(user_id, "utilisateur")
+        project = self._uuid(project_id, "projet")
+        task = self._uuid(task_id, "tâche")
+        return self._repo(
+            self.repository.get_device_for_task, owner, project, task
+        )
+
     def list_devices(self, user_id: str) -> list[dict[str, Any]]:
         owner = self._uuid(user_id, "utilisateur")
         rows = self._repo(self.repository.list_devices, owner)

@@ -8,9 +8,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.supabase import supabase
 from app.services.oria_code_agent_service import OriaCodeAgentService
+from app.repositories.oria_code_runtime_event_repository import OriaCodeRuntimeEventRepository
 
 router = APIRouter(prefix="/oria-code", tags=["ORIA Code - Agent"])
 service = OriaCodeAgentService()
+event_repository = OriaCodeRuntimeEventRepository()
 
 
 def _authenticate_owner(user_id: str | None, authorization: str | None) -> str:
@@ -87,3 +89,34 @@ def request_project_checkpoint(
     owner_user_id: str = Depends(_owner_headers),
 ):
     return service.request_checkpoint(owner_user_id, str(project_id))
+
+
+@router.post("/projects/{project_id}/agent/run", status_code=202)
+def run_oria_code_agent(
+    project_id: UUID,
+    payload: AgentPlanPayload,
+    owner_user_id: str = Depends(_owner_headers),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
+    return service.dispatch_task(
+        owner_user_id, str(project_id), payload.prompt, idempotency_key or ""
+    )
+
+
+@router.get("/projects/{project_id}/agent/tasks/{task_id}/events")
+def get_oria_code_task_events(
+    project_id: UUID,
+    task_id: UUID,
+    owner_user_id: str = Depends(_owner_headers),
+):
+    service.project_service.get_project(owner_user_id, str(project_id))
+    task = service.project_service.get_task(owner_user_id, str(task_id))
+    if str(task.get("project_id") or "") != str(project_id):
+        raise HTTPException(404, "Tâche introuvable dans ce projet.")
+    try:
+        events = event_repository.list_task_events(
+            owner_user_id, str(project_id), str(task_id)
+        )
+    except Exception as exc:
+        raise HTTPException(503, "Le journal d'activité Oria Code est indisponible.") from exc
+    return {"success": True, "events": events, "task_id": str(task_id)}

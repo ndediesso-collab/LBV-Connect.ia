@@ -23,6 +23,7 @@ from app.services.oria_code_project_service import OriaCodeProjectService
 from app.services.oria_code_runtime_service import OriaCodeRuntimeService
 from app.services.token_billing_service import TokenBillingService, TokenBillingError
 from app.services.token_billing_service import OpenRouterTokenBillingService
+from app.services.oria_code_agent_registry import select_oria_code_agent
 from app.services.oria_code_provider_service import (
     CodeProviderConfigurationError, make_openrouter_client, resolve_code_model,
 )
@@ -578,6 +579,104 @@ class OriaCodeAgentService:
             "task": task,
             "device": {"id": device.get("id"), "device_name": device.get("device_name")},
             "message": {"id": message.get("id"), "sequence": message.get("sequence")},
+            "status": "queued",
+        }
+
+    def dispatch_task(
+        self, user_id: str, project_id: str, prompt: str, request_key: str
+    ) -> dict[str, Any]:
+        """Create an idempotent task and send it to the owner's local OpenCode Runtime."""
+        owner = self._uuid(user_id, "utilisateur")
+        project = self._uuid(project_id, "projet")
+        self._project(owner, project)
+        clean_prompt = str(prompt or "").strip()
+        if not 1 <= len(clean_prompt) <= 8000:
+            raise HTTPException(422, "La demande doit contenir entre 1 et 8 000 caractères.")
+        key = str(request_key or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9._:-]{8,120}", key):
+            raise HTTPException(422, "Clé d'idempotence invalide.")
+
+        pack_id = self._active_pack_id(owner)
+        try:
+            selection = resolve_code_model(pack_id)
+        except CodeProviderConfigurationError as exc:
+            raise HTTPException(403, str(exc)) from exc
+        profile = select_oria_code_agent(clean_prompt)
+
+        try:
+            devices = self.runtime_repository.list_devices(owner)
+        except Exception as exc:
+            raise HTTPException(503, "Le registre des appareils Oria est indisponible.") from exc
+        online = [item for item in devices if self._device_is_online(item, self.clock())]
+        if not online:
+            raise HTTPException(
+                409,
+                "Aucun Runtime Oria n'est connecté. Démarre Oria Runtime sur ton PC.",
+            )
+        online.sort(key=lambda item: str(item.get("last_seen_at") or ""), reverse=True)
+        device = online[0]
+
+        try:
+            task, created = self.project_service.create_task(
+                owner, project, clean_prompt, key
+            )
+            if not created and str(task.get("status") or "") != "queued":
+                return {
+                    "success": True,
+                    "created": False,
+                    "task": task,
+                    "device": {
+                        "id": device.get("id"),
+                        "device_name": device.get("device_name"),
+                    },
+                    "status": task.get("status", "unknown"),
+                }
+
+            # Re-enqueue an existing queued task on retry. The Runtime inbox's
+            # idempotency key prevents duplicate local executions.
+            message = self.runtime_service.enqueue_message(
+                device_id=str(device["id"]),
+                user_id=owner,
+                project_id=project,
+                message_type="task",
+                idempotency_key=f"oc-{key}",
+                payload={
+                    "task_id": str(task["id"]),
+                    "operation": "opencode.run",
+                    "prompt": clean_prompt,
+                    "agent": profile.to_runtime_dict(),
+                    "selection": {
+                        "provider": selection.provider.value,
+                        "pack_id": pack_id,
+                        "oria_model": selection.oria_model,
+                        "api_model": selection.api_model,
+                    },
+                },
+            )
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(
+                503, "La mission n'a pas pu être transmise au Runtime."
+            ) from exc
+
+        return {
+            "success": True,
+            "created": created,
+            "task": task,
+            "device": {
+                "id": device.get("id"),
+                "device_name": device.get("device_name"),
+            },
+            "message": {
+                "id": message.get("id"),
+                "sequence": message.get("sequence"),
+            },
+            "agent": {"id": profile.id, "name": profile.name},
+            "model": {
+                "provider": selection.provider.value,
+                "name": selection.oria_model,
+            },
             "status": "queued",
         }
 

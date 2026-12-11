@@ -21,6 +21,7 @@ class RuntimeConfig:
     sync_interval_seconds: int = 10
     max_task_seconds: int = 1800
     max_output_bytes: int = 65536
+    inference_port: int = 4097
 
     @classmethod
     def load(cls, path: str | Path) -> "RuntimeConfig":
@@ -36,8 +37,13 @@ class RuntimeConfig:
         data_dir = Path(raw.get("data_dir") or config_path.parent).expanduser().resolve()
         workspace_root = Path(raw.get("workspace_root") or (data_dir / "Projects")).expanduser().resolve()
         port = int(raw.get("engine_port", 4096))
-        if not 1024 <= port <= 65535:
-            raise ValueError("Le port local configuré est invalide.")
+        inference_port = int(raw.get("inference_port", 4097))
+        if (
+            not 1024 <= port <= 65535
+            or not 1024 <= inference_port <= 65535
+            or port == inference_port
+        ):
+            raise ValueError("Les ports locaux configurés sont invalides.")
         return cls(
             backend_url=backend_url,
             data_dir=data_dir,
@@ -47,6 +53,7 @@ class RuntimeConfig:
             runtime_version=str(raw.get("runtime_version") or "0.1.0"),
             engine_command=str(raw.get("engine_command") or "opencode"),
             engine_port=port,
+            inference_port=inference_port,
             heartbeat_seconds=max(10, min(int(raw.get("heartbeat_seconds", 20)), 60)),
             sync_interval_seconds=max(5, min(int(raw.get("sync_interval_seconds", 10)), 300)),
             max_task_seconds=max(10, min(int(raw.get("max_task_seconds", 1800)), 1800)),
@@ -69,6 +76,7 @@ def write_default_config(path: str | Path, *, backend_url: str, data_dir: str | 
         "runtime_version": "0.1.0",
         "engine_command": "opencode",
         "engine_port": 4096,
+        "inference_port": 4097,
         "heartbeat_seconds": 20,
         "sync_interval_seconds": 10,
         "max_task_seconds": 1800,

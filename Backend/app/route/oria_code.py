@@ -9,9 +9,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.supabase import supabase
 from app.services.oria_code_project_service import OriaCodeProjectService
+from app.services.oria_code_runtime_service import OriaCodeRuntimeService
+from app.repositories.oria_code_runtime_event_repository import OriaCodeRuntimeEventRepository
 
 router = APIRouter(prefix="/oria-code", tags=["ORIA Code"])
 service = OriaCodeProjectService()
+runtime_service = OriaCodeRuntimeService()
+runtime_event_repository = OriaCodeRuntimeEventRepository()
 
 
 def _authenticate_owner(user_id: str | None, authorization: str | None) -> str:
@@ -121,4 +125,47 @@ def get_task(task_id: UUID, owner_user_id: str = Depends(_owner_headers)):
 
 @router.post("/tasks/{task_id}/cancel")
 def cancel_task(task_id: UUID, owner_user_id: str = Depends(_owner_headers)):
-    return {"success": True, "task": service.cancel_task(owner_user_id, str(task_id))}
+    task = service.get_task(owner_user_id, str(task_id))
+    project_id = str(task.get("project_id") or "")
+    if task.get("status") not in {"queued", "preparing", "running", "verifying", "saving"}:
+        raise HTTPException(409, "Cette tâche ne peut plus être interrompue.")
+    try:
+        # A task can be cancelled before the Runtime has emitted its first event.
+        # Resolve its recipient from the durable dispatch message first.
+        device_id = runtime_service.get_device_for_task(
+            owner_user_id, project_id, str(task_id)
+        )
+        if not device_id:
+            device_id = runtime_event_repository.get_device_for_task(
+                owner_user_id, project_id, str(task_id)
+            )
+        if not device_id:
+            devices = runtime_service.list_devices(owner_user_id)
+            active = [row for row in devices if row.get("status") == "active"]
+            active.sort(key=lambda row: str(row.get("last_seen_at") or ""), reverse=True)
+            device_id = str(active[0].get("id")) if active else None
+        if not device_id:
+            raise HTTPException(409, "Aucun ordinateur associé ne peut recevoir l'annulation.")
+        runtime_service.enqueue_message(
+            device_id=device_id,
+            user_id=owner_user_id,
+            project_id=project_id,
+            message_type="cancel",
+            idempotency_key=f"oria-code-cancel-{task_id}",
+            payload={"task_id": str(task_id)},
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(503, "Impossible de transmettre l'annulation au Runtime.") from exc
+
+    # The Runtime may consume the message and emit its signed cancellation event
+    # before this HTTP request finishes. Treat that race as a successful cancel.
+    try:
+        cancelled = service.cancel_task(owner_user_id, str(task_id))
+    except HTTPException as exc:
+        current = service.get_task(owner_user_id, str(task_id))
+        if current.get("status") != "cancelled":
+            raise exc
+        cancelled = current
+    return {"success": True, "task": cancelled}
