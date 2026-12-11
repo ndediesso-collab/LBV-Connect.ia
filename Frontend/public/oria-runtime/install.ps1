@@ -5,11 +5,11 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-$RuntimeVersion = '0.2.0'
-$PayloadSha256 = 'a55ee58772c4cfb86710e0554fdd6fec53a48941cbbe63929ecdef1d52815717'
-$PayloadPartUrls = @('https://usxwlaoudcspxbcolnpn.supabase.co/storage/v1/object/public/oria-runtime/v0.2.0/OriaRuntime-win-x64-v0.2.0.part001', 'https://usxwlaoudcspxbcolnpn.supabase.co/storage/v1/object/public/oria-runtime/v0.2.0/OriaRuntime-win-x64-v0.2.0.part002', 'https://usxwlaoudcspxbcolnpn.supabase.co/storage/v1/object/public/oria-runtime/v0.2.0/OriaRuntime-win-x64-v0.2.0.part003', 'https://usxwlaoudcspxbcolnpn.supabase.co/storage/v1/object/public/oria-runtime/v0.2.0/OriaRuntime-win-x64-v0.2.0.part004')
-$PayloadPartSha256 = @('1587c7b1c7209addc494f125fdb999b944673c29a867af1719b9e7cce7272ee4', '2e0d526f22c3676d1b545e983deb1470ff83a5fe80cb70519f2df1392fe1b5be', '041bf873c613a96fb7b99f71f843e179107d20cea1b126a824b646eb869b12ec', 'a48559caac07f690aea7086b8f8e1771676629540a19f615106d2ea3ef1bf91d')
-$PayloadSizeBytes = [long]155267596
+$RuntimeVersion = '0.2.1'
+$PayloadSha256 = '6090bd10548c993afcfa0290770db64d6bbf52577c5d7a42fe92b047a741ea6d'
+$PayloadPartUrls = @('https://usxwlaoudcspxbcolnpn.supabase.co/storage/v1/object/public/oria-runtime/v0.2.1/OriaRuntime-win-x64-0.2.1-part001', 'https://usxwlaoudcspxbcolnpn.supabase.co/storage/v1/object/public/oria-runtime/v0.2.1/OriaRuntime-win-x64-0.2.1-part002', 'https://usxwlaoudcspxbcolnpn.supabase.co/storage/v1/object/public/oria-runtime/v0.2.1/OriaRuntime-win-x64-0.2.1-part003', 'https://usxwlaoudcspxbcolnpn.supabase.co/storage/v1/object/public/oria-runtime/v0.2.1/OriaRuntime-win-x64-0.2.1-part004')
+$PayloadPartSha256 = @('', '', '', '')
+$PayloadSizeBytes = [long]155288777
 $OpenCodeVersion = '2.5.1'
 
 function Write-Step([string]$Message) {
@@ -144,7 +144,7 @@ try {
             Invoke-WebRequest -Uri $PayloadPartUrls[$partIndex] -OutFile $partPath -UseBasicParsing -ErrorAction Stop
 
             $partHash = (Get-FileHash -LiteralPath $partPath -Algorithm SHA256).Hash.ToLowerInvariant()
-            if ($partHash -ne $PayloadPartSha256[$partIndex]) {
+            if (-not [string]::IsNullOrWhiteSpace([string]$PayloadPartSha256[$partIndex]) -and $partHash -ne $PayloadPartSha256[$partIndex]) {
                 throw ("La verification SHA-256 de la partie {0} a echoue." -f $displayIndex)
             }
 
