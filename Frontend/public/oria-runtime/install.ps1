@@ -5,11 +5,11 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-$RuntimeVersion = '0.2.1'
-$PayloadSha256 = '6090bd10548c993afcfa0290770db64d6bbf52577c5d7a42fe92b047a741ea6d'
-$PayloadPartUrls = @('https://usxwlaoudcspxbcolnpn.supabase.co/storage/v1/object/public/oria-runtime/v0.2.1/OriaRuntime-win-x64-0.2.1-part001', 'https://usxwlaoudcspxbcolnpn.supabase.co/storage/v1/object/public/oria-runtime/v0.2.1/OriaRuntime-win-x64-0.2.1-part002', 'https://usxwlaoudcspxbcolnpn.supabase.co/storage/v1/object/public/oria-runtime/v0.2.1/OriaRuntime-win-x64-0.2.1-part003', 'https://usxwlaoudcspxbcolnpn.supabase.co/storage/v1/object/public/oria-runtime/v0.2.1/OriaRuntime-win-x64-0.2.1-part004')
-$PayloadPartSha256 = @('', '', '', '')
-$PayloadSizeBytes = [long]155288777
+$RuntimeVersion = '0.2.2'
+$PayloadSha256 = '06440f581170c564969c3560b3564bea333163f2cc8103d1a82dc8b81020745e'
+$PayloadPartUrls = @('https://usxwlaoudcspxbcolnpn.supabase.co/storage/v1/object/public/oria-runtime/v0.2.2/OriaRuntime-win-x64-0.2.2-part001', 'https://usxwlaoudcspxbcolnpn.supabase.co/storage/v1/object/public/oria-runtime/v0.2.2/OriaRuntime-win-x64-0.2.2-part002', 'https://usxwlaoudcspxbcolnpn.supabase.co/storage/v1/object/public/oria-runtime/v0.2.2/OriaRuntime-win-x64-0.2.2-part003', 'https://usxwlaoudcspxbcolnpn.supabase.co/storage/v1/object/public/oria-runtime/v0.2.2/OriaRuntime-win-x64-0.2.2-part004')
+$PayloadPartSha256 = @('50ad622a3dcc2ea75da9e34f608605e5123fdf65566837922cbc0691d3077f2a', 'ce52ac0bd68e68aada7f4f702a2a2bd3ff71ea5b88cbfe8de90b0fdf6d033fad', '2d2c1fe4d2261c5c9684ce2ba02d9e15486494b7da056ca334b7bfcc040648e2', 'ce16fa11d5894a63b3763d7d6e1081a1be3fd074b66a1e57d6b0d1b1fcce1715')
+$PayloadSizeBytes = [long]156330350
 $OpenCodeVersion = '2.5.1'
 
 function Write-Step([string]$Message) {
