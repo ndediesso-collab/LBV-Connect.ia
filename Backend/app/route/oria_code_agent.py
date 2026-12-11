@@ -47,7 +47,7 @@ def _owner_headers(
 
 class AgentPlanPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    prompt: str = Field(min_length=1, max_length=8000)
+    prompt: str = Field(min_length=1, max_length=32000)
 
 
 @router.get("/wallet")
