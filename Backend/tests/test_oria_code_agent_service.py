@@ -319,3 +319,13 @@ def test_validate_plan_rejects_git_push_and_dependency_install():
                 "commands": [{"command": command, "args": args, "working_directory": ".", "timeout_seconds": 30}],
                 "notes": [],
             })
+
+def test_dispatch_task_accepts_prompt_above_legacy_8000_limit(monkeypatch):
+    model = FakeModel({})
+    service = make_service(monkeypatch, model)
+    prompt = "Crée un site vitrine accessible et responsive. " + ("Détail de conception. " * 500)
+
+    result = service.dispatch_task(OWNER, PROJECT, prompt, "request-long-123")
+
+    assert result["status"] == "queued"
+    assert service.runtime_service.kwargs["payload"]["prompt"] == prompt
