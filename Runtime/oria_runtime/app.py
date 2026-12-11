@@ -169,7 +169,10 @@ class OriaRuntime:
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
-                    logger.warning("Connexion Oria interrompue (%s).", type(exc).__name__)
+                    # Keep the exception class in the summary and the traceback in
+                    # the local log so connection failures can be diagnosed without
+                    # exposing access tokens or signing keys.
+                    logger.exception("Connexion Oria interrompue (%s).", type(exc).__name__)
                     await asyncio.sleep(delay)
                     delay = min(delay * 2, 30)
         finally:
