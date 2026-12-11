@@ -949,7 +949,7 @@ export default function OriaCodePage() {
                 </div>
                 {showActivityPanel && <aside aria-label="Progression de la mission" className="fixed inset-x-0 bottom-0 z-40 flex max-h-[58dvh] flex-col border-t border-border bg-surface shadow-2xl xl:relative xl:inset-auto xl:z-auto xl:h-full xl:max-h-none xl:w-[340px] xl:shrink-0 xl:border-l xl:border-t-0 xl:shadow-none">
                   <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-4">
-                    <div className="flex min-w-0 items-center gap-2"><div className="grid size-8 shrink-0 place-items-center rounded-xl bg-surface-tertiary"><Activity size={15}/></div><div className="min-w-0"><h3 className="text-xs font-semibold">Progression en direct</h3><p className="mt-0.5 text-[9px] text-muted">Flux d'exécution du Runtime local</p></div></div>
+                    <div className="flex min-w-0 items-center gap-2"><div className="grid size-8 shrink-0 place-items-center rounded-xl bg-surface-tertiary"><Activity size={15}/></div><div className="min-w-0"><h3 className="text-xs font-semibold">Progression en direct</h3><p className="mt-0.5 text-[9px] text-muted">Flux d&apos;exécution du Runtime local</p></div></div>
                     <button type="button" onClick={() => setShowActivityPanel(false)} aria-label="Fermer l&apos;activité" className="grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface-secondary"><X size={15}/></button>
                   </div>
                   {focusedTask ? <div className="border-b border-border px-4 py-3">
