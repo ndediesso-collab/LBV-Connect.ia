@@ -1,0 +1,73 @@
+name: Oria Runtime MSIX validation
+
+on:
+  push:
+    branches:
+      - feature/oria-runtime-msix-foundation
+    paths:
+      - "Runtime/**"
+      - "Oria_Runtime_MSIX_BuildKit/**"
+      - ".github/workflows/oria-runtime-msix-validation.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "Runtime/**"
+      - "Oria_Runtime_MSIX_BuildKit/**"
+      - ".github/workflows/oria-runtime-msix-validation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: oria-runtime-msix-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  runtime-tests:
+    name: Runtime tests on Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: Runtime/requirements.txt
+      - name: Install Runtime and test dependencies
+        working-directory: Runtime
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pytest
+      - name: Run Runtime tests
+        working-directory: Runtime
+        run: python -m pytest -q tests
+
+  msix-static-validation:
+    name: Validate MSIX manifest and PowerShell build script
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse build script and manifest template
+        shell: pwsh
+        run: |
+          $scriptPath = "Oria_Runtime_MSIX_BuildKit/build/Build-OriaRuntimeMsix.ps1"
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            $scriptPath,
+            [ref]$tokens,
+            [ref]$errors
+          ) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | Format-List
+            throw "Le script PowerShell MSIX contient des erreurs de syntaxe."
+          }
+
+          [xml]$manifest = Get-Content "Oria_Runtime_MSIX_BuildKit/package/AppxManifest.xml.template" -Raw
+          if (-not $manifest.Package) {
+            throw "Le modèle de manifeste MSIX est invalide."
+          }
+
+          Write-Host "MSIX PowerShell syntax and XML manifest: OK"
