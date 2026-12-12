@@ -6,7 +6,8 @@
       "work/oria-code-opencode-completion": false,
       "fix/oria-code-reenroll-revoked-device": false,
       "feature/oria-code-chat-workspace": false,
-      "debug/oria-runtime-connection-diagnostics": false
+      "debug/oria-runtime-connection-diagnostics": false,
+      "feature/oria-runtime-msix-foundation": false
     }
   }
 }

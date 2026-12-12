@@ -1,0 +1,17 @@
+# Generated MSIX package output
+out/
+artifacts/
+staging/
+payload/
+*.msix
+*.msixbundle
+*.msixupload
+*.appx
+*.appxbundle
+*.cer
+*.pfx
+*.p12
+*.zip
+
+# Local package identity / signing settings
+*.local.json
