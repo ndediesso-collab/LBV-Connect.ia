@@ -2,9 +2,23 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+
+def _expanded_path(value: str | Path) -> Path:
+    """Expand user and environment placeholders in Windows package paths."""
+    raw = os.path.expanduser(str(value))
+    raw = os.path.expandvars(raw)
+    if os.name != "nt":
+        raw = re.sub(
+            r"%([^%]+)%",
+            lambda match: os.getenv(match.group(1), match.group(0)),
+            raw,
+        )
+    return Path(raw).resolve()
 
 
 @dataclass(frozen=True)
@@ -25,7 +39,7 @@ class RuntimeConfig:
 
     @classmethod
     def load(cls, path: str | Path) -> "RuntimeConfig":
-        config_path = Path(path).expanduser().resolve()
+        config_path = _expanded_path(path)
         if not config_path.is_file():
             raise FileNotFoundError(f"Configuration Oria introuvable : {config_path}")
         raw: Any = json.loads(config_path.read_text(encoding="utf-8"))
@@ -34,8 +48,8 @@ class RuntimeConfig:
         backend_url = str(raw.get("backend_url") or os.getenv("ORIA_BACKEND_URL") or "").strip().rstrip("/")
         if not backend_url.startswith(("https://", "http://127.0.0.1", "http://localhost")):
             raise ValueError("Renseigne l'URL HTTPS du backend Oria dans runtime.json.")
-        data_dir = Path(raw.get("data_dir") or config_path.parent).expanduser().resolve()
-        workspace_root = Path(raw.get("workspace_root") or (data_dir / "Projects")).expanduser().resolve()
+        data_dir = _expanded_path(raw.get("data_dir") or config_path.parent)
+        workspace_root = _expanded_path(raw.get("workspace_root") or (data_dir / "Projects"))
         port = int(raw.get("engine_port", 4096))
         inference_port = int(raw.get("inference_port", 4097))
         if (
