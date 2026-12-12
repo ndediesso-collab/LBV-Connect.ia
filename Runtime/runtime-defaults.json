@@ -1,0 +1,13 @@
+{
+  "backend_url": "https://lbv-connect-api.onrender.com",
+  "runtime_version": "0.3.0",
+  "opencode_version": "2.5.1",
+  "device_name": "Windows PC",
+  "engine_command": "opencode",
+  "engine_port": 4096,
+  "inference_port": 4097,
+  "heartbeat_seconds": 20,
+  "sync_interval_seconds": 10,
+  "max_task_seconds": 1800,
+  "max_output_bytes": 65536
+}
