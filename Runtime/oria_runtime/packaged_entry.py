@@ -206,7 +206,8 @@ def _self_test() -> None:
         f"Python embarqué: {sys.version.split()[0]}\n"
     )
     log_path.write_text(content, encoding="utf-8")
-    print(content, end="")
+    if sys.stdout is not None:
+        print(content, end="")
 
 
 def _enroll(config_path: Path, token: str) -> None:
