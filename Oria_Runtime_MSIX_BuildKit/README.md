@@ -11,6 +11,10 @@ L'objectif est de remplacer l'installation cliente par script PowerShell par un 
 
 Le Store ne devient pas un intermédiaire dans l'exécution des missions.
 
+## Dépendance tierce : OpenCode
+
+Le moteur OpenCode est un composant tiers embarqué dans le Runtime. Le dépôt officiel `anomalyco/opencode` indique une licence MIT. Le package devra donc inclure le texte de licence et les mentions de copyright applicables, ainsi que les avis des autres dépendances redistribuées. La fiche Store et le README devront préciser qu'Oria Runtime est un produit Oria et qu'il n'est ni développé ni affilié à l'équipe OpenCode.
+
 ## Signature et coût
 
 Pour un MSIX soumis et distribué par Microsoft Store, Microsoft signe automatiquement le package après certification. Aucun certificat de signature commercial n'est nécessaire à acheter ou à gérer pour cette voie.
