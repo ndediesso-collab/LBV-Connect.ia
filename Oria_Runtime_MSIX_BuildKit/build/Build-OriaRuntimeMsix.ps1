@@ -83,8 +83,8 @@ if (-not (Test-Path -LiteralPath $PythonPath -PathType Leaf)) {
 $pythonVersion = & $PythonPath -c "import sys; print('%d.%d' % sys.version_info[:2])"
 if ($LASTEXITCODE -ne 0) { throw "Impossible d'exécuter Python : $PythonPath" }
 $parsedPython = [version]("$pythonVersion.0")
-if ($parsedPython -lt [version]'3.10.0' -or $parsedPython -ge [version]'3.16.0') {
-    throw "Version Python non prise en charge par le build : $pythonVersion. Utilise Python 3.10 à 3.15."
+if ($parsedPython -lt [version]'3.10.0' -or $parsedPython -ge [version]'3.15.0') {
+    throw "Version Python non prise en charge par le build : $pythonVersion. Utilise Python 3.10 à 3.14."
 }
 
 $engineVersionText = (& $OpenCodePath --version 2>&1 | Out-String).Trim()
@@ -148,6 +148,9 @@ try {
         '--hidden-import', 'websockets.asyncio.client',
         '--hidden-import', 'websockets.asyncio.connection',
         '--hidden-import', 'psutil._psutil_windows',
+        '--hidden-import', 'tkinter',
+        '--hidden-import', 'tkinter.messagebox',
+        '--hidden-import', 'tkinter.simpledialog',
         '--add-data', ($defaultsPath + ';.'),
         $launcherPath
     )
@@ -169,6 +172,12 @@ try {
     New-Item -ItemType Directory -Path $engineDir -Force | Out-Null
     Copy-Item -LiteralPath $OpenCodePath -Destination (Join-Path $engineDir 'opencode.exe')
     Copy-Item -LiteralPath $defaultsPath -Destination (Join-Path $packageRoot 'runtime-defaults.json')
+
+    Write-Step "Test autonome du binaire compilé avant empaquetage..."
+    & (Join-Path $packageRoot 'OriaRuntime.exe') --self-test
+    if ($LASTEXITCODE -ne 0) {
+        throw "Le binaire Runtime compilé n'a pas passé son test autonome."
+    }
 
     $assetsDir = Join-Path $packageRoot 'Assets'
     New-Item -ItemType Directory -Path $assetsDir -Force | Out-Null
