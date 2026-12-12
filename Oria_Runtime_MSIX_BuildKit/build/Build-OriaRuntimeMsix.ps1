@@ -29,7 +29,7 @@ function Write-Step([string]$Message) {
 
 function New-OriaLogo([string]$Path, [int]$Size) {
     Add-Type -AssemblyName System.Drawing
-    $bitmap = New-Object System.Drawing.Bitmap(
+    $bitmap = [System.Drawing.Bitmap]::new(
         $Size,
         $Size,
         [System.Drawing.Imaging.PixelFormat]::Format32bppArgb
@@ -41,7 +41,7 @@ function New-OriaLogo([string]$Path, [int]$Size) {
         $graphics.Clear([System.Drawing.Color]::FromArgb(0, 0, 0))
         $margin = [int][Math]::Round($Size * 0.16)
         $stroke = [single][Math]::Max(2, [Math]::Round($Size * 0.105))
-        $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::White, $stroke)
+        $pen = [System.Drawing.Pen]::new([System.Drawing.Color]::White, $stroke)
         $graphics.DrawEllipse(
             $pen,
             $margin,
@@ -180,7 +180,7 @@ try {
     New-Item -ItemType Directory -Path $licensesDir -Force | Out-Null
     Copy-Item -LiteralPath $openCodeLicensePath -Destination (Join-Path $licensesDir 'OpenCode-MIT-LICENSE.txt')
 
-    $sitePackages = & $buildPython -c "import sysconfig; print(sysconfig.get_paths()['purelib'])"
+    $sitePackages = (& $buildPython -c "import sysconfig; print(sysconfig.get_paths()['purelib'])" | Out-String).Trim()
     $pythonLicensesDir = Join-Path $licensesDir 'Python'
     New-Item -ItemType Directory -Path $pythonLicensesDir -Force | Out-Null
     Get-ChildItem -LiteralPath $sitePackages -Directory -Filter '*.dist-info' | ForEach-Object {
