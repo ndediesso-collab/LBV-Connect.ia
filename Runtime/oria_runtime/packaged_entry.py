@@ -126,6 +126,42 @@ def _read_enrollment_token(token_file: Path) -> str:
     return token
 
 
+def _prompt_enrollment_token() -> str | None:
+    """Show a masked first-run enrollment prompt in the Store-installed app."""
+    try:
+        import tkinter as tk
+        from tkinter import messagebox, simpledialog
+    except Exception as exc:
+        raise RuntimeError(
+            "L'interface d'association Windows est indisponible dans ce package."
+        ) from exc
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        messagebox.showinfo(
+            "Associer Oria Runtime",
+            "Ouvre Oria Code > Mes ordinateurs, puis génère un code temporaire. "
+            "Ce code est à usage unique et expire rapidement. Reviens ensuite ici.",
+            parent=root,
+        )
+        token = simpledialog.askstring(
+            "Association sécurisée",
+            "Colle le code temporaire Oria :",
+            show="*",
+            parent=root,
+        )
+    finally:
+        root.destroy()
+
+    if token is None:
+        return None
+    token = token.strip()
+    if not _TOKEN_RE.fullmatch(token):
+        raise ValueError("Le code temporaire Oria est invalide ou expiré.")
+    return token
+
+
 def _engine_executable() -> Path:
     root = _payload_root()
     candidates = (
@@ -142,7 +178,7 @@ def _engine_executable() -> Path:
 
 
 def _self_test() -> None:
-    for module in ("httpx", "websockets", "cryptography", "psutil"):
+    for module in ("httpx", "websockets", "cryptography", "psutil", "tkinter"):
         importlib.import_module(module)
     defaults = _load_defaults()
     expected_version = str(defaults.get("opencode_version") or "").strip()
@@ -217,8 +253,12 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 0
 
-        if args.command == "enroll" and not token:
-            parser.error("Un code temporaire est requis pour associer cet ordinateur.")
+        config = RuntimeConfig.load(config_path)
+        if not token and (args.command == "enroll" or not config.device_id):
+            token = _prompt_enrollment_token()
+            if token is None:
+                _LOGGER.info("Association Oria annulée par l'utilisateur.")
+                return 0
 
         if token:
             _enroll(config_path, token)
@@ -227,9 +267,7 @@ def main(argv: list[str] | None = None) -> int:
 
         config = RuntimeConfig.load(config_path)
         if not config.device_id:
-            raise RuntimeError(
-                "Cet ordinateur n'est pas encore associé. Génère un code temporaire dans Oria Code."
-            )
+            raise RuntimeError("L'association de cet ordinateur n'a pas été confirmée par Oria.")
         runtime = OriaRuntime(config)
         try:
             asyncio.run(runtime.run())
