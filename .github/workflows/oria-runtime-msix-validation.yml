@@ -71,3 +71,84 @@ jobs:
           }
 
           Write-Host "MSIX PowerShell syntax and XML manifest: OK"
+
+  msix-build-validation:
+    name: Build and inspect unsigned MSIX on Windows
+    runs-on: windows-latest
+    needs:
+      - runtime-tests
+      - msix-static-validation
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Download and verify OpenCode 2.5.1
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:TEMP "opencode-windows-x64-2.5.1.zip"
+          $extract = Join-Path $env:TEMP "opencode-windows-x64-2.5.1"
+          Invoke-WebRequest -Uri "https://github.com/anomalyco/opencode/releases/download/v2.5.1/opencode-windows-x64.zip" -OutFile $archive
+          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expected = "0072544b2a8bc9c8abbd866c7989bf41e70e8ff003b077acec8edbe63e7fe430"
+          if ($actual -ne $expected) {
+            throw "L'empreinte SHA-256 du binaire OpenCode ne correspond pas à la publication v2.5.1."
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $extract -Force
+          $engine = Get-ChildItem -LiteralPath $extract -Recurse -File -Filter "opencode.exe" | Select-Object -First 1
+          if (-not $engine) { throw "opencode.exe est absent de l'archive officielle." }
+          $version = (& $engine.FullName --version 2>&1 | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch "2.5.1") {
+            throw "La version du moteur extraite est incorrecte : $version"
+          }
+          "OPENCODE_PATH=$($engine.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Build unsigned Store MSIX with validation identity
+        shell: pwsh
+        run: |
+          $script = "Oria_Runtime_MSIX_BuildKit/build/Build-OriaRuntimeMsix.ps1"
+          $python = (Get-Command python.exe).Source
+          & $script `
+            -PackageIdentityName "Oria.Runtime.BuildValidation" `
+            -PackagePublisher "CN=Oria MSIX Build Validation" `
+            -PublisherDisplayName "Oria" `
+            -Version "0.3.0.0" `
+            -OpenCodePath $env:OPENCODE_PATH `
+            -PythonPath $python
+          $msix = "Oria_Runtime_MSIX_BuildKit/out/OriaRuntime-0.3.0.0-x64.msix"
+          if (-not (Test-Path -LiteralPath $msix -PathType Leaf)) {
+            throw "Le script n'a pas produit le package MSIX attendu."
+          }
+          "MSIX_PATH=$((Resolve-Path $msix).Path)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Unpack and inspect generated MSIX
+        shell: pwsh
+        run: |
+          $sdkRoot = Join-Path ([System.Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) "Windows Kits/10/bin"
+          $makeAppx = Get-ChildItem -LiteralPath $sdkRoot -Recurse -Filter MakeAppx.exe -File |
+            Where-Object { $_.FullName -match '\\x64\\MakeAppx\.exe } |
+            Sort-Object -Property FullName -Descending |
+            Select-Object -First 1
+          if (-not $makeAppx) { throw "MakeAppx.exe est introuvable pour l'inspection." }
+          $unpack = Join-Path $env:TEMP "oria-msix-unpacked"
+          & $makeAppx.FullName unpack /p $env:MSIX_PATH /d $unpack /o
+          if ($LASTEXITCODE -ne 0) { throw "Impossible de décompresser le package MSIX créé." }
+          $required = @(
+            "AppxManifest.xml",
+            "OriaRuntime.exe",
+            "runtime-defaults.json",
+            "tools/engine/opencode.exe",
+            "Assets/StoreLogo.png",
+            "Assets/Square150x150Logo.png",
+            "Assets/Square44x44Logo.png",
+            "Licenses/OpenCode-MIT-LICENSE.txt"
+          )
+          foreach ($relative in $required) {
+            $candidate = Join-Path $unpack ($relative.Replace('/', '\\'))
+            if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+              throw "Fichier obligatoire absent du package : $relative"
+            }
+          }
+          [xml]$manifest = Get-Content (Join-Path $unpack "AppxManifest.xml") -Raw
+          if ($manifest.Package.Identity.Name -ne "Oria.Runtime.BuildValidation") {
+            throw "L'identité de validation n'a pas été injectée dans le manifeste."
+          }
+          Write-Host "Unsigned MSIX build and package contents: OK"
