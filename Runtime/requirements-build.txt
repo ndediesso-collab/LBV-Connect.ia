@@ -1,0 +1,2 @@
+# Windows x64 packaging toolchain for the Oria Runtime MSIX payload.
+pyinstaller==6.22.3
