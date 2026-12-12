@@ -124,7 +124,7 @@ jobs:
         run: |
           $sdkRoot = Join-Path ([System.Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) "Windows Kits/10/bin"
           $makeAppx = Get-ChildItem -LiteralPath $sdkRoot -Recurse -Filter MakeAppx.exe -File |
-            Where-Object { $_.FullName -match '\\x64\\MakeAppx\.exe } |
+            Where-Object { $_.Directory.Name -eq 'x64' } |
             Sort-Object -Property FullName -Descending |
             Select-Object -First 1
           if (-not $makeAppx) { throw "MakeAppx.exe est introuvable pour l'inspection." }
