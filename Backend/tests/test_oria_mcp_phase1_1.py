@@ -162,9 +162,14 @@ def test_execute_tool_rejects_unapproved_tool_before_network(monkeypatch):
 
 
 def test_phase_1_1_approval_endpoint_is_declared_in_openapi():
-    from app.main import app
+    # Mount only the Plugins router: importing app.main pulls every unrelated
+    # application dependency into this focused MCP contract test.
+    from fastapi import FastAPI
+    from app.route.oria_plugins import router as plugins_router
 
-    schema = app.openapi()
+    test_app = FastAPI()
+    test_app.include_router(plugins_router, prefix="/plugins")
+    schema = test_app.openapi()
     assert "put" in schema["paths"]["/plugins/mcp/connections/{connection_id}/tools/approvals"]
 
 
