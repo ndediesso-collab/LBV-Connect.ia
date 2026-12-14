@@ -144,15 +144,14 @@ def test_stop_message_lists_results_already_received():
     assert "supabase list tables : action non aboutie" in session.stop_message
 
 
-def test_stop_message_keeps_all_completed_actions_up_to_the_message_limit():
+def test_stop_message_keeps_every_completed_action_without_an_artificial_cap():
     session = make_session(FakeCreditRepository())
-    for index in range(20):
+    for index in range(25):
         session.record_tool_result(f"github_action_{index}", {"success": True})
-    session.record_tool_result("github_action_over_limit", {"success": True})
 
+    assert len(session.completed_actions) == 25
     assert "github action 0 : résultat obtenu" in session.stop_message
-    assert "github action 19 : résultat obtenu" in session.stop_message
-    assert "github action over limit" not in session.stop_message
+    assert "github action 24 : résultat obtenu" in session.stop_message
 
 
 
@@ -171,8 +170,6 @@ class _OpenAIResponses:
 
 
 class _OpenAIPluginExecutor:
-    MAX_CALLS_PER_TURN = 20
-
     def __init__(self):
         self.calls = []
 
@@ -220,7 +217,7 @@ def _openai_tool_response(index):
     }
 
 
-def test_openai_plugin_loop_executes_eight_actions_in_one_message(monkeypatch):
+def test_openai_plugin_loop_executes_more_than_twenty_actions_in_one_message(monkeypatch):
     from types import SimpleNamespace
     from app.services.openai_service import OpenAIService
 
@@ -232,7 +229,7 @@ def test_openai_plugin_loop_executes_eight_actions_in_one_message(monkeypatch):
         "usage": _openai_usage(),
     }
     responses = _OpenAIResponses(
-        [_openai_tool_response(i) for i in range(7)] + [final]
+        [_openai_tool_response(i) for i in range(24)] + [final]
     )
     service = OpenAIService(
         client=SimpleNamespace(responses=responses),
@@ -250,13 +247,13 @@ def test_openai_plugin_loop_executes_eight_actions_in_one_message(monkeypatch):
         plugin_billing=billing,
     )
 
-    # Initial response, seven tool continuations and one final response.
+    # Initial response, 24 tool continuations and one final response.
     assert result is final
-    assert len(parts) == 9
-    assert len(responses.requests) == 8
-    assert len(executor.calls) == 8  # eight tool actions in one message
-    assert len(billing.reservations) == 8
-    assert usage["total_tokens"] == 126
+    assert len(parts) == 26
+    assert len(responses.requests) == 25
+    assert len(executor.calls) == 25
+    assert len(billing.reservations) == 25
+    assert usage["total_tokens"] == 364
 
 
 def test_openai_plugin_loop_does_not_call_provider_when_extension_is_refused():

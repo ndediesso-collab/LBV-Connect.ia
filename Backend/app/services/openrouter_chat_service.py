@@ -441,7 +441,7 @@ class OpenRouterChatService:
                     "max_uses": 3, "max_total_results": 15,
                 }
             }]
-            # max_uses limite les recherches : max_tool_calls borne en plus les tours.
+            # max_uses limite les recherches ; le plafond global est réservé aux requêtes hors Plugins.
             payload["max_tool_calls"] = 3
         if free_web_limits:
             from app.services.free_web_policy import validate_free_web_request, free_exa_tool
@@ -484,7 +484,9 @@ class OpenRouterChatService:
                 })
                 existing_tools = list(payload.get("tools") or [])
                 payload["tools"] = existing_tools + self._openrouter_function_tools(definitions)
-                payload["max_tool_calls"] = OriaPluginToolExecutor.MAX_CALLS_PER_TURN + (3 if web else 0)
+                # Les continuations Plugins sont autorisées par la réservation de crédits.
+                # Un plafond global fournisseur limiterait aussi les appels de fonctions.
+                payload.pop("max_tool_calls", None)
             else:
                 payload["messages"].insert(0, {
                     "role": "system",
@@ -677,7 +679,6 @@ class OpenRouterChatService:
                     )
                 assistant_tool_calls: list[dict[str, Any]] = []
                 tool_messages: list[dict[str, Any]] = []
-                tool_limit_reached = False
                 for raw_call in tool_calls:
                     if not isinstance(raw_call, Mapping):
                         continue
@@ -688,16 +689,7 @@ class OpenRouterChatService:
                     name = str(function.get("name") or "").strip()
                     arguments = self._tool_call_arguments(function.get("arguments"))
                     total_calls += 1
-                    if total_calls > OriaPluginToolExecutor.MAX_CALLS_PER_TURN:
-                        if plugin_billing is not None:
-                            plugin_billing.mark_interrupted("tool_limit")
-                            tool_limit_reached = True
-                            break
-                        raise OpenRouterBillingUncertainError(
-                            "Limite locale d'actions Plugins atteinte sans contrôle de facturation.",
-                            request_id=request_id,
-                        )
-                    elif name not in allowed_tool_names:
+                    if name not in allowed_tool_names:
                         result = {
                             "success": False,
                             "error": "Cet outil n'est pas autorisé pour les services demandés.",
@@ -728,10 +720,6 @@ class OpenRouterChatService:
                     })
 
                 if not assistant_tool_calls:
-                    if tool_limit_reached and plugin_billing is not None:
-                        final_content = plugin_billing.stop_message
-                        final_finish_reason = "oria_tool_limit"
-                        break
                     raise OpenRouterBillingUncertainError(
                         "Appel d'outil OpenRouter incomplet.", request_id=request_id,
                     )
@@ -741,11 +729,6 @@ class OpenRouterChatService:
                     "tool_calls": assistant_tool_calls,
                 })
                 payload["messages"].extend(tool_messages)
-
-                if tool_limit_reached:
-                    final_content = plugin_billing.stop_message
-                    final_finish_reason = "oria_tool_limit"
-                    break
 
                 # L'extension est réservée sur la même réservation initiale.
                 # Le fournisseur n'est rappelé qu'après confirmation atomique.

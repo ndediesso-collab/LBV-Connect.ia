@@ -156,8 +156,6 @@ class _FakeResponses:
 
 
 class _FakeExecutor:
-    MAX_CALLS_PER_TURN = 20
-
     def __init__(self):
         self.calls = []
 

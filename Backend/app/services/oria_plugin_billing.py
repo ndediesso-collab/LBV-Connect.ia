@@ -67,9 +67,6 @@ class OriaPluginBillingExtension:
 
     def record_tool_result(self, tool_name: str, result: Any) -> None:
         """Keep a concise, non-sensitive trace for a graceful stop message."""
-        # Keep every completed step visible when a long tool run is stopped.
-        if len(self.completed_actions) >= 20:
-            return
         name = " ".join(str(tool_name or "plugin").replace("_", " ").split())[:70]
         if isinstance(result, dict) and result.get("success") is True:
             status = "résultat obtenu"
@@ -105,14 +102,6 @@ class OriaPluginBillingExtension:
                 "de poursuivre après le renouvellement ou le changement de pack."
                 + self._completed_actions_text()
             )
-        if self.interrupted_reason == "tool_limit":
-            return (
-                "J'ai atteint la limite de sécurité des actions de plugins pour "
-                "ce message. Voici les étapes déjà traitées. Vous pouvez me "
-                "demander de poursuivre avec un nouveau message en précisant "
-                "l'étape restante."
-                + self._completed_actions_text()
-            )
         return (
             "J'ai pu effectuer une partie de votre demande, mais je me suis "
             "arrêté car votre solde ne permet plus de réserver les crédits "
@@ -125,7 +114,7 @@ class OriaPluginBillingExtension:
     def mark_interrupted(self, reason: str = "credits") -> None:
         if self.interrupted_reason is None:
             self.interrupted_reason = (
-                reason if reason in {"credits", "api_budget", "tool_limit"} else "credits"
+                reason if reason in {"credits", "api_budget"} else "credits"
             )
 
     def reserve_next_call(self, *, estimated_input_tokens: int) -> None:

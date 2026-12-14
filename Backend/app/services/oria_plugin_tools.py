@@ -453,9 +453,7 @@ _TOOL_PROVIDER = {
 class OriaPluginToolExecutor:
     """Exécuteur des lectures externes et de la préparation d'e-mails confirmables."""
 
-    # Hard per-message ceiling shared by OpenAI and OpenRouter tool loops.
-    # Keep this bounded; provider continuations are separately credit-reserved.
-    MAX_CALLS_PER_TURN = 20
+    # Continuations are bounded financially by the incremental credit reservation.
     MAX_MODEL_RESULT_CHARS = 24_000
 
     def __init__(self, user_id: str):
