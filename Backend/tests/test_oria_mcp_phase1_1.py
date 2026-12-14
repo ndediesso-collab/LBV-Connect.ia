@@ -168,7 +168,7 @@ def test_phase_1_1_approval_endpoint_is_declared_in_openapi():
     from app.route.oria_plugins import router as plugins_router
 
     test_app = FastAPI()
-    test_app.include_router(plugins_router, prefix="/plugins")
+    test_app.include_router(plugins_router)
     schema = test_app.openapi()
     assert "put" in schema["paths"]["/plugins/mcp/connections/{connection_id}/tools/approvals"]
 
