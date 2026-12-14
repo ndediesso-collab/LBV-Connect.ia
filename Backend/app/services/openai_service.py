@@ -3552,7 +3552,6 @@ class OpenAIService:
         web_search_total = 0
         usage_parts: list[dict[str, Any]] = []
         seen_request_ids: set[str] = set()
-        total_calls = 0
         current = response
         # Les tours IA ne sont plus bornés par un chiffre fixe : chaque
         # continuation est autorisée par une extension de réservation.
@@ -3588,12 +3587,6 @@ class OpenAIService:
 
             function_outputs = []
             for call in function_calls:
-                total_calls += 1
-                if total_calls > OriaPluginToolExecutor.MAX_CALLS_PER_TURN:
-                    if plugin_billing is not None:
-                        plugin_billing.mark_interrupted("tool_limit")
-                        return current, usage_totals, web_search_total, usage_parts
-                    raise RuntimeError("ORIA Plugins a dépassé la limite d'appels par message.")
                 call_id = str(self._value(call, "call_id", "") or "")
                 name = str(self._value(call, "name", "") or "")
                 raw_arguments = self._value(call, "arguments", "{}")
