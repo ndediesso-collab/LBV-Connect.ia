@@ -144,6 +144,17 @@ def test_stop_message_lists_results_already_received():
     assert "supabase list tables : action non aboutie" in session.stop_message
 
 
+def test_stop_message_keeps_all_completed_actions_up_to_the_message_limit():
+    session = make_session(FakeCreditRepository())
+    for index in range(20):
+        session.record_tool_result(f"github_action_{index}", {"success": True})
+    session.record_tool_result("github_action_over_limit", {"success": True})
+
+    assert "github action 0 : résultat obtenu" in session.stop_message
+    assert "github action 19 : résultat obtenu" in session.stop_message
+    assert "github action over limit" not in session.stop_message
+
+
 
 def _openai_usage():
     return {"input_tokens": 10, "output_tokens": 4, "total_tokens": 14}
