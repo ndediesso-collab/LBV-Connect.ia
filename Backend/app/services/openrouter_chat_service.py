@@ -441,7 +441,7 @@ class OpenRouterChatService:
                     "max_uses": 3, "max_total_results": 15,
                 }
             }]
-            # max_uses limite les recherches : max_tool_calls borne en plus les tours.
+            # max_uses limite les recherches ; le plafond global est réservé aux requêtes hors Plugins.
             payload["max_tool_calls"] = 3
         if free_web_limits:
             from app.services.free_web_policy import validate_free_web_request, free_exa_tool
@@ -679,7 +679,7 @@ class OpenRouterChatService:
                     )
                 assistant_tool_calls: list[dict[str, Any]] = []
                 tool_messages: list[dict[str, Any]] = []
-                        for raw_call in tool_calls:
+                for raw_call in tool_calls:
                     if not isinstance(raw_call, Mapping):
                         continue
                     call_id = str(raw_call.get("id") or "").strip()
