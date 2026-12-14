@@ -8,7 +8,7 @@ from time import perf_counter
 import json
 import re
 
-from app.services.oria_plugin_tools import (
+from app.services.oria_universal_plugin_executor import (
     OriaPluginToolExecutor,
     gmail_send_requested,
     plugin_tools_requested,
@@ -3939,7 +3939,7 @@ class OpenAIService:
         tools = self._build_tools(web)
         plugin_executor = None
         plugin_tool_definitions: list[dict[str, Any]] = []
-        if plugin_user_id and not free_web_limits and plugin_tools_requested(message):
+        if plugin_user_id and not free_web_limits and plugin_tools_requested(message, user_id=plugin_user_id):
             candidate_executor = OriaPluginToolExecutor(plugin_user_id)
             try:
                 plugin_tool_definitions = candidate_executor.tools_for_message(message)
@@ -4184,7 +4184,7 @@ class OpenAIService:
         `generation_id` permet au routeur/frontend d'ignorer un ancien flux
         après un smart restart sans mélanger deux réponses.
         """
-        if plugin_user_id and plugin_tools_requested(message):
+        if plugin_user_id and plugin_tools_requested(message, user_id=plugin_user_id):
             # La boucle d'outils s'exécute avant la publication du texte final.
             # Le frontend reçoit ensuite le résultat dans le flux SSE habituel.
             result = self.chat(

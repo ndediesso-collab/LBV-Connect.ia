@@ -39,7 +39,7 @@ except ImportError:  # tests locaux depuis ce dossier de travail
     )
 
 
-from app.services.oria_plugin_tools import (
+from app.services.oria_universal_plugin_executor import (
     OriaPluginToolExecutor,
     gmail_send_requested,
     plugin_tools_requested,
@@ -453,7 +453,7 @@ class OpenRouterChatService:
             payload["max_tool_calls"] = 1
 
         is_plugin_request = (
-            bool(plugin_user_id and plugin_tools_requested(message))
+            bool(plugin_user_id and plugin_tools_requested(message, user_id=plugin_user_id))
             if plugin_requested is None else bool(plugin_requested)
         )
         if is_plugin_request and not free_web_limits:
@@ -543,7 +543,7 @@ class OpenRouterChatService:
 
     @staticmethod
     def _plugin_context(message: str, plugin_user_id: str | None):
-        requested = bool(plugin_user_id and plugin_tools_requested(message))
+        requested = bool(plugin_user_id and plugin_tools_requested(message, user_id=plugin_user_id))
         if not requested:
             return None, [], False
         executor = OriaPluginToolExecutor(str(plugin_user_id))
@@ -844,7 +844,7 @@ class OpenRouterChatService:
         plugin_billing: Any | None = None,
     ) -> Iterator[dict[str, Any]]:
         """Traduit SSE OpenRouter en événements proches du flux ORIA existant."""
-        if plugin_user_id and plugin_tools_requested(message):
+        if plugin_user_id and plugin_tools_requested(message, user_id=plugin_user_id):
             result = self.chat(
                 model=model, message=message, web=web, attachments=attachments,
                 history=history, reasoning_mode=reasoning_mode,

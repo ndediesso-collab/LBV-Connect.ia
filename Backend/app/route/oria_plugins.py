@@ -335,3 +335,145 @@ def cancel_plugin_action(
         return {"success": True, "cancelled": True}
     except Exception as exc:
         _raise_action_approval_error(exc)
+
+
+# ORIA Universal MCP Connect — additive remote-server endpoints.
+from typing import Literal as _MCPAuthLiteral
+from pydantic import BaseModel as _MCPBaseModel, Field as _MCPField
+from app.services import oria_mcp_service as _oria_mcp
+
+
+class MCPConnectionPayload(_MCPBaseModel):
+    name: str = _MCPField(min_length=2, max_length=80)
+    slug: str = _MCPField(min_length=1, max_length=48)
+    server_url: str = _MCPField(min_length=12, max_length=1000)
+    auth_type: _MCPAuthLiteral["none", "bearer", "github_oauth", "google_oauth"]
+    bearer_token: str | None = _MCPField(default=None, min_length=20, max_length=4096)
+
+
+def _raise_mcp_route_error(exc: Exception) -> None:
+    if isinstance(exc, (ValueError, _oria_mcp.OriaMCPError)):
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    logger.exception("ORIA MCP route failed", exc_info=exc)
+    raise HTTPException(
+        status_code=503,
+        detail="Le service ORIA MCP est momentanément indisponible.",
+    ) from exc
+
+
+@router.get("/mcp/catalog")
+def get_mcp_catalog(
+    user_id: str | None = Header(default=None, alias="user-id"),
+    authorization: str | None = Header(default=None, alias="authorization"),
+):
+    _user_id(user_id, authorization)
+    return {"success": True, "catalog": _oria_mcp.catalog()}
+
+
+@router.get("/mcp/connections")
+def get_mcp_connections(
+    user_id: str | None = Header(default=None, alias="user-id"),
+    authorization: str | None = Header(default=None, alias="authorization"),
+):
+    uid = _user_id(user_id, authorization)
+    try:
+        return {"success": True, "connections": _oria_mcp.list_connections(user_id=uid)}
+    except Exception as exc:
+        _raise_mcp_route_error(exc)
+
+
+@router.post("/mcp/connections")
+def create_mcp_connection(
+    payload: MCPConnectionPayload,
+    user_id: str | None = Header(default=None, alias="user-id"),
+    authorization: str | None = Header(default=None, alias="authorization"),
+):
+    uid = _user_id(user_id, authorization)
+    try:
+        connection = _oria_mcp.create_connection(
+            user_id=uid,
+            name=payload.name,
+            slug=payload.slug,
+            server_url=payload.server_url,
+            auth_type=payload.auth_type,
+            bearer_token=payload.bearer_token,
+        )
+        return {"success": True, "connection": connection}
+    except Exception as exc:
+        _raise_mcp_route_error(exc)
+
+
+@router.post("/mcp/connections/{connection_id}/test")
+def test_mcp_connection(
+    connection_id: str,
+    user_id: str | None = Header(default=None, alias="user-id"),
+    authorization: str | None = Header(default=None, alias="authorization"),
+):
+    uid = _user_id(user_id, authorization)
+    try:
+        return _oria_mcp.test_connection(user_id=uid, connection_id=connection_id)
+    except Exception as exc:
+        _raise_mcp_route_error(exc)
+
+
+@router.get("/mcp/connections/{connection_id}/tools")
+def get_mcp_connection_tools(
+    connection_id: str,
+    user_id: str | None = Header(default=None, alias="user-id"),
+    authorization: str | None = Header(default=None, alias="authorization"),
+):
+    uid = _user_id(user_id, authorization)
+    try:
+        connection = _oria_mcp.get_connection(user_id=uid, connection_id=connection_id)
+        approved = connection.get("approved_tools") if isinstance(connection.get("approved_tools"), list) else []
+        approved_set = set(approved)
+        discovered = connection.get("tool_cache") if isinstance(connection.get("tool_cache"), list) else []
+        tools = [
+            {**item, "approved": item.get("name") in approved_set}
+            for item in discovered
+            if isinstance(item, dict)
+        ]
+        return {
+            "success": True,
+            "tools": tools,
+            "approved_tools": approved,
+            "server": connection.get("server_info") or {},
+        }
+    except Exception as exc:
+        _raise_mcp_route_error(exc)
+
+
+@router.delete("/mcp/connections/{connection_id}")
+def delete_mcp_connection(
+    connection_id: str,
+    user_id: str | None = Header(default=None, alias="user-id"),
+    authorization: str | None = Header(default=None, alias="authorization"),
+):
+    uid = _user_id(user_id, authorization)
+    try:
+        _oria_mcp.delete_connection(user_id=uid, connection_id=connection_id)
+        return {"success": True, "deleted": True}
+    except Exception as exc:
+        _raise_mcp_route_error(exc)
+
+# ORIA Universal MCP Connect — Phase 1.1 explicit tool approvals.
+class MCPToolApprovalPayload(_MCPBaseModel):
+    approved_tools: list[str] = _MCPField(default_factory=list, max_length=60)
+
+
+@router.put("/mcp/connections/{connection_id}/tools/approvals")
+def approve_mcp_connection_tools(
+    connection_id: str,
+    payload: MCPToolApprovalPayload,
+    user_id: str | None = Header(default=None, alias="user-id"),
+    authorization: str | None = Header(default=None, alias="authorization"),
+):
+    uid = _user_id(user_id, authorization)
+    try:
+        return _oria_mcp.approve_tools(
+            user_id=uid,
+            connection_id=connection_id,
+            approved_tools=payload.approved_tools,
+        )
+    except Exception as exc:
+        _raise_mcp_route_error(exc)
