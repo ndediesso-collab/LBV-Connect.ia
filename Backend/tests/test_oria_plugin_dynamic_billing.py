@@ -160,7 +160,7 @@ class _OpenAIResponses:
 
 
 class _OpenAIPluginExecutor:
-    MAX_CALLS_PER_TURN = 6
+    MAX_CALLS_PER_TURN = 20
 
     def __init__(self):
         self.calls = []
@@ -209,7 +209,7 @@ def _openai_tool_response(index):
     }
 
 
-def test_openai_plugin_loop_can_exceed_five_provider_responses(monkeypatch):
+def test_openai_plugin_loop_executes_eight_actions_in_one_message(monkeypatch):
     from types import SimpleNamespace
     from app.services.openai_service import OpenAIService
 
@@ -217,11 +217,11 @@ def test_openai_plugin_loop_can_exceed_five_provider_responses(monkeypatch):
         "id": "openai-final",
         "model": "gpt-6-luna",
         "output": [{"type": "message"}],
-        "output_text": "Terminé après six actions.",
+        "output_text": "Terminé après huit actions.",
         "usage": _openai_usage(),
     }
     responses = _OpenAIResponses(
-        [_openai_tool_response(i) for i in range(5)] + [final]
+        [_openai_tool_response(i) for i in range(7)] + [final]
     )
     service = OpenAIService(
         client=SimpleNamespace(responses=responses),
@@ -239,13 +239,13 @@ def test_openai_plugin_loop_can_exceed_five_provider_responses(monkeypatch):
         plugin_billing=billing,
     )
 
-    # Initial response + six continuations = seven provider responses.
+    # Initial response, seven tool continuations and one final response.
     assert result is final
-    assert len(parts) == 7
-    assert len(responses.requests) == 6
-    assert len(executor.calls) == 6  # initial response plus five continuation tool calls
-    assert len(billing.reservations) == 6
-    assert usage["total_tokens"] == 98
+    assert len(parts) == 9
+    assert len(responses.requests) == 8
+    assert len(executor.calls) == 8  # eight tool actions in one message
+    assert len(billing.reservations) == 8
+    assert usage["total_tokens"] == 126
 
 
 def test_openai_plugin_loop_does_not_call_provider_when_extension_is_refused():
