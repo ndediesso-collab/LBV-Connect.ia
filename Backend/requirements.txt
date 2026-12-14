@@ -1,4 +1,4 @@
-annotated-doc==0.0.4
+﻿annotated-doc==0.0.4
 annotated-types==0.7.0
 anyio==4.12.1
 APScheduler==3.11.2
@@ -127,3 +127,6 @@ pypdf>=5,<7
 # ORIA Collaboratif P16: Web Push VAPID
 pywebpush==2.5.0
 static-ffmpeg==3.0
+
+# ORIA Universal MCP Client
+mcp==2.3.0

@@ -1,0 +1,104 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from app.services import oria_mcp_service as mcp_service
+
+
+def _dns_public(_host, _port, **_kwargs):
+    return [(0, 0, 0, "", ("142.250.72.14", 443))]
+
+
+def test_validate_url_accepts_registered_official_mcp_endpoint(monkeypatch):
+    monkeypatch.setattr(mcp_service.socket, "getaddrinfo", _dns_public)
+    url = "https://drivemcp.googleapis.com/mcp/v1"
+    assert mcp_service.validate_server_url(url) == url
+
+
+def test_validate_url_rejects_non_https_and_unlisted_domains():
+    with pytest.raises(ValueError, match="HTTPS"):
+        mcp_service.validate_server_url("http://api.githubcopilot.com/mcp/", resolve_dns=False)
+    with pytest.raises(ValueError, match="n'est pas autorisé"):
+        mcp_service.validate_server_url("https://attacker.example/mcp", resolve_dns=False)
+
+
+def test_validate_url_rejects_url_credentials_query_fragment_and_nonstandard_port():
+    candidates = [
+        "https://user:pass@api.githubcopilot.com/mcp/",
+        "https://api.githubcopilot.com/mcp/?token=abc",
+        "https://api.githubcopilot.com/mcp/#fragment",
+        "https://api.githubcopilot.com:444/mcp/",
+    ]
+    for candidate in candidates:
+        with pytest.raises(ValueError):
+            mcp_service.validate_server_url(candidate, resolve_dns=False)
+
+
+def test_validate_url_rejects_private_dns_resolution(monkeypatch):
+    monkeypatch.setattr(
+        mcp_service.socket,
+        "getaddrinfo",
+        lambda *_args, **_kwargs: [(0, 0, 0, "", ("127.0.0.1", 443))],
+    )
+    with pytest.raises(mcp_service.OriaMCPError, match="privée ou réservée"):
+        mcp_service.validate_server_url("https://api.githubcopilot.com/mcp/")
+
+
+def test_slug_is_normalized_and_bounded():
+    assert mcp_service._slug("Google Drive - Work") == "google-drive-work"
+    normalized = mcp_service._slug("../localhost")
+    assert normalized == "localhost"
+    assert "/" not in normalized and ".." not in normalized
+
+
+def test_read_only_filter_requires_annotation_and_blocks_mutating_verbs():
+    safe = SimpleNamespace(
+        name="search_files",
+        title="Search files",
+        description="Search only",
+        input_schema={"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]},
+        annotations={"readOnlyHint": True},
+    )
+    unannotated = SimpleNamespace(**{**safe.__dict__, "annotations": {}})
+    mutating = SimpleNamespace(**{**safe.__dict__, "name": "delete_file"})
+    camel_mutating = SimpleNamespace(**{**safe.__dict__, "name": "deleteFile"})
+    destructive = SimpleNamespace(**{**safe.__dict__, "annotations": {"readOnlyHint": True, "destructiveHint": True}})
+
+    assert mcp_service._tool_metadata(safe)["read_only"] is True
+    assert mcp_service._tool_metadata(unannotated) is None
+    assert mcp_service._tool_metadata(mutating) is None
+    assert mcp_service._tool_metadata(camel_mutating) is None
+    assert mcp_service._tool_metadata(destructive) is None
+
+
+def test_schema_sanitizer_keeps_constraints_and_disallows_extra_properties():
+    schema = {
+        "type": "object",
+        "properties": {
+            "query": {"type": "string", "minLength": 2, "maxLength": 40},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 10},
+        },
+        "required": ["query"],
+        "additionalProperties": True,
+    }
+    clean = mcp_service._sanitize_schema(schema)
+    assert clean["additionalProperties"] is False
+    assert clean["properties"]["query"]["minLength"] == 2
+    assert clean["properties"]["limit"]["maximum"] == 10
+
+
+def test_schema_sanitizer_rejects_unsupported_constraints_instead_of_dropping_them():
+    with pytest.raises(mcp_service.OriaMCPError, match="contraintes non prises"):
+        mcp_service._sanitize_schema({
+            "type": "object",
+            "properties": {"value": {"$ref": "#/definitions/Value"}},
+        })
+
+
+def test_catalog_only_contains_vendor_owned_https_servers():
+    catalog = mcp_service.catalog()
+    assert catalog
+    assert all(item["server_url"].startswith("https://") for item in catalog)
+    assert all(mcp_service.validate_server_url(item["server_url"], resolve_dns=False) for item in catalog)

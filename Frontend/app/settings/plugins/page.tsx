@@ -417,6 +417,26 @@ export default function OriaPluginsSettingsPage() {
           <p className="text-xs leading-6 text-muted-strong">{t.security}</p>
         </div>
 
+        <Link
+          href="/settings/plugins/mcp"
+          className="mt-5 flex items-center gap-3 rounded-2xl border border-border/75 bg-surface/70 p-4 transition hover:bg-surface-secondary"
+        >
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border/70 bg-surface-secondary">
+            <PlugZap size={18} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-semibold">
+              {language === "fr" ? "Gérer les serveurs MCP" : "Manage MCP servers"}
+            </span>
+            <span className="mt-1 block text-xs leading-5 text-muted">
+              {language === "fr"
+                ? "Connectez des services externes et choisissez les outils autorisés dans Oria."
+                : "Connect external services and choose which tools ORIA may use."}
+            </span>
+          </span>
+          <ChevronRight size={16} className="shrink-0 text-muted" />
+        </Link>
+
         {error ? (
           <div role="alert" className="mt-5 flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/5 p-3 text-sm text-red-600 dark:text-red-300">
             <CircleAlert size={17} className="mt-0.5 shrink-0" />

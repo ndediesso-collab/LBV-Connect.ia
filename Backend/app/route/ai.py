@@ -79,7 +79,7 @@ from app.repositories.supabase_artifact_repository import (
 
 
 from app.services.openai_service import OpenAIService
-from app.services.oria_plugin_tools import plugin_tools_requested
+from app.services.oria_universal_plugin_executor import plugin_tools_requested
 from app.services.chat_provider_router import (
     ChatProvider, active_chat_provider, select_chat_model,
     ChatProviderConfigurationError, ChatModelNotAvailableError,
@@ -4135,10 +4135,10 @@ def _estimate_chat_input_tokens(
 
 
 def _oria_plugin_tools_available(*, plugin_user_id: str | None, message: str) -> bool:
-    if not plugin_user_id or not plugin_tools_requested(message):
+    if not plugin_user_id or not plugin_tools_requested(message, user_id=plugin_user_id):
         return False
     try:
-        from app.services.oria_plugin_tools import OriaPluginToolExecutor
+        from app.services.oria_universal_plugin_executor import OriaPluginToolExecutor
         return bool(OriaPluginToolExecutor(plugin_user_id).tools_for_message(message))
     except Exception:
         logging.getLogger(__name__).exception("ORIA_PLUGIN_RESERVATION_DISCOVERY_FAILED")
@@ -5228,8 +5228,8 @@ async def chat(
             # Un tour Plugins peut avoir déjà consommé une ou plusieurs réponses
             # OpenAI payantes avant d'échouer. Dans ce cas, ne jamais libérer la
             # réservation globale : garder les crédits bloqués pour rapprochement.
-            from app.services.oria_plugin_tools import plugin_tools_requested
-            if plugin_tools_requested(message):
+            from app.services.oria_universal_plugin_executor import plugin_tools_requested
+            if plugin_tools_requested(message, user_id=authenticated_user_id):
                 logging.getLogger(__name__).error(
                     "ORIA_OPENAI_PLUGIN_BILLING_RECONCILIATION reservation=%s error_type=%s",
                     reservation_id,
@@ -5253,7 +5253,7 @@ async def chat(
                 detail=(
                     "Le traitement IA a échoué. La réservation est conservée "
                     "pour vérification de la consommation."
-                    if plugin_tools_requested(message)
+                    if plugin_tools_requested(message, user_id=authenticated_user_id)
                     else f"Impossible de contacter le service IA : {error}"
                 ),
             ) from error
@@ -7747,7 +7747,7 @@ async def chat_stream(
     websocket_available = (
         openai_service.supports_responses_websocket()
         and not (bool(document_types) and web)
-        and not plugin_tools_requested(message)
+        and not plugin_tools_requested(message, user_id=authenticated_user_id)
     )
     transport = (
         "websocket"
