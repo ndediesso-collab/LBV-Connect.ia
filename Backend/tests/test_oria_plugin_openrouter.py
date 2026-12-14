@@ -27,8 +27,6 @@ class _Response:
 
 
 class _Executor:
-    MAX_CALLS_PER_TURN = 20
-
     def __init__(self, user_id):
         self.user_id = user_id
         self.calls = []
@@ -119,7 +117,7 @@ def test_openrouter_build_request_converts_plugin_schemas_and_combines_web_tools
     assert functions[0]["function"]["name"] == "github_list_public_repositories"
     assert functions[0]["function"]["strict"] is True
     assert any(item.get("type") == "openrouter:web_search" for item in payload["tools"])
-    assert payload["max_tool_calls"] == 23
+    assert "max_tool_calls" not in payload
     assert payload["messages"][0]["role"] == "system"
 
 
@@ -160,9 +158,7 @@ def test_openrouter_executes_plugin_tool_calls_and_aggregates_each_paid_round(mo
 
 def test_openrouter_plugin_request_without_connected_tool_never_claims_access(monkeypatch):
     class _Disconnected:
-        MAX_CALLS_PER_TURN = 20
-
-        def __init__(self, user_id):
+            def __init__(self, user_id):
             pass
 
         def tools_for_message(self, message):
@@ -307,12 +303,12 @@ class _PluginBillingSession:
         self.actions.append((tool_name, result))
 
 
-def test_openrouter_plugin_loop_can_exceed_five_provider_responses(monkeypatch):
+def test_openrouter_plugin_loop_executes_more_than_twenty_actions(monkeypatch):
     from copy import deepcopy
 
     monkeypatch.setattr("app.services.openrouter_chat_service.OriaPluginToolExecutor", _Executor)
     responses = []
-    for index in range(8):
+    for index in range(25):
         item = deepcopy(_tool_call_response())
         item["id"] = f"or-tool-{index}"
         item["choices"][0]["message"]["tool_calls"][0]["id"] = f"call-{index}"
@@ -345,11 +341,11 @@ def test_openrouter_plugin_loop_can_exceed_five_provider_responses(monkeypatch):
     )
 
     assert result["message"] == "J'ai trouvé le dépôt demo/repo."
-    assert result["plugin_tool_calls"] == 8
-    assert len(result["provider_usage_parts"]) == 9
-    assert len(opened) == 9  # Initial response plus eight continuation responses.
-    assert len(billing.reservations) == 8
-    assert len(billing.actions) == 8
+    assert result["plugin_tool_calls"] == 25
+    assert len(result["provider_usage_parts"]) == 26
+    assert len(opened) == 26  # Initial response plus 25 continuation responses.
+    assert len(billing.reservations) == 25
+    assert len(billing.actions) == 25
 
 
 def test_openrouter_plugin_loop_does_not_call_provider_when_extension_is_refused(monkeypatch):
