@@ -67,7 +67,8 @@ class OriaPluginBillingExtension:
 
     def record_tool_result(self, tool_name: str, result: Any) -> None:
         """Keep a concise, non-sensitive trace for a graceful stop message."""
-        if len(self.completed_actions) >= 8:
+        # Keep every completed step visible when a long tool run is stopped.
+        if len(self.completed_actions) >= 20:
             return
         name = " ".join(str(tool_name or "plugin").replace("_", " ").split())[:70]
         if isinstance(result, dict) and result.get("success") is True:
