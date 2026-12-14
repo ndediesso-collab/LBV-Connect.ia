@@ -158,7 +158,7 @@ def test_openrouter_executes_plugin_tool_calls_and_aggregates_each_paid_round(mo
 
 def test_openrouter_plugin_request_without_connected_tool_never_claims_access(monkeypatch):
     class _Disconnected:
-            def __init__(self, user_id):
+        def __init__(self, user_id):
             pass
 
         def tools_for_message(self, message):
