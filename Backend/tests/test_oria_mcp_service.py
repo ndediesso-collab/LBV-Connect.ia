@@ -59,7 +59,7 @@ def test_slug_is_normalized_and_bounded():
     assert "/" not in normalized and ".." not in normalized
 
 
-def test_read_only_filter_requires_annotation_and_blocks_mutating_verbs():
+def test_tool_metadata_exposes_reads_writes_sensitive_and_unknown_risks():
     safe = SimpleNamespace(
         name="search_files",
         title="Search files",
@@ -68,15 +68,17 @@ def test_read_only_filter_requires_annotation_and_blocks_mutating_verbs():
         annotations={"readOnlyHint": True},
     )
     unannotated = SimpleNamespace(**{**safe.__dict__, "annotations": {}})
-    mutating = SimpleNamespace(**{**safe.__dict__, "name": "delete_file"})
-    camel_mutating = SimpleNamespace(**{**safe.__dict__, "name": "deleteFile"})
+    create = SimpleNamespace(**{**safe.__dict__, "name": "create_file", "annotations": {}})
+    mutating = SimpleNamespace(**{**safe.__dict__, "name": "delete_file", "annotations": {}})
+    camel_mutating = SimpleNamespace(**{**safe.__dict__, "name": "deleteFile", "annotations": {}})
     destructive = SimpleNamespace(**{**safe.__dict__, "annotations": {"readOnlyHint": True, "destructiveHint": True}})
 
-    assert mcp_service._tool_metadata(safe)["read_only"] is True
-    assert mcp_service._tool_metadata(unannotated) is None
-    assert mcp_service._tool_metadata(mutating) is None
-    assert mcp_service._tool_metadata(camel_mutating) is None
-    assert mcp_service._tool_metadata(destructive) is None
+    assert mcp_service._tool_metadata(safe)["risk"] == "read"
+    assert mcp_service._tool_metadata(unannotated)["risk"] == "unknown"
+    assert mcp_service._tool_metadata(create)["risk"] == "write"
+    assert mcp_service._tool_metadata(mutating)["risk"] == "sensitive"
+    assert mcp_service._tool_metadata(camel_mutating)["risk"] == "sensitive"
+    assert mcp_service._tool_metadata(destructive)["risk"] == "sensitive"
 
 
 def test_schema_sanitizer_keeps_constraints_and_disallows_extra_properties():

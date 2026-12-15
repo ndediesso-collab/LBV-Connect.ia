@@ -18,6 +18,19 @@ def test_action_payload_requires_known_provider_action_pair_and_visible_preview(
     )
     assert payload["arguments"]["to"] == "client@example.com"
 
+    mcp_payload = actions._validate_action_payload(
+        provider="mcp",
+        action_name="mcp.execute_tool",
+        arguments={
+            "connection_id": "00000000-0000-0000-0000-000000000020",
+            "tool_name": "create_file",
+            "arguments": {"path": "docs/readme.md"},
+        },
+        preview={"title": "Créer un fichier", "connection": "Mon serveur"},
+        ttl_seconds=300,
+    )
+    assert mcp_payload["preview"]["connection"] == "Mon serveur"
+
     with pytest.raises(ValueError, match="non autorisé"):
         actions._validate_action_payload(
             provider="github", action_name="gmail.send_email",
@@ -160,6 +173,53 @@ def test_create_pending_action_encrypts_payload_and_does_not_execute_it(monkeypa
     assert action["preview"]["title"] == "Envoyer un e-mail"
     assert "arguments" not in action
     assert db.last_query.table_name == "oria_plugin_pending_actions"
+
+
+def test_execute_claimed_mcp_action_calls_approved_tool_after_confirmation(monkeypatch):
+    from app.services import oria_mcp_service
+
+    calls = []
+    settled = {}
+    user_id = "00000000-0000-0000-0000-000000000010"
+    action_id = "00000000-0000-0000-0000-000000000001"
+    expected = {"success": True, "tool": "create_file", "result": {"path": "docs/readme.md"}}
+
+    monkeypatch.setattr(
+        oria_mcp_service,
+        "execute_tool_sync",
+        lambda **kwargs: calls.append(kwargs) or expected,
+    )
+    monkeypatch.setattr(
+        actions,
+        "finish_claimed_action",
+        lambda **kwargs: settled.update(kwargs),
+    )
+
+    result = actions.execute_claimed_action(
+        action={
+            "id": action_id,
+            "provider": "mcp",
+            "action_name": "mcp.execute_tool",
+            "status": "executing",
+            "_arguments": {
+                "connection_id": "00000000-0000-0000-0000-000000000020",
+                "tool_name": "create_file",
+                "arguments": {"path": "docs/readme.md"},
+            },
+        },
+        user_id=user_id,
+    )
+
+    assert result == expected
+    assert calls == [{
+        "user_id": user_id,
+        "connection_id": "00000000-0000-0000-0000-000000000020",
+        "tool_name": "create_file",
+        "arguments": {"path": "docs/readme.md"},
+    }]
+    assert settled["succeeded"] is True
+    assert settled["uncertain"] is False
+    assert settled["result_summary"]["tool_name"] == "create_file"
 
 
 def test_confirm_and_claim_are_separate_atomic_server_transitions(monkeypatch):
