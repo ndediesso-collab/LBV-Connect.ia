@@ -914,14 +914,15 @@ def delete_connection(*, user_id: str, connection_id: str) -> None:
             raise OriaMCPError("La connexion MCP n'a pas pu être supprimée.")
 
 
-def execute_tool_sync(
+def validate_tool_invocation(
     *,
     user_id: str,
     connection_id: str,
     tool_name: str,
     arguments: dict[str, Any],
     direct_action: bool = False,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Validate ownership, approval and schema without calling the remote server."""
     row = _connection_row(user_id, connection_id)
     if not row or row.get("status") not in {"connected", "connected_no_read_tools"}:
         raise OriaMCPError("Cette connexion MCP n'est pas active.")
@@ -932,6 +933,7 @@ def execute_tool_sync(
     )
     if not definition:
         raise OriaMCPError("Cet outil MCP n'existe plus sur ce serveur.")
+
     risk = str(definition.get("risk") or ("read" if definition.get("read_only") is True else "unknown"))
     approved_reads = _name_set(row.get("approved_tools"))
     approved_actions = _name_set(row.get("approved_action_tools"))
@@ -946,6 +948,7 @@ def execute_tool_sync(
             raise OriaMCPError("Cet outil d'action n'a pas été approuvé par l'utilisateur.")
         if direct_action and (risk != "write" or tool_name not in direct_actions):
             raise OriaMCPError("L'exécution directe n'est pas autorisée pour cet outil.")
+
     if not isinstance(arguments, dict):
         raise ValueError("Arguments MCP invalides.")
     try:
@@ -959,7 +962,26 @@ def execute_tool_sync(
         validate_json_schema(instance=arguments, schema=definition.get("input_schema") or {"type": "object"})
     except Exception as exc:
         raise ValueError("Les arguments ne respectent pas le schéma de l'outil MCP.") from exc
+    return row, definition
 
+
+def execute_tool_sync(
+    *,
+    user_id: str,
+    connection_id: str,
+    tool_name: str,
+    arguments: dict[str, Any],
+    direct_action: bool = False,
+) -> dict[str, Any]:
+    row, _definition = validate_tool_invocation(
+        user_id=user_id,
+        connection_id=connection_id,
+        tool_name=tool_name,
+        arguments=arguments,
+        direct_action=direct_action,
+    )
+    server_url = validate_server_url(str(row.get("server_url") or ""))
+    token = _auth_token(row)
     audit_id = str(uuid.uuid4())
     supabase.table("oria_mcp_tool_action_logs").insert({
         "id": audit_id,
@@ -983,6 +1005,18 @@ def execute_tool_sync(
             "finished_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
         }).eq("id", audit_id).eq("user_id", user_id).execute()
         return result
+    except httpx2.RequestError as exc:
+        try:
+            supabase.table("oria_mcp_tool_action_logs").update({
+                "status": "uncertain",
+                "error_code": type(exc).__name__[:80],
+                "finished_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+            }).eq("id", audit_id).eq("user_id", user_id).execute()
+        except Exception:
+            logger.exception("ORIA_MCP_AUDIT_FINISH_FAILED audit_id=%s", audit_id)
+        raise OriaMCPError(
+            "Le serveur MCP n'a pas confirmé le résultat. Vérifie le service avant de relancer cette action."
+        ) from exc
     except Exception as exc:
         try:
             supabase.table("oria_mcp_tool_action_logs").update({
