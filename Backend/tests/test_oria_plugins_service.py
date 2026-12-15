@@ -68,7 +68,7 @@ def test_invalid_encryption_key_is_rejected(monkeypatch):
         plugins._encrypt_json({"token": "value"}, aad="test")
 
 
-def test_google_oauth_requests_read_only_gmail_and_pkce(monkeypatch):
+def test_google_oauth_requests_read_only_workspace_scopes_and_pkce(monkeypatch):
     saved = {}
     monkeypatch.setenv("ORIA_PLUGIN_GOOGLE_CLIENT_ID", "google-client")
     monkeypatch.setenv("ORIA_PLUGIN_GOOGLE_CLIENT_SECRET", "google-secret")
@@ -88,12 +88,27 @@ def test_google_oauth_requests_read_only_gmail_and_pkce(monkeypatch):
     )
     query = parse_qs(urlparse(url).query)
 
-    assert query["scope"] == [
-        "openid email profile https://www.googleapis.com/auth/gmail.readonly"
-    ]
+    scopes = set(query["scope"][0].split())
+    assert scopes == {
+        "openid",
+        "email",
+        "profile",
+        "https://www.googleapis.com/auth/gmail.readonly",
+        "https://www.googleapis.com/auth/drive.readonly",
+        "https://www.googleapis.com/auth/documents.readonly",
+        "https://www.googleapis.com/auth/spreadsheets.readonly",
+        "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+        "https://www.googleapis.com/auth/calendar.events.readonly",
+        "https://www.googleapis.com/auth/chat.spaces.readonly",
+        "https://www.googleapis.com/auth/chat.memberships.readonly",
+        "https://www.googleapis.com/auth/chat.messages.readonly",
+        "https://www.googleapis.com/auth/tasks.readonly",
+        "https://www.googleapis.com/auth/contacts.readonly",
+    }
     assert query["code_challenge_method"] == ["S256"]
     assert query["state"] == [saved["state"]]
-    assert "gmail.send" not in query["scope"][0]
+    assert not any(scope.endswith((".send", ".modify", ".compose")) for scope in scopes)
+    assert "https://www.googleapis.com/auth/drive" not in scopes
 
 
 def test_github_oauth_does_not_request_broad_repo_scope(monkeypatch):
@@ -152,6 +167,12 @@ def test_frontend_redirect_requires_https(monkeypatch):
 
     with pytest.raises(plugins.PluginConfigurationError):
         plugins.frontend_plugins_url(status="connected")
+
+
+def test_oauth_callback_returns_to_unified_mcp_manager(monkeypatch):
+    monkeypatch.setenv("ORIA_PLUGINS_FRONTEND_URL", "https://myoriaai.com")
+    url = plugins.frontend_plugins_url(status="connected", provider="google")
+    assert url == "https://myoriaai.com/settings/plugins/mcp?status=connected&provider=google"
 
 
 def test_supabase_platform_token_exchange_uses_basic_auth_and_pkce(monkeypatch):
