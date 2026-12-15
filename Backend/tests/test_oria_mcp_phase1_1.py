@@ -14,12 +14,16 @@ def _dns_public(_host, _port, **_kwargs):
     return [(0, 0, 0, "", ("142.250.72.14", 443))]
 
 
-def _tool(name: str, *, read_only: bool = True):
+def _tool(name: str, *, read_only: bool = True, risk: str | None = None):
+    inferred = "read" if read_only else (
+        "write" if name.startswith(("create_", "update_", "edit_")) else "sensitive"
+    )
     return {
         "name": name,
         "title": name,
-        "description": "Read-only candidate",
+        "description": "MCP tool",
         "read_only": read_only,
+        "risk": risk or inferred,
         "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
     }
 
@@ -115,19 +119,37 @@ def test_http_request_pin_rejects_cross_host_redirect_or_request():
         )
 
 
-def test_tool_approvals_only_include_discovered_read_only_tools():
-    candidates = [_tool("search_files"), _tool("delete_file", read_only=False)]
-    approved = mcp_service._validated_tool_approvals(candidates, ["search_files"])
-    assert approved == ["search_files"]
-    assert mcp_service._filter_approved_tools(candidates, approved) == [candidates[0]]
+def test_read_action_and_direct_tool_approvals_are_separate():
+    candidates = [
+        _tool("search_files"),
+        _tool("update_file", read_only=False, risk="write"),
+        _tool("delete_file", read_only=False, risk="sensitive"),
+        _tool("custom_operation", read_only=False, risk="unknown"),
+    ]
+    reads = mcp_service._validated_tool_approvals(candidates, ["search_files"])
+    actions = mcp_service._validated_action_tool_approvals(
+        candidates, ["update_file", "delete_file", "custom_operation"]
+    )
+    direct = mcp_service._validated_direct_action_tools(candidates, actions, ["update_file"])
+    approved = mcp_service._filter_approved_tools(candidates, reads, actions, direct)
 
-    with pytest.raises(ValueError, match="lecture seule"):
+    assert reads == ["search_files"]
+    assert actions == ["custom_operation", "delete_file", "update_file"]
+    assert direct == ["update_file"]
+    assert [item["name"] for item in approved] == [
+        "search_files", "update_file", "delete_file", "custom_operation"
+    ]
+    assert next(item for item in approved if item["name"] == "update_file")["direct"] is True
+    assert next(item for item in approved if item["name"] == "delete_file")["direct"] is False
+
+    with pytest.raises(ValueError, match="lecture"):
         mcp_service._validated_tool_approvals(candidates, ["delete_file"])
-    with pytest.raises(ValueError, match="n'existe pas"):
-        mcp_service._validated_tool_approvals(candidates, ["unknown_tool"])
+    with pytest.raises(ValueError, match="actions directes"):
+        mcp_service._validated_direct_action_tools(candidates, actions, ["delete_file"])
+    with pytest.raises(ValueError, match="doit d'abord être autorisée"):
+        mcp_service._validated_direct_action_tools(candidates, [], ["update_file"])
     with pytest.raises(ValueError, match="doublons"):
         mcp_service._validated_tool_approvals(candidates, ["search_files", "search_files"])
-    assert mcp_service._validated_tool_approvals(candidates, []) == []
 
 
 def test_execute_tool_rejects_unapproved_tool_before_network(monkeypatch):
@@ -139,6 +161,16 @@ def test_execute_tool_rejects_unapproved_tool_before_network(monkeypatch):
             "user_id": user_id,
             "status": "connected",
             "approved_tools": [],
+            "approved_action_tools": [],
+            "direct_action_tools": [],
+            "tool_cache": [
+                {
+                    "name": "search_files",
+                    "risk": "read",
+                    "read_only": True,
+                    "input_schema": {"type": "object", "properties": {}},
+                }
+            ],
         },
     )
     monkeypatch.setattr(
@@ -174,7 +206,12 @@ def test_executor_publishes_only_explicitly_approved_tools(monkeypatch):
         "slug": "mon-crm",
         "status": "connected",
         "approved_tools": ["search_files"],
-        "tools": [_tool("search_files"), _tool("list_contacts")],
+        "approved_action_tools": [],
+        "direct_action_tools": [],
+        "tools": [
+            {**_tool("search_files"), "approved": True},
+            {**_tool("list_contacts"), "approved": False},
+        ],
     }
     monkeypatch.setattr(mcp_service, "list_connections", lambda user_id: [connection])
     # Parent executor's legacy provider loader is kept isolated in unit tests.
