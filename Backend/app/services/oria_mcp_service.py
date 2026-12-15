@@ -861,8 +861,8 @@ def test_connection(*, user_id: str, connection_id: str) -> dict[str, Any]:
     row = _connection_row(user_id, connection_id)
     if not row:
         raise ValueError("Connexion MCP introuvable.")
-    # Revalidate DNS/host on every outbound connection to reduce SSRF and
-    # DNS-rebinding exposure. Only vendor domains or admin-allowlisted hosts pass.
+    # Revalidate DNS and pin the selected public IP on every outbound connection
+    # to reduce SSRF and DNS-rebinding exposure for both official and custom hosts.
     server_url = validate_server_url(str(row.get("server_url") or ""))
     token = _auth_token(row)
     try:
