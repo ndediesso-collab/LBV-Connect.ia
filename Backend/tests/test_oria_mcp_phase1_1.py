@@ -187,6 +187,72 @@ def test_execute_tool_rejects_unapproved_tool_before_network(monkeypatch):
         )
 
 
+def test_validate_tool_invocation_requires_action_and_direct_grants(monkeypatch):
+    connection = {
+        "id": "connection-1",
+        "user_id": "user-1",
+        "status": "connected",
+        "approved_tools": ["search_files"],
+        "approved_action_tools": ["create_file", "delete_file"],
+        "direct_action_tools": ["create_file"],
+        "tool_cache": [
+            _tool("search_files", risk="read"),
+            _tool("create_file", read_only=False, risk="write"),
+            _tool("delete_file", read_only=False, risk="sensitive"),
+        ],
+    }
+    monkeypatch.setattr(
+        mcp_service, "_connection_row",
+        lambda user_id, connection_id: connection,
+    )
+
+    _row, definition = mcp_service.validate_tool_invocation(
+        user_id="user-1",
+        connection_id="connection-1",
+        tool_name="create_file",
+        arguments={},
+        direct_action=True,
+    )
+    assert definition["risk"] == "write"
+
+    with pytest.raises(mcp_service.OriaMCPError, match="directe n'est pas autorisée"):
+        mcp_service.validate_tool_invocation(
+            user_id="user-1",
+            connection_id="connection-1",
+            tool_name="delete_file",
+            arguments={},
+            direct_action=True,
+        )
+
+
+def test_validate_tool_invocation_blocks_unapproved_action_before_network(monkeypatch):
+    connection = {
+        "id": "connection-1",
+        "user_id": "user-1",
+        "status": "connected",
+        "approved_tools": [],
+        "approved_action_tools": [],
+        "direct_action_tools": [],
+        "tool_cache": [_tool("create_file", read_only=False, risk="write")],
+    }
+    monkeypatch.setattr(
+        mcp_service, "_connection_row",
+        lambda user_id, connection_id: connection,
+    )
+    monkeypatch.setattr(
+        mcp_service, "validate_server_url",
+        lambda *args, **kwargs: pytest.fail("Le réseau ne doit pas être appelé"),
+    )
+    with pytest.raises(mcp_service.OriaMCPError, match="outil d'action n'a pas été approuvé"):
+        mcp_service.execute_tool_sync(
+            user_id="user-1",
+            connection_id="connection-1",
+            tool_name="create_file",
+            arguments={},
+            direct_action=True,
+        )
+
+
 def test_phase_1_1_approval_endpoint_is_declared_in_openapi():
     # Mount only the Plugins router: importing app.main pulls every unrelated
     # application dependency into this focused MCP contract test.
