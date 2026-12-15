@@ -23,18 +23,20 @@ _MCP_READ_INTENT = re.compile(
     re.IGNORECASE,
 )
 _MCP_ACTION_INTENT = re.compile(
-    r"\b(cr[eé](?:e|er|ez)?|ajout(?:e|er|ez)?|modifi(?:e|er|ez)?|"
-    r"chang(?:e|er|ez)?|écri(?:s|re|t|vez)|ecri(?:s|re|t|vez)|"
-    r"supprim(?:e|er|ez)?|effac(?:e|er|ez)?|envoi(?:e|er|ez)?|"
+    r"\b(cr[eé](?:e|er|ez)?|ajout(?:e|es|er|ez)?|modifi(?:e|es|er|ez)?|"
+    r"chang(?:e|es|er|ez)?|écri(?:s|re|t|vez)|ecri(?:s|re|t|vez)|"
+    r"supprim(?:e|es|er|ez)?|effac(?:e|es|er|ez)?|envoi(?:e|er|ez)?|"
     r"enregistr(?:e|er|ez)?|publ(?:ie|ier|iez)|pouss(?:e|er|ez)?|"
     r"d[eé]ploy(?:e|er|ez)?|lanc(?:e|er|ez)?|ex[eé]cut(?:e|er|ez)?|"
+    r"mets?\s+à\s+jour|mettre\s+à\s+jour|configure|configurer|importe|importer|"
     r"create|add|update|edit|modify|change|write|delete|remove|send|"
     r"upload|move|rename|commit|push|publish|deploy|run|execute|install)\b",
     re.IGNORECASE,
 )
 _GENERIC_LABEL_WORDS = {"google", "mcp", "server", "serveur", "remote", "connecteur"}
 _SENSITIVE_PREVIEW_KEY = re.compile(
-    r"(?:token|secret|password|passwd|authorization|api[_-]?key|credential|private[_-]?key)",
+    r"(?:token|secret|password|passwd|authorization|api[_-]?key|access[_-]?key|"
+    r"client[_-]?secret|bearer|credential|private[_-]?key)",
     re.IGNORECASE,
 )
 
