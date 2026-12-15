@@ -144,6 +144,17 @@ _MUTATING_TOOL_NAME = re.compile(
     r"commit|merge|push|publish|submit|cancel|restore|grant|revoke)(?:$|[_-])",
     re.IGNORECASE,
 )
+_HIGH_IMPACT_TOOL_NAME = re.compile(
+    r"(?:^|[_-])(delete|remove|drop|destroy|purge|wipe|truncate|reset|revoke|"
+    r"terminate|cancel|send|deploy|merge|publish|execute|run|shell|command|"
+    r"grant|share|invite)(?:$|[_-])",
+    re.IGNORECASE,
+)
+_WRITE_TOOL_NAME = re.compile(
+    r"(?:^|[_-])(create|add|append|update|edit|modify|write|insert|alter|"
+    r"put|patch|upload|move|rename|archive|close|submit|commit|push)(?:$|[_-])",
+    re.IGNORECASE,
+)
 _SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$")
 
 
@@ -275,15 +286,24 @@ def _tool_annotations(tool: Any) -> dict[str, Any]:
     return _json_safe(annotations) if isinstance(annotations, Mapping) else _json_safe(annotations)
 
 
-def _read_only_hint(tool: Any) -> bool:
+def _tool_risk(tool: Any) -> str:
+    """Classify tools conservatively; server annotations are advisory only."""
     annotations = _tool_annotations(tool)
-    hint = annotations.get("readOnlyHint", annotations.get("read_only_hint"))
-    destructive = annotations.get("destructiveHint", annotations.get("destructive_hint"))
+    read_hint = annotations.get("readOnlyHint", annotations.get("read_only_hint"))
+    destructive_hint = annotations.get("destructiveHint", annotations.get("destructive_hint"))
     name = str(_obj_get(tool, "name", "") or "")
     normalized_name = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name)
-    # MCP annotations are advisory, not an authorization boundary. Require
-    # readOnlyHint, reject destructiveHint, and block common mutation verbs.
-    return hint is True and destructive is not True and not _MUTATING_TOOL_NAME.search(normalized_name)
+    if destructive_hint is True or _HIGH_IMPACT_TOOL_NAME.search(normalized_name):
+        return "sensitive"
+    if read_hint is True and not _MUTATING_TOOL_NAME.search(normalized_name):
+        return "read"
+    if _WRITE_TOOL_NAME.search(normalized_name):
+        return "write"
+    return "unknown"
+
+
+def _read_only_hint(tool: Any) -> bool:
+    return _tool_risk(tool) == "read"
 
 
 def _slug(value: str) -> str:
@@ -441,7 +461,7 @@ def _connection_aad(user_id: str, connection_id: str) -> str:
 def _connection_row(user_id: str, connection_id: str) -> dict[str, Any] | None:
     response = (
         supabase.table("oria_mcp_connections")
-        .select("id,user_id,name,slug,server_url,auth_type,credential_ciphertext,tool_cache,approved_tools,server_info,status,created_at,updated_at")
+        .select("id,user_id,name,slug,server_url,auth_type,credential_ciphertext,tool_cache,approved_tools,approved_action_tools,direct_action_tools,server_info,status,created_at,updated_at")
         .eq("id", connection_id)
         .eq("user_id", user_id)
         .maybe_single()
@@ -451,44 +471,94 @@ def _connection_row(user_id: str, connection_id: str) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
-def _filter_approved_tools(tool_cache: Any, approved_names: Any) -> list[dict[str, Any]]:
-    if not isinstance(tool_cache, list) or not isinstance(approved_names, list):
+def _name_set(values: Any) -> set[str]:
+    return {str(name) for name in values if isinstance(name, str)} if isinstance(values, list) else set()
+
+
+def _filter_approved_tools(
+    tool_cache: Any,
+    approved_names: Any,
+    approved_action_names: Any = None,
+    direct_action_names: Any = None,
+) -> list[dict[str, Any]]:
+    if not isinstance(tool_cache, list):
         return []
-    approved = {str(name) for name in approved_names if isinstance(name, str)}
-    return [
-        item for item in tool_cache
-        if isinstance(item, dict)
-        and item.get("read_only") is True
-        and isinstance(item.get("name"), str)
-        and item.get("name") in approved
-    ]
+    approved_reads = _name_set(approved_names)
+    approved_actions = _name_set(approved_action_names)
+    direct_actions = _name_set(direct_action_names)
+    visible = []
+    for item in tool_cache:
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+            continue
+        name = item["name"]
+        risk = str(item.get("risk") or ("read" if item.get("read_only") is True else "unknown"))
+        if risk == "read" and name in approved_reads:
+            visible.append({**item, "approved": True, "direct": False})
+        elif risk != "read" and name in approved_actions:
+            visible.append({**item, "approved": True, "direct": name in direct_actions})
+    return visible
 
 
-def _validated_tool_approvals(tool_cache: Any, requested_names: Any) -> list[str]:
+def _validated_names(
+    tool_cache: Any,
+    requested_names: Any,
+    *,
+    allowed_risks: set[str],
+    field_label: str,
+) -> list[str]:
     if not isinstance(requested_names, list) or len(requested_names) > MAX_TOOLS_PER_SERVER:
-        raise ValueError("La liste des outils à approuver est invalide.")
+        raise ValueError(f"La liste {field_label} est invalide.")
     candidates = {
         str(item.get("name"))
         for item in (tool_cache if isinstance(tool_cache, list) else [])
-        if isinstance(item, dict) and item.get("read_only") is True and item.get("name")
+        if isinstance(item, dict)
+        and item.get("name")
+        and str(item.get("risk") or ("read" if item.get("read_only") is True else "unknown")) in allowed_risks
     }
-    cleaned = []
+    cleaned: list[str] = []
     for name in requested_names:
         if not isinstance(name, str) or not name.strip() or len(name) > 128:
-            raise ValueError("Un nom d'outil MCP est invalide.")
+            raise ValueError(f"Un nom d'outil MCP est invalide dans {field_label}.")
         normalized = name.strip()
         if normalized not in candidates:
-            raise ValueError("Un outil demandé n'existe pas dans la découverte en lecture seule.")
+            raise ValueError(f"Un outil demandé n'existe pas dans la catégorie {field_label}.")
         cleaned.append(normalized)
     if len(cleaned) != len(set(cleaned)):
-        raise ValueError("La liste des outils contient des doublons.")
+        raise ValueError(f"La liste {field_label} contient des doublons.")
     return sorted(cleaned)
+
+
+def _validated_tool_approvals(tool_cache: Any, requested_names: Any) -> list[str]:
+    return _validated_names(
+        tool_cache, requested_names, allowed_risks={"read"}, field_label="lecture"
+    )
+
+
+def _validated_action_tool_approvals(tool_cache: Any, requested_names: Any) -> list[str]:
+    return _validated_names(
+        tool_cache,
+        requested_names,
+        allowed_risks={"write", "sensitive", "unknown"},
+        field_label="actions",
+    )
+
+
+def _validated_direct_action_tools(
+    tool_cache: Any, approved_action_names: Any, requested_names: Any
+) -> list[str]:
+    approved_actions = _name_set(approved_action_names)
+    requested = _validated_names(
+        tool_cache, requested_names, allowed_risks={"write"}, field_label="actions directes"
+    )
+    if not set(requested).issubset(approved_actions):
+        raise ValueError("Une action directe doit d'abord être autorisée comme outil d'action.")
+    return requested
 
 
 def list_connections(*, user_id: str) -> list[dict[str, Any]]:
     response = (
         supabase.table("oria_mcp_connections")
-        .select("id,name,slug,server_url,auth_type,tool_cache,approved_tools,server_info,status,created_at,updated_at")
+        .select("id,name,slug,server_url,auth_type,tool_cache,approved_tools,approved_action_tools,direct_action_tools,server_info,status,created_at,updated_at")
         .eq("user_id", user_id)
         .order("created_at")
         .execute()
@@ -500,7 +570,9 @@ def list_connections(*, user_id: str) -> list[dict[str, Any]]:
             continue
         cached = row.get("tool_cache") if isinstance(row.get("tool_cache"), list) else []
         approved_names = row.get("approved_tools") if isinstance(row.get("approved_tools"), list) else []
-        approved = _filter_approved_tools(cached, approved_names)
+        approved_action_names = row.get("approved_action_tools") if isinstance(row.get("approved_action_tools"), list) else []
+        direct_action_names = row.get("direct_action_tools") if isinstance(row.get("direct_action_tools"), list) else []
+        approved = _filter_approved_tools(cached, approved_names, approved_action_names, direct_action_names)
         safe.append({
             "id": row.get("id"),
             "name": row.get("name"),
@@ -510,8 +582,10 @@ def list_connections(*, user_id: str) -> list[dict[str, Any]]:
             "status": row.get("status"),
             "tool_count": len(cached),
             "approved_tool_count": len(approved),
-            "approved_tools": [item["name"] for item in approved],
-            # The model executor sees only explicitly approved tools.
+            "approved_tools": [item["name"] for item in approved if item.get("risk") == "read"],
+            "approved_action_tools": [item["name"] for item in approved if item.get("risk") != "read"],
+            "direct_action_tools": [item["name"] for item in approved if item.get("direct") is True],
+            # The model executor sees only tools explicitly approved for their risk category.
             "tools": approved,
             "server_info": row.get("server_info") or {},
             "created_at": row.get("created_at"),
@@ -528,21 +602,38 @@ def get_connection(*, user_id: str, connection_id: str) -> dict[str, Any]:
     return row
 
 
-def approve_tools(*, user_id: str, connection_id: str, approved_tools: list[str]) -> dict[str, Any]:
+def approve_tools(
+    *,
+    user_id: str,
+    connection_id: str,
+    approved_tools: list[str],
+    approved_action_tools: list[str] | None = None,
+    direct_action_tools: list[str] | None = None,
+) -> dict[str, Any]:
     row = _connection_row(user_id, connection_id)
     if not row:
         raise ValueError("Connexion MCP introuvable.")
     if row.get("status") not in {"connected", "connected_no_read_tools"}:
         raise OriaMCPError("Teste d'abord la connexion MCP avant d'approuver ses outils.")
-    selected = _validated_tool_approvals(row.get("tool_cache"), approved_tools)
+    selected_reads = _validated_tool_approvals(row.get("tool_cache"), approved_tools)
+    selected_actions = _validated_action_tool_approvals(
+        row.get("tool_cache"), approved_action_tools or []
+    )
+    selected_direct = _validated_direct_action_tools(
+        row.get("tool_cache"), selected_actions, direct_action_tools or []
+    )
     supabase.table("oria_mcp_connections").update({
-        "approved_tools": selected,
+        "approved_tools": selected_reads,
+        "approved_action_tools": selected_actions,
+        "direct_action_tools": selected_direct,
         "updated_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
     }).eq("id", connection_id).eq("user_id", user_id).execute()
     return {
         "success": True,
-        "approved_tools": selected,
-        "approved_count": len(selected),
+        "approved_tools": selected_reads,
+        "approved_action_tools": selected_actions,
+        "direct_action_tools": selected_direct,
+        "approved_count": len(selected_reads) + len(selected_actions),
     }
 
 
@@ -627,6 +718,8 @@ def create_connection(
         "credential_ciphertext": encrypted,
         "tool_cache": [],
         "approved_tools": [],
+        "approved_action_tools": [],
+        "direct_action_tools": [],
         "server_info": {},
         "status": "pending_test",
     }
@@ -635,24 +728,22 @@ def create_connection(
 
 
 def _tool_metadata(tool: Any) -> dict[str, Any] | None:
-    if not _read_only_hint(tool):
-        return None
     original_name = str(_obj_get(tool, "name", "") or "").strip()
     if not original_name or len(original_name) > 128:
         return None
     try:
         schema = _sanitize_schema(_obj_get(tool, "input_schema"))
     except OriaMCPError:
-        # Do not reject the entire remote server because one tool has a schema
-        # outside the interoperable subset; simply keep that tool unavailable.
         return None
     annotations = _tool_annotations(tool)
+    risk = _tool_risk(tool)
     return {
         "name": original_name,
         "title": str(_obj_get(tool, "title", None) or original_name)[:120],
         "description": str(_obj_get(tool, "description", "") or "")[:1800],
         "input_schema": schema,
-        "read_only": True,
+        "risk": risk,
+        "read_only": risk == "read",
         "destructive_hint": bool(annotations.get("destructiveHint", annotations.get("destructive_hint", False))),
         "idempotent_hint": bool(annotations.get("idempotentHint", annotations.get("idempotent_hint", False))),
     }
@@ -781,8 +872,10 @@ def test_connection(*, user_id: str, connection_id: str) -> dict[str, Any]:
         raise OriaMCPError("Impossible de découvrir les outils de ce serveur MCP. Vérifie son URL et son authentification.") from exc
     supabase.table("oria_mcp_connections").update({
         "tool_cache": tools,
-        # Discovery may have changed tool descriptions/schemas; require fresh user approval.
+        # Discovery may have changed schemas or risk annotations; require fresh approvals.
         "approved_tools": [],
+        "approved_action_tools": [],
+        "direct_action_tools": [],
         "server_info": server_info,
         "status": "connected" if tools else "connected_no_read_tools",
         "updated_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
@@ -790,10 +883,20 @@ def test_connection(*, user_id: str, connection_id: str) -> dict[str, Any]:
     return {
         "success": True,
         "server": server_info,
-        "read_only_tool_count": len(tools),
+        "read_only_tool_count": sum(1 for item in tools if item.get("risk") == "read"),
+        "action_tool_count": sum(1 for item in tools if item.get("risk") != "read"),
         "approved_tool_count": 0,
-        "tools": [{"name": item["name"], "title": item["title"], "description": item["description"], "requires_approval": True} for item in tools],
-        "note": "Les outils découverts ne sont pas proposés au modèle avant approbation explicite. Les annotations readOnlyHint restent des indications du serveur, pas une garantie de sécurité.",
+        "tools": [
+            {
+                "name": item["name"],
+                "title": item["title"],
+                "description": item["description"],
+                "risk": item["risk"],
+                "requires_approval": True,
+            }
+            for item in tools
+        ],
+        "note": "Les outils de lecture et d'action sont découverts, mais aucun n'est proposé au modèle avant approbation explicite. Les annotations du serveur restent indicatives.",
     }
 
 
@@ -812,20 +915,37 @@ def delete_connection(*, user_id: str, connection_id: str) -> None:
 
 
 def execute_tool_sync(
-    *, user_id: str, connection_id: str, tool_name: str, arguments: dict[str, Any]
+    *,
+    user_id: str,
+    connection_id: str,
+    tool_name: str,
+    arguments: dict[str, Any],
+    direct_action: bool = False,
 ) -> dict[str, Any]:
     row = _connection_row(user_id, connection_id)
     if not row or row.get("status") not in {"connected", "connected_no_read_tools"}:
         raise OriaMCPError("Cette connexion MCP n'est pas active.")
-    approved_names = row.get("approved_tools") if isinstance(row.get("approved_tools"), list) else []
-    if tool_name not in approved_names:
-        raise OriaMCPError("Cet outil MCP n'a pas été approuvé par l'utilisateur.")
-    server_url = validate_server_url(str(row.get("server_url") or ""))
-    token = _auth_token(row)
     cached = row.get("tool_cache") if isinstance(row.get("tool_cache"), list) else []
-    definition = next((item for item in cached if isinstance(item, dict) and item.get("name") == tool_name), None)
-    if not definition or definition.get("read_only") is not True:
-        raise OriaMCPError("Cet outil MCP n'est pas autorisé pour cette connexion.")
+    definition = next(
+        (item for item in cached if isinstance(item, dict) and item.get("name") == tool_name),
+        None,
+    )
+    if not definition:
+        raise OriaMCPError("Cet outil MCP n'existe plus sur ce serveur.")
+    risk = str(definition.get("risk") or ("read" if definition.get("read_only") is True else "unknown"))
+    approved_reads = _name_set(row.get("approved_tools"))
+    approved_actions = _name_set(row.get("approved_action_tools"))
+    direct_actions = _name_set(row.get("direct_action_tools"))
+    if risk == "read":
+        if tool_name not in approved_reads:
+            raise OriaMCPError("Cet outil de lecture n'a pas été approuvé par l'utilisateur.")
+        if direct_action:
+            raise OriaMCPError("Un outil de lecture ne nécessite pas le mode d'action directe.")
+    else:
+        if tool_name not in approved_actions:
+            raise OriaMCPError("Cet outil d'action n'a pas été approuvé par l'utilisateur.")
+        if direct_action and (risk != "write" or tool_name not in direct_actions):
+            raise OriaMCPError("L'exécution directe n'est pas autorisée pour cet outil.")
     if not isinstance(arguments, dict):
         raise ValueError("Arguments MCP invalides.")
     try:
