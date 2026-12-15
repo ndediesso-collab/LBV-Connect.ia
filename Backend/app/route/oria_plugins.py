@@ -426,10 +426,19 @@ def get_mcp_connection_tools(
     try:
         connection = _oria_mcp.get_connection(user_id=uid, connection_id=connection_id)
         approved = connection.get("approved_tools") if isinstance(connection.get("approved_tools"), list) else []
+        approved_actions = connection.get("approved_action_tools") if isinstance(connection.get("approved_action_tools"), list) else []
+        direct_actions = connection.get("direct_action_tools") if isinstance(connection.get("direct_action_tools"), list) else []
         approved_set = set(approved)
+        approved_action_set = set(approved_actions)
+        direct_action_set = set(direct_actions)
         discovered = connection.get("tool_cache") if isinstance(connection.get("tool_cache"), list) else []
         tools = [
-            {**item, "approved": item.get("name") in approved_set}
+            {
+                **item,
+                "approved": item.get("name") in approved_set or item.get("name") in approved_action_set,
+                "action_approved": item.get("name") in approved_action_set,
+                "direct": item.get("name") in direct_action_set,
+            }
             for item in discovered
             if isinstance(item, dict)
         ]
@@ -437,6 +446,8 @@ def get_mcp_connection_tools(
             "success": True,
             "tools": tools,
             "approved_tools": approved,
+            "approved_action_tools": approved_actions,
+            "direct_action_tools": direct_actions,
             "server": connection.get("server_info") or {},
         }
     except Exception as exc:
@@ -459,6 +470,8 @@ def delete_mcp_connection(
 # ORIA Universal MCP Connect — Phase 1.1 explicit tool approvals.
 class MCPToolApprovalPayload(_MCPBaseModel):
     approved_tools: list[str] = _MCPField(default_factory=list, max_length=60)
+    approved_action_tools: list[str] = _MCPField(default_factory=list, max_length=60)
+    direct_action_tools: list[str] = _MCPField(default_factory=list, max_length=60)
 
 
 @router.put("/mcp/connections/{connection_id}/tools/approvals")
@@ -474,6 +487,8 @@ def approve_mcp_connection_tools(
             user_id=uid,
             connection_id=connection_id,
             approved_tools=payload.approved_tools,
+            approved_action_tools=payload.approved_action_tools,
+            direct_action_tools=payload.direct_action_tools,
         )
     except Exception as exc:
         _raise_mcp_route_error(exc)
