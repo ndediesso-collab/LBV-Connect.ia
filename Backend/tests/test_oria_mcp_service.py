@@ -103,8 +103,28 @@ def test_schema_sanitizer_rejects_unsupported_constraints_instead_of_dropping_th
         })
 
 
-def test_catalog_only_contains_vendor_owned_https_servers():
+def test_catalog_contains_official_read_only_google_workspace_and_github_connectors():
     catalog = mcp_service.catalog()
     assert catalog
     assert all(item["server_url"].startswith("https://") for item in catalog)
     assert all(mcp_service.validate_server_url(item["server_url"], resolve_dns=False) for item in catalog)
+    catalog_ids = {item["id"] for item in catalog}
+    assert {
+        "github",
+        "google_gmail",
+        "google_drive",
+        "google_docs",
+        "google_sheets",
+        "google_slides",
+        "google_calendar",
+        "google_chat",
+        "google_tasks",
+        "google_people",
+    } <= catalog_ids
+
+
+def test_custom_mcp_servers_only_allow_no_auth_or_bearer():
+    mcp_service._validate_auth_for_host("custom.example.org", "none")
+    mcp_service._validate_auth_for_host("custom.example.org", "bearer")
+    with pytest.raises(ValueError, match="Bearer ou aucune"):
+        mcp_service._validate_auth_for_host("custom.example.org", "google_oauth")
