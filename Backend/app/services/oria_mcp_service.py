@@ -162,6 +162,10 @@ class OriaMCPError(RuntimeError):
     """Safe, user-displayable MCP error."""
 
 
+class OriaMCPOutcomeUncertain(OriaMCPError):
+    """The remote server may have processed the tool before the connection failed."""
+
+
 def _obj_get(value: Any, key: str, default: Any = None) -> Any:
     if isinstance(value, Mapping):
         return value.get(key, default)
@@ -1014,7 +1018,7 @@ def execute_tool_sync(
             }).eq("id", audit_id).eq("user_id", user_id).execute()
         except Exception:
             logger.exception("ORIA_MCP_AUDIT_FINISH_FAILED audit_id=%s", audit_id)
-        raise OriaMCPError(
+        raise OriaMCPOutcomeUncertain(
             "Le serveur MCP n'a pas confirmé le résultat. Vérifie le service avant de relancer cette action."
         ) from exc
     except Exception as exc:
