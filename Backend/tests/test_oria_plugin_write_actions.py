@@ -6,13 +6,14 @@ from app.services import oria_plugin_actions_service as actions
 USER_ID = "00000000-0000-0000-0000-000000000010"
 
 
-def test_action_allowlist_contains_only_the_supported_confirmed_writes():
+def test_action_allowlist_contains_builtin_and_generic_mcp_confirmed_writes():
     assert actions.ACTION_PROVIDER_ALLOWLIST == {
         "gmail.send_email": "google",
         "github.push_branch_changes": "github",
         "github.create_pull_request": "github",
         "supabase.execute_ddl": "supabase",
         "render.deploy_service": "render",
+        "mcp.execute_tool": "mcp",
     }
 
 
