@@ -135,12 +135,11 @@ export default function OriaMCPSettingsPage() {
   const [success, setSuccess] = useState("");
 
   const t = language === "fr" ? {
-    eyebrow: "CONNEXIONS AVANCÉES",
-    title: "Serveurs MCP",
-    intro: "Choisissez un connecteur prêt à l'emploi ou ajoutez votre propre serveur MCP. ORIA teste la connexion, découvre ses outils, puis vous laisse choisir ceux qu'elle peut utiliser.",
+    eyebrow: "CONNEXIONS ORIA",
+    title: "Connectez vos outils",
+    intro: "Tous vos services au même endroit. Reliez un compte, ajoutez les services que vous utilisez et choisissez les outils qu'ORIA peut consulter.",
     back: "Paramètres Plugins",
-    catalog: "Connecteurs disponibles",
-    catalogInfo: "Connecteurs prêts à configurer. Les comptes Google et GitHub se relient une seule fois dans la section Comptes et accès.",
+    catalog: "Services disponibles",    catalogInfo: "Connecteurs prêts à configurer. Les comptes Google et GitHub se relient une seule fois dans la section Comptes et accès.",
     add: "Configurer",
     custom: "Ajouter un serveur personnalisé",
     customInfo: "Ajoutez l'URL publique de votre serveur MCP. Il doit utiliser Streamable HTTP, HTTPS sur le port 443 et une authentification absente ou Bearer. Les adresses privées et réseaux locaux sont bloqués automatiquement.",
@@ -160,8 +159,8 @@ export default function OriaMCPSettingsPage() {
     create: "Enregistrer la connexion",
     creating: "Enregistrement…",
     cancel: "Annuler",
-    connections: "Vos connexions",
-    connectionsInfo: "Chaque serveur est isolé de vos autres connexions et de celles des autres utilisateurs.",
+    connections: "Services connectés",
+    connectionsInfo: "Retrouvez ici l'état de chaque service, ses outils découverts et les autorisations accordées.",
     loading: "Chargement des serveurs…",
     empty: "Aucune connexion MCP pour le moment.",
     test: "Tester et découvrir les outils",
@@ -193,12 +192,11 @@ export default function OriaMCPSettingsPage() {
     openPlugins: "Voir les comptes",
     serverVersion: "Version du serveur",
   } : {
-    eyebrow: "ADVANCED CONNECTIONS",
-    title: "MCP servers",
-    intro: "Choose a ready-to-use connector or add your own MCP server. ORIA tests the connection, discovers its tools, then lets you choose which tools it may use.",
+    eyebrow: "ORIA CONNECTIONS",
+    title: "Connect your tools",
+    intro: "All your services in one place. Link an account, add the services you use, and choose which tools ORIA may access.",
     back: "Plugin settings",
-    catalog: "Available connectors",
-    catalogInfo: "Ready-to-configure connectors. Link Google and GitHub accounts once in the Accounts and access section.",
+    catalog: "Available services",    catalogInfo: "Ready-to-configure connectors. Link Google and GitHub accounts once in the Accounts and access section.",
     add: "Configure",
     custom: "Add a custom server",
     customInfo: "Add your public MCP server URL. It must use Streamable HTTP, HTTPS on port 443, and no authentication or Bearer authentication. Private addresses and local networks are blocked automatically.",
@@ -218,8 +216,8 @@ export default function OriaMCPSettingsPage() {
     create: "Save connection",
     creating: "Saving…",
     cancel: "Cancel",
-    connections: "Your connections",
-    connectionsInfo: "Each server is isolated from your other connections and from other users' connections.",
+    connections: "Connected services",
+    connectionsInfo: "See each service's status, discovered tools, and the permissions you have granted.",
     loading: "Loading servers…",
     empty: "No MCP connection yet.",
     test: "Test and discover tools",
@@ -476,6 +474,24 @@ export default function OriaMCPSettingsPage() {
           <div className="rounded-2xl border border-border bg-surface-secondary/70 px-4 py-3 text-xs">
             <div className="font-semibold">{connectedCount} / {connections.length}</div>
             <div className="mt-1 text-muted">{language === "fr" ? "connexions actives" : "active connections"}</div>
+          </div>
+        </div>
+
+        <div className="mt-5 grid gap-2 sm:grid-cols-3">
+          <div className="rounded-2xl border border-border/70 bg-surface/60 p-3">
+            <p className="text-[10px] font-semibold tracking-[0.12em] text-muted">{language === "fr" ? "ÉTAPE 1" : "STEP 1"}</p>
+            <p className="mt-1 text-xs font-semibold">{language === "fr" ? "Reliez vos comptes" : "Link your accounts"}</p>
+            <p className="mt-1 text-[11px] leading-5 text-muted">{language === "fr" ? "Google, GitHub et services natifs." : "Google, GitHub and native services."}</p>
+          </div>
+          <div className="rounded-2xl border border-border/70 bg-surface/60 p-3">
+            <p className="text-[10px] font-semibold tracking-[0.12em] text-muted">{language === "fr" ? "ÉTAPE 2" : "STEP 2"}</p>
+            <p className="mt-1 text-xs font-semibold">{language === "fr" ? "Ajoutez un service" : "Add a service"}</p>
+            <p className="mt-1 text-[11px] leading-5 text-muted">{language === "fr" ? "Choisissez le catalogue ou votre serveur MCP." : "Choose the catalog or your own MCP server."}</p>
+          </div>
+          <div className="rounded-2xl border border-border/70 bg-surface/60 p-3">
+            <p className="text-[10px] font-semibold tracking-[0.12em] text-muted">{language === "fr" ? "ÉTAPE 3" : "STEP 3"}</p>
+            <p className="mt-1 text-xs font-semibold">{language === "fr" ? "Testez et autorisez" : "Test and approve"}</p>
+            <p className="mt-1 text-[11px] leading-5 text-muted">{language === "fr" ? "ORIA découvre les outils ; vous choisissez ceux qui sont activés." : "ORIA discovers tools; you choose which ones are enabled."}</p>
           </div>
         </div>
 
