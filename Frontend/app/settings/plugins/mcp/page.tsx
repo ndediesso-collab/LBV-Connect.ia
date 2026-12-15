@@ -42,7 +42,10 @@ type MCPTool = {
   title?: string;
   description?: string;
   read_only?: boolean;
+  risk?: "read" | "write" | "sensitive" | "unknown";
   approved?: boolean;
+  action_approved?: boolean;
+  direct?: boolean;
   input_schema?: Record<string, unknown>;
 };
 
@@ -56,6 +59,8 @@ type MCPConnection = {
   tool_count: number;
   approved_tool_count: number;
   approved_tools: string[];
+  approved_action_tools: string[];
+  direct_action_tools: string[];
   tools: MCPTool[];
   server_info?: Record<string, unknown>;
   created_at?: string | null;
@@ -125,6 +130,8 @@ export default function OriaMCPSettingsPage() {
   const [connections, setConnections] = useState<MCPConnection[]>([]);
   const [toolsByConnection, setToolsByConnection] = useState<Record<string, MCPTool[]>>({});
   const [selectedByConnection, setSelectedByConnection] = useState<Record<string, string[]>>({});
+  const [selectedActionByConnection, setSelectedActionByConnection] = useState<Record<string, string[]>>({});
+  const [directActionByConnection, setDirectActionByConnection] = useState<Record<string, string[]>>({});
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [formOpen, setFormOpen] = useState(false);
   const [customServer, setCustomServer] = useState(false);
@@ -174,7 +181,16 @@ export default function OriaMCPSettingsPage() {
     approved: "Autorisé",
     notApproved: "Non autorisé",
     noTools: "Aucun outil de lecture compatible n'a été découvert sur ce serveur.",
-    toolsHint: "Seuls les outils sélectionnés seront transmis au modèle. Une nouvelle découverte réinitialise les autorisations.",
+    toolsHint: "Choisissez les outils de lecture et les outils d'action. Une nouvelle découverte réinitialise toutes les autorisations.",
+    actionToolsHint: "Autoriser un outil d'action permet à ORIA de l'utiliser après votre demande. « Direct » autorise les créations/modifications identifiées à s'exécuter sans confirmation ; les actions sensibles ou non classifiées demandent toujours votre accord.",
+    readLabel: "Lecture",
+    writeLabel: "Création / modification",
+    sensitiveLabel: "Sensible · confirmation obligatoire",
+    unknownLabel: "Non classifié · confirmation obligatoire",
+    directLabel: "Laisser ORIA agir directement",
+    directNote: "Sans activer Direct, ORIA prépare une action à confirmer dans le chat.",
+    actionsSection: "Outils d'action",
+    readsSection: "Outils de lecture",
     delete: "Supprimer",
     deleteConfirm: "Supprimer cette connexion MCP ? Les outils autorisés seront également retirés.",
     deleteSuccess: "Connexion supprimée.",
@@ -231,7 +247,16 @@ export default function OriaMCPSettingsPage() {
     approved: "Authorized",
     notApproved: "Not authorized",
     noTools: "No compatible read tools were discovered on this server.",
-    toolsHint: "Only selected tools will be sent to the model. A new discovery resets approvals.",
+    toolsHint: "Choose read tools and action tools. A new discovery resets every permission.",
+    actionToolsHint: "Approving an action tool lets ORIA use it after your request. Direct allows identified create/update operations to run without a prompt; sensitive or unclassified actions always require confirmation.",
+    readLabel: "Read",
+    writeLabel: "Create / update",
+    sensitiveLabel: "Sensitive · confirmation required",
+    unknownLabel: "Unclassified · confirmation required",
+    directLabel: "Let ORIA act directly",
+    directNote: "Without Direct, ORIA prepares an action for confirmation in chat.",
+    actionsSection: "Action tools",
+    readsSection: "Read tools",
     delete: "Delete",
     deleteConfirm: "Delete this MCP connection? Its tool approvals will also be removed.",
     deleteSuccess: "Connection deleted.",
@@ -362,11 +387,17 @@ export default function OriaMCPSettingsPage() {
       const result = await request<ApiResponse<{
         tools: MCPTool[];
         approved_tools?: string[];
+        approved_action_tools?: string[];
+        direct_action_tools?: string[];
       }>>(`/mcp/connections/${connectionId}/tools`);
-      const tools = (result.tools || []).filter((tool) => tool.read_only === true);
-      const approved = result.approved_tools || tools.filter((tool) => tool.approved).map((tool) => tool.name);
+      const tools = result.tools || [];
+      const approved = result.approved_tools || tools.filter((tool) => tool.risk === "read" && tool.approved).map((tool) => tool.name);
+      const approvedActions = result.approved_action_tools || tools.filter((tool) => tool.risk !== "read" && tool.action_approved).map((tool) => tool.name);
+      const directActions = result.direct_action_tools || tools.filter((tool) => tool.direct).map((tool) => tool.name);
       setToolsByConnection((current) => ({ ...current, [connectionId]: tools }));
       setSelectedByConnection((current) => ({ ...current, [connectionId]: approved }));
+      setSelectedActionByConnection((current) => ({ ...current, [connectionId]: approvedActions }));
+      setDirectActionByConnection((current) => ({ ...current, [connectionId]: directActions }));
     } catch (err) {
       setError(err instanceof Error ? err.message : t.genericError);
     } finally {
@@ -403,15 +434,47 @@ export default function OriaMCPSettingsPage() {
     });
   }
 
+  function toggleActionTool(connectionId: string, toolName: string, checked: boolean) {
+    setSelectedActionByConnection((current) => {
+      const selected = current[connectionId] || [];
+      const next = checked
+        ? Array.from(new Set([...selected, toolName]))
+        : selected.filter((name) => name !== toolName);
+      return { ...current, [connectionId]: next.slice(0, 60) };
+    });
+    if (!checked) {
+      setDirectActionByConnection((current) => ({
+        ...current,
+        [connectionId]: (current[connectionId] || []).filter((name) => name !== toolName),
+      }));
+    }
+  }
+
+  function toggleDirectAction(connectionId: string, toolName: string, checked: boolean) {
+    setDirectActionByConnection((current) => {
+      const selected = current[connectionId] || [];
+      const next = checked
+        ? Array.from(new Set([...selected, toolName]))
+        : selected.filter((name) => name !== toolName);
+      return { ...current, [connectionId]: next.slice(0, 60) };
+    });
+  }
+
   async function saveApprovals(connectionId: string) {
     setBusy(`approve:${connectionId}`);
     setError("");
     setSuccess("");
     try {
       const approved_tools = (selectedByConnection[connectionId] || []).slice(0, 60);
-      await request<ApiResponse<{ approved_tools: string[] }>>(
+      const approved_action_tools = (selectedActionByConnection[connectionId] || []).slice(0, 60);
+      const direct_action_tools = (directActionByConnection[connectionId] || []).filter((name) => approved_action_tools.includes(name)).slice(0, 60);
+      await request<ApiResponse<{
+        approved_tools: string[];
+        approved_action_tools: string[];
+        direct_action_tools: string[];
+      }>>(
         `/mcp/connections/${connectionId}/tools/approvals`,
-        { method: "PUT", body: JSON.stringify({ approved_tools }) },
+        { method: "PUT", body: JSON.stringify({ approved_tools, approved_action_tools, direct_action_tools }) },
       );
       setSuccess(t.approvalSuccess);
       await loadData();
@@ -438,6 +501,16 @@ export default function OriaMCPSettingsPage() {
         return next;
       });
       setSelectedByConnection((current) => {
+        const next = { ...current };
+        delete next[connection.id];
+        return next;
+      });
+      setSelectedActionByConnection((current) => {
+        const next = { ...current };
+        delete next[connection.id];
+        return next;
+      });
+      setDirectActionByConnection((current) => {
         const next = { ...current };
         delete next[connection.id];
         return next;
@@ -630,6 +703,8 @@ export default function OriaMCPSettingsPage() {
               {connections.map((connection) => {
                 const tools = toolsByConnection[connection.id];
                 const selected = selectedByConnection[connection.id] || [];
+                const selectedActions = selectedActionByConnection[connection.id] || [];
+                const selectedDirectActions = directActionByConnection[connection.id] || [];
                 const isTesting = busy === `test:${connection.id}`;
                 const isApproving = busy === `approve:${connection.id}`;
                 const isDeleting = busy === `delete:${connection.id}`;
@@ -673,31 +748,70 @@ export default function OriaMCPSettingsPage() {
 
                         {tools ? (
                           <div className="mt-4 space-y-3">
-                            <div className="rounded-xl border border-border bg-surface-secondary/50 p-3 text-[11px] leading-5 text-muted">{t.toolsHint}</div>
+                            <div className="rounded-xl border border-border bg-surface-secondary/50 p-3 text-[11px] leading-5 text-muted">{t.toolsHint} {t.actionToolsHint}</div>
                             {tools.length === 0 ? <p className="rounded-xl border border-dashed border-border p-4 text-xs text-muted">{t.noTools}</p> : (
-                              <div className="space-y-2">
-                                {tools.map((tool) => {
-                                  const checked = selected.includes(tool.name);
-                                  return (
-                                    <label key={tool.name} className="flex cursor-pointer items-start gap-3 rounded-xl border border-border/80 p-3 transition hover:bg-surface-secondary/50">
-                                      <input type="checkbox" checked={checked} onChange={(event) => toggleTool(connection.id, tool.name, event.target.checked)} className="mt-1 h-4 w-4 accent-current" />
-                                      <span className="min-w-0 flex-1">
-                                        <span className="flex flex-wrap items-center gap-2 text-xs font-semibold">
-                                          {tool.title || tool.name}
-                                          <span className="rounded-full bg-surface-secondary px-2 py-0.5 text-[9px] font-medium text-muted">{t.readOnly}</span>
-                                          <span className="text-[10px] font-normal text-muted">{checked ? t.approved : t.notApproved}</span>
+                              <div className="space-y-4">
+                                <div className="space-y-2">
+                                  <h4 className="text-xs font-semibold">{t.readsSection}</h4>
+                                  {tools.filter((tool) => (tool.risk || (tool.read_only ? "read" : "unknown")) === "read").map((tool) => {
+                                    const checked = selected.includes(tool.name);
+                                    return (
+                                      <label key={tool.name} className="flex cursor-pointer items-start gap-3 rounded-xl border border-border/80 p-3 transition hover:bg-surface-secondary/50">
+                                        <input type="checkbox" checked={checked} onChange={(event) => toggleTool(connection.id, tool.name, event.target.checked)} className="mt-1 h-4 w-4 accent-current" />
+                                        <span className="min-w-0 flex-1">
+                                          <span className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                                            {tool.title || tool.name}
+                                            <span className="rounded-full bg-surface-secondary px-2 py-0.5 text-[9px] font-medium text-muted">{t.readLabel}</span>
+                                            <span className="text-[10px] font-normal text-muted">{checked ? t.approved : t.notApproved}</span>
+                                          </span>
+                                          <span className="mt-1 block break-all font-mono text-[10px] text-muted">{tool.name}</span>
+                                          {tool.description ? <span className="mt-1 block text-[11px] leading-5 text-muted">{tool.description}</span> : null}
                                         </span>
-                                        <span className="mt-1 block break-all font-mono text-[10px] text-muted">{tool.name}</span>
-                                        {tool.description ? <span className="mt-1 block text-[11px] leading-5 text-muted">{tool.description}</span> : null}
-                                      </span>
-                                    </label>
-                                  );
-                                })}
+                                      </label>
+                                    );
+                                  })}
+                                </div>
+                                <div className="space-y-2">
+                                  <h4 className="text-xs font-semibold">{t.actionsSection}</h4>
+                                  {tools.filter((tool) => (tool.risk || (tool.read_only ? "read" : "unknown")) !== "read").map((tool) => {
+                                    const risk = tool.risk || "unknown";
+                                    const checked = selectedActions.includes(tool.name);
+                                    const directChecked = selectedDirectActions.includes(tool.name);
+                                    const riskLabel = risk === "write" ? t.writeLabel : risk === "sensitive" ? t.sensitiveLabel : t.unknownLabel;
+                                    return (
+                                      <div key={tool.name} className="rounded-xl border border-border/80 p-3 transition hover:bg-surface-secondary/50">
+                                        <label className="flex cursor-pointer items-start gap-3">
+                                          <input type="checkbox" checked={checked} onChange={(event) => toggleActionTool(connection.id, tool.name, event.target.checked)} className="mt-1 h-4 w-4 accent-current" />
+                                          <span className="min-w-0 flex-1">
+                                            <span className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                                              {tool.title || tool.name}
+                                              <span className="rounded-full bg-surface-secondary px-2 py-0.5 text-[9px] font-medium text-muted">{riskLabel}</span>
+                                              <span className="text-[10px] font-normal text-muted">{checked ? t.approved : t.notApproved}</span>
+                                            </span>
+                                            <span className="mt-1 block break-all font-mono text-[10px] text-muted">{tool.name}</span>
+                                            {tool.description ? <span className="mt-1 block text-[11px] leading-5 text-muted">{tool.description}</span> : null}
+                                          </span>
+                                        </label>
+                                        {risk === "write" && checked ? (
+                                          <label className="mt-3 ml-7 flex cursor-pointer items-start gap-2 text-[11px] leading-5 text-muted-strong">
+                                            <input type="checkbox" checked={directChecked} onChange={(event) => toggleDirectAction(connection.id, tool.name, event.target.checked)} className="mt-1 h-4 w-4 accent-current" />
+                                            <span>
+                                              <span className="block font-semibold">{t.directLabel}</span>
+                                              <span>{t.directNote}</span>
+                                            </span>
+                                          </label>
+                                        ) : null}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
                               </div>
                             )}
                             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                              <span className="text-[11px] text-muted">{selected.length} / 60</span>
-                              <button type="button" disabled={isApproving || tools.length === 0 || selected.length > 60} onClick={() => void saveApprovals(connection.id)} className="inline-flex items-center gap-2 rounded-xl bg-foreground px-3.5 py-2.5 text-xs font-semibold text-background disabled:opacity-50">
+                              <span className="text-[11px] text-muted">
+                                {selected.length + selectedActions.length} / 60 · {selectedDirectActions.length} {language === "fr" ? "en direct" : "direct"}
+                              </span>
+                              <button type="button" disabled={isApproving || tools.length === 0 || selected.length + selectedActions.length > 60} onClick={() => void saveApprovals(connection.id)} className="inline-flex items-center gap-2 rounded-xl bg-foreground px-3.5 py-2.5 text-xs font-semibold text-background disabled:opacity-50">
                                 {isApproving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />} {isApproving ? t.saving : t.approve}
                               </button>
                             </div>
