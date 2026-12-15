@@ -338,7 +338,7 @@ export default function PluginAccountsPanel() {
   );
 
   return (
-    <section className="mt-8 rounded-3xl border border-border/80 bg-surface/65 p-5 shadow-sm sm:p-6">
+    <section id="oria-accounts" className="mt-8 rounded-3xl border border-border/80 bg-surface/65 p-5 shadow-sm sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold">{t.title}</h2>
