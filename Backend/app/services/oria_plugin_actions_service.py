@@ -34,6 +34,7 @@ ACTION_PROVIDER_ALLOWLIST = {
     "github.create_pull_request": "github",
     "supabase.execute_ddl": "supabase",
     "render.deploy_service": "render",
+    "mcp.execute_tool": "mcp",
 }
 
 
@@ -732,6 +733,67 @@ def _execute_external_claimed_action(
     action_id = str(action.get("id") or "")
     if not provider or not isinstance(arguments, dict):
         raise PluginActionNotAvailable("Cette action ORIA Plugins n'est pas autorisée.")
+    if action_name == "mcp.execute_tool":
+        connection_id = arguments.get("connection_id")
+        tool_name = arguments.get("tool_name")
+        tool_arguments = arguments.get("arguments")
+        if not isinstance(connection_id, str) or not connection_id:
+            raise PluginActionNotAvailable("La connexion MCP de cette action est invalide.")
+        if not isinstance(tool_name, str) or not tool_name or not isinstance(tool_arguments, dict):
+            raise PluginActionNotAvailable("Le contenu de cette action MCP est invalide.")
+
+        finalized = False
+
+        def finish_mcp(*, succeeded: bool, uncertain: bool = False, summary: dict[str, Any] | None = None) -> None:
+            nonlocal finalized
+            finish_claimed_action(
+                action_id=action_id,
+                user_id=user_id,
+                succeeded=succeeded,
+                uncertain=uncertain,
+                result_summary=summary or {},
+            )
+            finalized = True
+
+        from app.services import oria_mcp_service
+        try:
+            result = oria_mcp_service.execute_tool_sync(
+                user_id=user_id,
+                connection_id=connection_id,
+                tool_name=tool_name,
+                arguments=tool_arguments,
+            )
+            finish_mcp(
+                succeeded=True,
+                summary={"connection_id": connection_id, "tool_name": tool_name, "success": True},
+            )
+            return result
+        except oria_mcp_service.OriaMCPOutcomeUncertain as exc:
+            if not finalized:
+                try:
+                    finish_mcp(
+                        succeeded=False,
+                        uncertain=True,
+                        summary={"connection_id": connection_id, "tool_name": tool_name, "error_code": "outcome_uncertain"},
+                    )
+                except Exception:
+                    pass
+            raise PluginActionExecutionUncertain(str(exc)) from exc
+        except Exception as exc:
+            if not finalized:
+                try:
+                    finish_mcp(
+                        succeeded=False,
+                        summary={"connection_id": connection_id, "tool_name": tool_name, "error_code": type(exc).__name__[:80]},
+                    )
+                except Exception:
+                    pass
+            if isinstance(exc, PluginActionApprovalError):
+                raise
+            raise PluginActionExecutionError(
+                "L'outil MCP n'a pas pu être exécuté après confirmation."
+            ) from exc
+
     required_scopes = {
         "github.push_branch_changes": GITHUB_WRITE_SCOPE,
         "github.create_pull_request": GITHUB_WRITE_SCOPE,
