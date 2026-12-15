@@ -24,28 +24,22 @@ def _tool(name: str, *, read_only: bool = True):
     }
 
 
-def test_custom_host_exact_allowlist_is_supported(monkeypatch):
-    monkeypatch.setenv("ORIA_MCP_ALLOWED_HOSTS", "crm.example.org")
+def test_custom_public_host_is_supported_without_admin_allowlist(monkeypatch):
     monkeypatch.setattr(mcp_service.socket, "getaddrinfo", _dns_public)
     url = "https://crm.example.org/mcp"
     assert mcp_service.validate_server_url(url) == url
 
 
-def test_custom_host_wildcard_matches_only_subdomains(monkeypatch):
-    monkeypatch.setenv("ORIA_MCP_ALLOWED_HOSTS", "*.mcp.example.org")
+def test_custom_public_host_accepts_nested_subdomains_and_apex_domains(monkeypatch):
     monkeypatch.setattr(mcp_service.socket, "getaddrinfo", _dns_public)
     assert mcp_service.validate_server_url("https://api.eu.mcp.example.org/mcp", resolve_dns=False)
-    with pytest.raises(ValueError, match="pas autorisé"):
-        mcp_service.validate_server_url("https://mcp.example.org/mcp", resolve_dns=False)
+    assert mcp_service.validate_server_url("https://mcp.example.org/mcp", resolve_dns=False)
 
 
-def test_custom_host_wildcard_rejects_invalid_suffix(monkeypatch):
-    monkeypatch.setenv("ORIA_MCP_ALLOWED_HOSTS", "*.com,*.co.uk,*.internal,*.mcp.example.org,crm.example.org")
-    assert "*.com" not in mcp_service._allowed_hosts()
-    assert "*.internal" not in mcp_service._allowed_hosts()
-    assert "*.co.uk" not in mcp_service._allowed_hosts()
-    assert "*.mcp.example.org" in mcp_service._allowed_hosts()
-    assert "crm.example.org" in mcp_service._allowed_hosts()
+def test_custom_host_still_requires_a_valid_dns_name():
+    assert mcp_service._normalize_dns_name("localhost") is None
+    assert mcp_service._normalize_dns_name("bad..example.org") is None
+    assert mcp_service._normalize_dns_name("https://example.org") is None
 
 
 def test_dns_pin_resolves_public_ip_and_rejects_mixed_public_private(monkeypatch):

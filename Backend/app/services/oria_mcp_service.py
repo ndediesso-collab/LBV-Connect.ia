@@ -29,8 +29,8 @@ MAX_RESULT_CHARS = 24_000
 MAX_TOOL_ARGUMENT_BYTES = 12_000
 MAX_CONNECTIONS_PER_USER = 30
 
-# These are endpoints operated by the vendors themselves. Adding another host
-# requires an explicit backend-side allowlist entry, never a browser-only choice.
+# Official endpoints carry provider-specific authentication rules. Custom public
+# HTTPS endpoints may use no auth or Bearer after the same SSRF/TLS validation.
 OFFICIAL_MCP_HOSTS: dict[str, dict[str, str]] = {
     "api.githubcopilot.com": {"vendor": "github", "auth": "github_oauth,bearer"},
     "gmailmcp.googleapis.com": {"vendor": "google", "auth": "google_oauth,bearer"},
@@ -96,7 +96,43 @@ CATALOG: list[dict[str, Any]] = [
         "slug": "google-sheets",
         "server_url": "https://sheetsmcp.googleapis.com/mcp/v1",
         "auth_type": "google_oauth",
-        "description": "Accès aux outils Google Sheets exposés par Google.",
+        "description": "Recherche et lecture de feuilles Google Sheets.",
+        "vendor": "Google",
+    },
+    {
+        "id": "google_slides",
+        "name": "Google Slides",
+        "slug": "google-slides",
+        "server_url": "https://slidesmcp.googleapis.com/mcp/v1",
+        "auth_type": "google_oauth",
+        "description": "Recherche et lecture de présentations Google Slides.",
+        "vendor": "Google",
+    },
+    {
+        "id": "google_chat",
+        "name": "Google Chat",
+        "slug": "google-chat",
+        "server_url": "https://chatmcp.googleapis.com/mcp/v1",
+        "auth_type": "google_oauth",
+        "description": "Recherche et lecture de conversations Google Chat.",
+        "vendor": "Google",
+    },
+    {
+        "id": "google_tasks",
+        "name": "Google Tasks",
+        "slug": "google-tasks",
+        "server_url": "https://tasksmcp.googleapis.com/mcp/v1",
+        "auth_type": "google_oauth",
+        "description": "Consultation des listes et tâches Google.",
+        "vendor": "Google",
+    },
+    {
+        "id": "google_people",
+        "name": "Google Contacts",
+        "slug": "google-contacts",
+        "server_url": "https://people.googleapis.com/mcp/v1",
+        "auth_type": "google_oauth",
+        "description": "Recherche et lecture des contacts Google.",
         "vendor": "Google",
     },
 ]
@@ -274,33 +310,6 @@ def _normalize_dns_name(value: str) -> str | None:
     return host
 
 
-def _allowed_hosts() -> set[str]:
-    """Return exact domains and explicit *.subdomain wildcards from backend config."""
-    hosts = set(OFFICIAL_MCP_HOSTS)
-    configured = __import__("os").getenv("ORIA_MCP_ALLOWED_HOSTS", "")
-    for raw in configured.split(","):
-        entry = raw.strip().lower().rstrip(".")
-        if not entry:
-            continue
-        wildcard = entry.startswith("*.")
-        candidate = entry[2:] if wildcard else entry
-        normalized = _normalize_dns_name(candidate)
-        if normalized and (not wildcard or len(normalized.split(".")) >= 3):
-            hosts.add(f"*.{normalized}" if wildcard else normalized)
-    return hosts
-
-
-def _host_is_allowed(host: str) -> bool:
-    for entry in _allowed_hosts():
-        if entry.startswith("*."):
-            suffix = entry[2:]
-            if host != suffix and host.endswith("." + suffix):
-                return True
-        elif host == entry:
-            return True
-    return False
-
-
 def _resolve_public_ip(host: str) -> str:
     """Resolve once, reject the entire answer if any IP is non-public, and return a pin."""
     try:
@@ -352,8 +361,6 @@ def validate_server_url(server_url: str, *, resolve_dns: bool = True) -> str:
         pass
     else:
         raise ValueError("Les adresses IP littérales ne sont pas autorisées pour MCP.")
-    if not _host_is_allowed(host):
-        raise ValueError("Ce domaine MCP n'est pas autorisé par Oria. Demande son ajout à l'administrateur.")
     from urllib.parse import unquote
     decoded_path = parsed.path or "/"
     # Decode repeatedly because an upstream HTTP stack may decode more than once.
@@ -369,6 +376,8 @@ def validate_server_url(server_url: str, *, resolve_dns: bool = True) -> str:
         or ".." in decoded_path.split("/")
     ):
         raise ValueError("Chemin du serveur MCP invalide.")
+    # Custom domains are allowed only after resolving to a globally routable IP.
+    # The outbound request pins this exact IP to prevent DNS rebinding/SSRF.
     if resolve_dns:
         _resolve_public_ip(host)
     return server_url.strip()

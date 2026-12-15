@@ -22,6 +22,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 
 import { createClient } from "@/lib/supabase/client";
+import PluginAccountsPanel from "./PluginAccountsPanel";
 
 type AuthType = "none" | "bearer" | "github_oauth" | "google_oauth";
 type ConnectionStatus = "pending_test" | "connected" | "connected_no_read_tools" | "error";
@@ -134,15 +135,14 @@ export default function OriaMCPSettingsPage() {
   const [success, setSuccess] = useState("");
 
   const t = language === "fr" ? {
-    eyebrow: "CONNEXIONS AVANCÉES",
-    title: "Serveurs MCP",
-    intro: "Connectez des services compatibles MCP à ORIA. Choisissez les outils de lecture que vous autorisez à utiliser dans vos conversations.",
+    eyebrow: "CONNEXIONS ORIA",
+    title: "Connectez vos outils",
+    intro: "Tous vos services au même endroit. Reliez un compte, ajoutez les services que vous utilisez et choisissez les outils qu'ORIA peut consulter.",
     back: "Paramètres Plugins",
-    catalog: "Connecteurs disponibles",
-    catalogInfo: "Connecteurs officiels actuellement proposés par ORIA.",
+    catalog: "Services disponibles",    catalogInfo: "Connecteurs prêts à configurer. Les comptes Google et GitHub se relient une seule fois dans la section Comptes et accès.",
     add: "Configurer",
     custom: "Ajouter un serveur personnalisé",
-    customInfo: "Le domaine doit d'abord être autorisé par l'administrateur ORIA. HTTPS et le port 443 sont obligatoires.",
+    customInfo: "Ajoutez l'URL publique de votre serveur MCP. Il doit utiliser Streamable HTTP, HTTPS sur le port 443 et une authentification absente ou Bearer. Les adresses privées et réseaux locaux sont bloqués automatiquement.",
     formTitle: "Nouvelle connexion MCP",
     name: "Nom de la connexion",
     slug: "Identifiant",
@@ -155,12 +155,12 @@ export default function OriaMCPSettingsPage() {
     token: "Jeton Bearer (secret)",
     tokenPlaceholder: "Collez le jeton du serveur",
     tokenInfo: "Le jeton est envoyé directement au backend et chiffré. Il ne sera plus affiché après l'enregistrement.",
-    oauthInfo: "Pour Google ou GitHub, connectez d'abord le compte dans les Plugins ORIA.",
+    oauthInfo: "Reliez d'abord le compte correspondant dans la section Comptes et accès.",
     create: "Enregistrer la connexion",
     creating: "Enregistrement…",
     cancel: "Annuler",
-    connections: "Vos connexions",
-    connectionsInfo: "Chaque serveur est isolé de vos autres connexions et de celles des autres utilisateurs.",
+    connections: "Services connectés",
+    connectionsInfo: "Retrouvez ici l'état de chaque service, ses outils découverts et les autorisations accordées.",
     loading: "Chargement des serveurs…",
     empty: "Aucune connexion MCP pour le moment.",
     test: "Tester et découvrir les outils",
@@ -182,25 +182,24 @@ export default function OriaMCPSettingsPage() {
     testSuccess: "Connexion testée. Les nouveaux outils restent désactivés jusqu'à votre approbation.",
     approvalSuccess: "Autorisations mises à jour.",
     refresh: "Actualiser",
-    security: "Sécurité : n'ajoutez que des serveurs de confiance. Les descriptions et résultats fournis par un serveur MCP restent des données externes non fiables. Les outils d'écriture ne sont pas activés par cette interface.",
+    security: "Sécurité : ajoutez uniquement des serveurs de confiance. ORIA accepte les endpoints MCP publics en HTTPS/443, bloque les adresses privées et épingle l'adresse IP après validation DNS. Seuls les outils signalés comme lecture seule sont proposés, puis chaque outil doit être approuvé. Les écritures ne sont pas activées ici.",
     noSession: "Votre session ORIA a expiré. Reconnectez-vous.",
     genericError: "La demande n'a pas pu aboutir.",
     toolsCount: "outils découverts",
     approvedCount: "autorisés",
     customBadge: "Personnalisé",
-    connectedProvider: "Connexion du compte requise",
-    openPlugins: "Gérer les comptes Google et GitHub",
+    connectedProvider: "Compte requis",
+    openPlugins: "Voir les comptes",
     serverVersion: "Version du serveur",
   } : {
-    eyebrow: "ADVANCED CONNECTIONS",
-    title: "MCP servers",
-    intro: "Connect MCP-compatible services to ORIA. Choose which read tools you authorize in your conversations.",
+    eyebrow: "ORIA CONNECTIONS",
+    title: "Connect your tools",
+    intro: "All your services in one place. Link an account, add the services you use, and choose which tools ORIA may access.",
     back: "Plugin settings",
-    catalog: "Available connectors",
-    catalogInfo: "Official connectors currently offered by ORIA.",
+    catalog: "Available services",    catalogInfo: "Ready-to-configure connectors. Link Google and GitHub accounts once in the Accounts and access section.",
     add: "Configure",
     custom: "Add a custom server",
-    customInfo: "The domain must first be allowlisted by the ORIA administrator. HTTPS and port 443 are required.",
+    customInfo: "Add your public MCP server URL. It must use Streamable HTTP, HTTPS on port 443, and no authentication or Bearer authentication. Private addresses and local networks are blocked automatically.",
     formTitle: "New MCP connection",
     name: "Connection name",
     slug: "Identifier",
@@ -213,12 +212,12 @@ export default function OriaMCPSettingsPage() {
     token: "Bearer token (secret)",
     tokenPlaceholder: "Paste the server token",
     tokenInfo: "The token is sent directly to the backend and encrypted. It will not be displayed again after saving.",
-    oauthInfo: "For Google or GitHub, connect the account first in ORIA Plugins.",
+    oauthInfo: "First link the corresponding account in the Accounts and access section.",
     create: "Save connection",
     creating: "Saving…",
     cancel: "Cancel",
-    connections: "Your connections",
-    connectionsInfo: "Each server is isolated from your other connections and from other users' connections.",
+    connections: "Connected services",
+    connectionsInfo: "See each service's status, discovered tools, and the permissions you have granted.",
     loading: "Loading servers…",
     empty: "No MCP connection yet.",
     test: "Test and discover tools",
@@ -240,14 +239,14 @@ export default function OriaMCPSettingsPage() {
     testSuccess: "Connection tested. New tools remain disabled until you approve them.",
     approvalSuccess: "Approvals updated.",
     refresh: "Refresh",
-    security: "Security: only add trusted servers. Descriptions and results returned by an MCP server remain untrusted external data. Write tools are not enabled by this interface.",
+    security: "Security: only add trusted servers. ORIA accepts public MCP endpoints over HTTPS/443, blocks private addresses, and pins the IP after DNS validation. Only tools marked read-only are offered, and each tool must then be approved. Write operations are not enabled here.",
     noSession: "Your ORIA session has expired. Please sign in again.",
     genericError: "The request could not be completed.",
     toolsCount: "tools discovered",
     approvedCount: "approved",
     customBadge: "Custom",
-    connectedProvider: "Account connection required",
-    openPlugins: "Manage Google and GitHub accounts",
+    connectedProvider: "Account required",
+    openPlugins: "View accounts",
     serverVersion: "Server version",
   };
 
@@ -478,10 +477,30 @@ export default function OriaMCPSettingsPage() {
           </div>
         </div>
 
+        <div className="mt-5 grid gap-2 sm:grid-cols-3">
+          <div className="rounded-2xl border border-border/70 bg-surface/60 p-3">
+            <p className="text-[10px] font-semibold tracking-[0.12em] text-muted">{language === "fr" ? "ÉTAPE 1" : "STEP 1"}</p>
+            <p className="mt-1 text-xs font-semibold">{language === "fr" ? "Reliez vos comptes" : "Link your accounts"}</p>
+            <p className="mt-1 text-[11px] leading-5 text-muted">{language === "fr" ? "Google, GitHub et services natifs." : "Google, GitHub and native services."}</p>
+          </div>
+          <div className="rounded-2xl border border-border/70 bg-surface/60 p-3">
+            <p className="text-[10px] font-semibold tracking-[0.12em] text-muted">{language === "fr" ? "ÉTAPE 2" : "STEP 2"}</p>
+            <p className="mt-1 text-xs font-semibold">{language === "fr" ? "Ajoutez un service" : "Add a service"}</p>
+            <p className="mt-1 text-[11px] leading-5 text-muted">{language === "fr" ? "Choisissez le catalogue ou votre serveur MCP." : "Choose the catalog or your own MCP server."}</p>
+          </div>
+          <div className="rounded-2xl border border-border/70 bg-surface/60 p-3">
+            <p className="text-[10px] font-semibold tracking-[0.12em] text-muted">{language === "fr" ? "ÉTAPE 3" : "STEP 3"}</p>
+            <p className="mt-1 text-xs font-semibold">{language === "fr" ? "Testez et autorisez" : "Test and approve"}</p>
+            <p className="mt-1 text-[11px] leading-5 text-muted">{language === "fr" ? "ORIA découvre les outils ; vous choisissez ceux qui sont activés." : "ORIA discovers tools; you choose which ones are enabled."}</p>
+          </div>
+        </div>
+
         <div className="mt-6 flex items-start gap-3 rounded-2xl border border-border/75 bg-surface-secondary/50 p-4">
           <ShieldCheck size={19} className="mt-0.5 shrink-0 text-muted-strong" />
           <p className="text-xs leading-6 text-muted-strong">{t.security}</p>
         </div>
+
+        <PluginAccountsPanel />
 
         {error ? (
           <div role="alert" className="mt-5 flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/5 p-3 text-sm text-red-600 dark:text-red-300">
@@ -519,6 +538,8 @@ export default function OriaMCPSettingsPage() {
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="text-sm font-semibold">{item.name}</h3>
                         {item.vendor ? <span className="text-[10px] text-muted">{item.vendor}</span> : null}
+                        {item.auth_type === "google_oauth" ? <span className="rounded-full bg-surface-secondary px-2 py-0.5 text-[10px] text-muted">{language === "fr" ? "Compte Google" : "Google account"}</span> : null}
+                        {item.auth_type === "github_oauth" ? <span className="rounded-full bg-surface-secondary px-2 py-0.5 text-[10px] text-muted">{language === "fr" ? "Compte GitHub" : "GitHub account"}</span> : null}
                       </div>
                       <p className="mt-1 text-xs leading-5 text-muted">{item.description}</p>
                       <p className="mt-2 break-all font-mono text-[10px] text-muted">{item.server_url}</p>
@@ -579,7 +600,7 @@ export default function OriaMCPSettingsPage() {
               </div>
               {form.auth_type === "bearer" ? <p className="text-[11px] leading-5 text-muted">{t.tokenInfo}</p> : null}
               {form.auth_type === "google_oauth" || form.auth_type === "github_oauth" ? (
-                <div className="rounded-xl border border-border bg-surface-secondary/60 p-3 text-xs text-muted">{t.oauthInfo} <Link href="/settings/plugins" className="ml-1 inline-flex items-center gap-1 font-semibold text-foreground underline underline-offset-2">{t.openPlugins}<ExternalLink size={12} /></Link></div>
+                <div className="rounded-xl border border-border bg-surface-secondary/60 p-3 text-xs text-muted">{t.oauthInfo} <Link href="#oria-accounts" className="ml-1 inline-flex items-center gap-1 font-semibold text-foreground underline underline-offset-2">{t.openPlugins}<ExternalLink size={12} /></Link></div>
               ) : null}
               <div className="flex flex-wrap gap-2 pt-1">
                 <button type="submit" disabled={busy === "create"} className="inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-xs font-semibold text-background disabled:opacity-50">

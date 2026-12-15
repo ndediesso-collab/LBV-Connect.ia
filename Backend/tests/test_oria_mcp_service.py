@@ -17,33 +17,39 @@ def test_validate_url_accepts_registered_official_mcp_endpoint(monkeypatch):
     assert mcp_service.validate_server_url(url) == url
 
 
-def test_validate_url_rejects_non_https_and_unlisted_domains():
+def test_validate_url_accepts_custom_public_https_domain_without_admin_allowlist(monkeypatch):
+    monkeypatch.setattr(mcp_service.socket, "getaddrinfo", _dns_public)
     with pytest.raises(ValueError, match="HTTPS"):
-        mcp_service.validate_server_url("http://api.githubcopilot.com/mcp/", resolve_dns=False)
-    with pytest.raises(ValueError, match="n'est pas autorisé"):
-        mcp_service.validate_server_url("https://attacker.example/mcp", resolve_dns=False)
+        mcp_service.validate_server_url("http://custom.example.org/mcp")
+    url = "https://custom.example.org/mcp"
+    assert mcp_service.validate_server_url(url) == url
 
 
-def test_validate_url_rejects_url_credentials_query_fragment_and_nonstandard_port():
+def test_validate_url_rejects_url_credentials_query_fragment_nonstandard_port_and_ip_literal():
     candidates = [
         "https://user:pass@api.githubcopilot.com/mcp/",
         "https://api.githubcopilot.com/mcp/?token=abc",
         "https://api.githubcopilot.com/mcp/#fragment",
         "https://api.githubcopilot.com:444/mcp/",
+        "https://8.8.8.8/mcp",
     ]
     for candidate in candidates:
         with pytest.raises(ValueError):
             mcp_service.validate_server_url(candidate, resolve_dns=False)
 
 
-def test_validate_url_rejects_private_dns_resolution(monkeypatch):
+def test_validate_url_rejects_private_dns_resolution_for_official_and_custom_hosts(monkeypatch):
     monkeypatch.setattr(
         mcp_service.socket,
         "getaddrinfo",
         lambda *_args, **_kwargs: [(0, 0, 0, "", ("127.0.0.1", 443))],
     )
-    with pytest.raises(mcp_service.OriaMCPError, match="privée ou réservée"):
-        mcp_service.validate_server_url("https://api.githubcopilot.com/mcp/")
+    for url in (
+        "https://api.githubcopilot.com/mcp/",
+        "https://custom.example.org/mcp",
+    ):
+        with pytest.raises(mcp_service.OriaMCPError, match="privée ou réservée"):
+            mcp_service.validate_server_url(url)
 
 
 def test_slug_is_normalized_and_bounded():
@@ -97,8 +103,28 @@ def test_schema_sanitizer_rejects_unsupported_constraints_instead_of_dropping_th
         })
 
 
-def test_catalog_only_contains_vendor_owned_https_servers():
+def test_catalog_contains_official_read_only_google_workspace_and_github_connectors():
     catalog = mcp_service.catalog()
     assert catalog
     assert all(item["server_url"].startswith("https://") for item in catalog)
     assert all(mcp_service.validate_server_url(item["server_url"], resolve_dns=False) for item in catalog)
+    catalog_ids = {item["id"] for item in catalog}
+    assert {
+        "github",
+        "google_gmail",
+        "google_drive",
+        "google_docs",
+        "google_sheets",
+        "google_slides",
+        "google_calendar",
+        "google_chat",
+        "google_tasks",
+        "google_people",
+    } <= catalog_ids
+
+
+def test_custom_mcp_servers_only_allow_no_auth_or_bearer():
+    mcp_service._validate_auth_for_host("custom.example.org", "none")
+    mcp_service._validate_auth_for_host("custom.example.org", "bearer")
+    with pytest.raises(ValueError, match="Bearer ou aucune"):
+        mcp_service._validate_auth_for_host("custom.example.org", "google_oauth")
