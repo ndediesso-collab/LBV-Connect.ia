@@ -250,8 +250,20 @@ def create_oauth_authorization_url(
 
     if provider == "google":
         requested_scopes = [
-            "openid", "email", "profile",
+            "openid",
+            "email",
+            "profile",
             "https://www.googleapis.com/auth/gmail.readonly",
+            "https://www.googleapis.com/auth/drive.readonly",
+            "https://www.googleapis.com/auth/documents.readonly",
+            "https://www.googleapis.com/auth/spreadsheets.readonly",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events.readonly",
+            "https://www.googleapis.com/auth/chat.spaces.readonly",
+            "https://www.googleapis.com/auth/chat.memberships.readonly",
+            "https://www.googleapis.com/auth/chat.messages.readonly",
+            "https://www.googleapis.com/auth/tasks.readonly",
+            "https://www.googleapis.com/auth/contacts.readonly",
         ]
         if purpose == "gmail_send_scope_upgrade":
             requested_scopes.append("https://www.googleapis.com/auth/gmail.send")
@@ -871,8 +883,7 @@ def frontend_plugins_url(**params: str) -> str:
             "L'adresse publique du frontend ORIA Plugins n'est pas configurée en HTTPS."
         )
     query = urlencode(params)
-    return f"{base}/settings/plugins" + (f"?{query}" if query else "")
-
+    return f"{base}/settings/plugins/mcp" + (f"?{query}" if query else "")
 
 def mark_connection_status(*, user_id: str, provider: str, status: str) -> None:
     if provider not in PROVIDERS or status not in {"error", "reauth_required"}:
