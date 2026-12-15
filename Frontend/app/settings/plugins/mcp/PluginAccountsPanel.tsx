@@ -33,6 +33,21 @@ const API_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ||
   "https://lbv-connect-api.onrender.com";
 const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
+const GOOGLE_WORKSPACE_READ_SCOPES = [
+  "https://www.googleapis.com/auth/drive.readonly",
+  "https://www.googleapis.com/auth/documents.readonly",
+  "https://www.googleapis.com/auth/spreadsheets.readonly",
+  "https://www.googleapis.com/auth/presentations.readonly",
+  "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+  "https://www.googleapis.com/auth/calendar.events.freebusy",
+  "https://www.googleapis.com/auth/calendar.events.readonly",
+  "https://www.googleapis.com/auth/chat.spaces.readonly",
+  "https://www.googleapis.com/auth/chat.memberships.readonly",
+  "https://www.googleapis.com/auth/chat.messages.readonly",
+  "https://www.googleapis.com/auth/tasks.readonly",
+  "https://www.googleapis.com/auth/contacts.readonly",
+  "https://www.googleapis.com/auth/userinfo.profile",
+] as const;
 const GITHUB_WRITE_SCOPE = "public_repo";
 const SUPABASE_DATABASE_WRITE_SCOPE = "database:write";
 
@@ -102,6 +117,9 @@ export default function PluginAccountsPanel() {
         testing: "Test…",
         disconnect: "Déconnecter",
         connecting: "Redirection…",
+        authorizeWorkspace: "Autoriser Google Workspace",
+        workspaceScopesReady: "Les accès de lecture Google Workspace sont activés.",
+        workspaceScopesMissing: "Ce compte Google doit encore autoriser les accès de lecture nécessaires aux connecteurs Workspace.",
         authorizeGmail: "Autoriser l'envoi Gmail",
         gmailAllowed: "L'envoi Gmail est autorisé séparément. Chaque e-mail doit encore être confirmé dans le chat.",
         gmailInfo: "Gmail est connecté en lecture seule. L'envoi peut être activé séparément.",
@@ -140,6 +158,9 @@ export default function PluginAccountsPanel() {
         testing: "Testing…",
         disconnect: "Disconnect",
         connecting: "Redirecting…",
+        authorizeWorkspace: "Authorize Google Workspace access",
+        workspaceScopesReady: "Google Workspace read access is enabled.",
+        workspaceScopesMissing: "This Google account still needs to authorize the read access required by Workspace connectors.",
         authorizeGmail: "Authorize Gmail sending",
         gmailAllowed: "Gmail sending is separately enabled. Every email still requires confirmation in chat.",
         gmailInfo: "Gmail is connected read-only. Sending can be enabled separately.",
@@ -388,6 +409,9 @@ export default function PluginAccountsPanel() {
             const busy = busyProvider === provider.id;
             const gmailSendAllowed =
               provider.id === "google" && connection?.scopes?.includes(GMAIL_SEND_SCOPE) === true;
+            const googleWorkspaceScopesReady =
+              provider.id !== "google" ||
+              GOOGLE_WORKSPACE_READ_SCOPES.every((scope) => connection?.scopes?.includes(scope) === true);
             const githubWriteAllowed =
               provider.id === "github" && connection?.scopes?.includes(GITHUB_WRITE_SCOPE) === true;
             const supabaseWriteAllowed =
@@ -425,9 +449,14 @@ export default function PluginAccountsPanel() {
                 </div>
 
                 {provider.id === "google" && connected ? (
-                  <p className="mt-3 text-[11px] leading-5 text-muted">
-                    {gmailSendAllowed ? t.gmailAllowed : t.gmailInfo}
-                  </p>
+                  <>
+                    <p className="mt-3 text-[11px] leading-5 text-muted">
+                      {googleWorkspaceScopesReady ? t.workspaceScopesReady : t.workspaceScopesMissing}
+                    </p>
+                    <p className="mt-2 text-[11px] leading-5 text-muted">
+                      {gmailSendAllowed ? t.gmailAllowed : t.gmailInfo}
+                    </p>
+                  </>
                 ) : null}
                 {provider.id === "github" && connected ? (
                   <p className="mt-3 text-[11px] leading-5 text-muted">
@@ -502,6 +531,11 @@ export default function PluginAccountsPanel() {
                     )
                   ) : (
                     <>
+                      {provider.id === "google" && !googleWorkspaceScopesReady ? (
+                        <button type="button" disabled={busy} onClick={() => void startOAuth("google")} className="rounded-lg border border-border px-3 py-2 text-[11px] font-medium disabled:opacity-40">
+                          {busy ? <Loader2 size={12} className="mr-1 inline animate-spin" /> : null}{t.authorizeWorkspace}
+                        </button>
+                      ) : null}
                       {provider.id === "google" && !gmailSendAllowed ? (
                         <button type="button" disabled={busy} onClick={() => void upgradeScope("google", "/google/send-scope/start")} className="rounded-lg border border-border px-3 py-2 text-[11px] font-medium disabled:opacity-40">
                           {t.authorizeGmail}
