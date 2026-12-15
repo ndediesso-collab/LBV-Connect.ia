@@ -17,7 +17,7 @@ import {
 import { createClient } from "@/lib/supabase/client";
 
 type Language = "fr" | "en";
-type Provider = "google" | "github" | "supabase" | "render";
+type Provider = "google" | "github" | "supabase" | "render" | "mcp";
 type ActionStatus = "pending" | "approved" | "executing" | "uncertain";
 
 type PendingAction = {
@@ -42,6 +42,7 @@ const PROVIDERS: Record<Provider, { fr: string; en: string; icon: typeof Mail }>
   github: { fr: "GitHub", en: "GitHub", icon: GitBranch },
   supabase: { fr: "Supabase", en: "Supabase", icon: Database },
   render: { fr: "Render", en: "Render", icon: Server },
+  mcp: { fr: "Serveur MCP", en: "MCP server", icon: Server },
 };
 
 const ACTION_LABELS: Record<string, { fr: string; en: string }> = {
@@ -50,6 +51,7 @@ const ACTION_LABELS: Record<string, { fr: string; en: string }> = {
   "github.create_pull_request": { fr: "Ouvrir une Pull Request", en: "Open a pull request" },
   "supabase.execute_ddl": { fr: "Modifier la structure Supabase", en: "Change Supabase schema" },
   "render.deploy_service": { fr: "Déployer un service Render", en: "Deploy a Render service" },
+  "mcp.execute_tool": { fr: "Exécuter une action sur un serveur MCP", en: "Run an action on an MCP server" },
 };
 
 const ACTION_CONFIRM_LABELS: Record<string, { fr: string; en: string }> = {
@@ -58,6 +60,7 @@ const ACTION_CONFIRM_LABELS: Record<string, { fr: string; en: string }> = {
   "github.create_pull_request": { fr: "Confirmer et ouvrir la Pull Request", en: "Confirm and open pull request" },
   "supabase.execute_ddl": { fr: "Confirmer l'exécution SQL", en: "Confirm SQL execution" },
   "render.deploy_service": { fr: "Confirmer le déploiement", en: "Confirm deployment" },
+  "mcp.execute_tool": { fr: "Confirmer et exécuter", en: "Confirm and execute" },
 };
 
 const FIELD_LABELS: Record<string, { fr: string; en: string }> = {
@@ -280,32 +283,32 @@ export default function OriaPluginActionApprovals({
         count: (n: number) => `${n} en attente`,
         approved: "Autorisation enregistrée",
         pending: "En attente de ton accord",
-        executing: "Envoi en cours",
+        executing: "Exécution en cours",
         uncertain: "Résultat à vérifier",
         expires: "Expire le",
         confirm: "Confirmer",
         cancel: "Annuler",
         refresh: "Actualiser",
-        secureNote: "Vérifie chaque détail. L’envoi ne se déclenche qu’après ton clic sur « Confirmer et envoyer ».",
+        secureNote: "Vérifie les détails. Une action en attente ne s'exécute qu'après ta confirmation.",
         approvedNote: "Cette action a été autorisée, mais n’a pas encore été exécutée.",
         executingNote: "ORIA traite l’envoi. Ne relance pas cette action pendant la vérification.",
-        uncertainNote: "Gmail n’a pas confirmé le résultat. Vérifie ta boîte d’envoi avant de préparer un nouvel envoi ; ORIA ne relancera pas automatiquement cette opération.",
+        uncertainNote: "Le service distant n'a pas confirmé le résultat. Vérifie son état avant de relancer cette opération ; ORIA ne la relancera pas automatiquement.",
       }
     : {
         heading: "Actions awaiting approval",
         count: (n: number) => `${n} pending`,
         approved: "Approval recorded",
         pending: "Waiting for your approval",
-        executing: "Sending",
+        executing: "Executing",
         uncertain: "Outcome needs review",
         expires: "Expires",
         confirm: "Confirm",
         cancel: "Cancel",
         refresh: "Refresh",
-        secureNote: "Review every detail. Sending starts only after you click “Confirm and send”.",
+        secureNote: "Review the details. A pending action runs only after you explicitly confirm it.",
         approvedNote: "This action was approved but has not yet been executed.",
         executingNote: "ORIA is processing this send. Do not submit the same action again while it is being checked.",
-        uncertainNote: "Gmail did not confirm the outcome. Check your Sent folder before preparing another email; ORIA will not automatically retry this action.",
+        uncertainNote: "The remote service did not confirm the outcome. Check its state before retrying; ORIA will not automatically repeat this operation.",
       };
 
   return (
@@ -350,6 +353,10 @@ export default function OriaPluginActionApprovals({
           const ProviderIcon = provider?.icon || ShieldCheck;
           const title = ACTION_LABELS[action.action_name]?.[language] || action.action_name;
           const previewTitle = typeof action.preview?.title === "string" ? action.preview.title : title;
+          const providerLabel =
+            action.provider === "mcp" && typeof action.preview?.connection === "string"
+              ? `MCP · ${action.preview.connection}`
+              : provider?.[language] || action.provider;
           const previewEntries = Object.entries(action.preview || {})
             .filter(([key, value]) => key !== "title" && value !== null && value !== undefined)
             .slice(0, 12);
@@ -369,7 +376,7 @@ export default function OriaPluginActionApprovals({
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-sm font-semibold">{previewTitle}</h3>
                     <span className="rounded-full border border-border px-2 py-0.5 text-[10px] font-medium text-muted">
-                      {provider?.[language] || action.provider}
+                      {providerLabel}
                     </span>
                     <span className="ml-auto inline-flex items-center gap-1 text-[10px] font-medium text-muted">
                       {locked ? <CheckCircle2 size={13} /> : <Clock3 size={13} />}
