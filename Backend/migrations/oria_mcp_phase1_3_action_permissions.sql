@@ -16,14 +16,21 @@ alter table public.oria_mcp_connections
 alter table public.oria_mcp_connections
     add constraint oria_mcp_connections_approved_action_tools_check
         check (
-            jsonb_typeof(approved_action_tools) = 'array'
-            and jsonb_array_length(approved_action_tools) <= 60
+            case
+                when jsonb_typeof(approved_action_tools) = 'array'
+                then jsonb_array_length(approved_action_tools) <= 60
+                else false
+            end
         ),
     add constraint oria_mcp_connections_direct_action_tools_check
         check (
-            jsonb_typeof(direct_action_tools) = 'array'
-            and jsonb_array_length(direct_action_tools) <= 60
-            and approved_action_tools @> direct_action_tools
+            case
+                when jsonb_typeof(direct_action_tools) = 'array'
+                    and jsonb_typeof(approved_action_tools) = 'array'
+                then jsonb_array_length(direct_action_tools) <= 60
+                    and approved_action_tools @> direct_action_tools
+                else false
+            end
         );
 
 comment on column public.oria_mcp_connections.approved_action_tools is
