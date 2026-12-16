@@ -6,6 +6,7 @@ import json
 import sys
 import types
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -395,6 +396,15 @@ class FakeTicketingService:
             "access_token": "x" * 43,
         }
 
+    def get_public_order(self, access_token):
+        self.calls.append(("get_public_order", access_token))
+        return {
+            "order": {"payment_status": "paid", "reference": "EVT-TEST", "buyer_name": "Jean Mba"},
+            "event": {"title": "OUT OF LINE", "venue": "Libreville"},
+            "ticket_type": {"name": "Standard"},
+            "tickets": [{"ticket_code": "TKT-TEST", "qr_token": "00000000-0000-4000-8000-000000000001", "holder_name": "Jean Mba"}],
+        }
+
     def checkin(self, user_id, event_id, qr_token):
         self.calls.append(("checkin", user_id, event_id, qr_token))
         return {"result": "accepted"}
@@ -521,6 +531,18 @@ class TicketingRouteTests(unittest.TestCase):
         self.assertEqual(response.headers["content-type"], "application/pdf")
         self.assertEqual(response.content, b"%PDF-receipt")
         self.assertIn("REC-C15-000001.pdf", response.headers["content-disposition"])
+
+    @patch("app.services.oria_commerce_ticket_pdf.build_ticket_pdf", return_value=(b"%PDF-ticket", "tickets.pdf"))
+    def test_public_ticket_pdf_download_returns_complete_attachment(self, build_pdf):
+        token = "x" * 43
+        response = self.http.get(f"/public/commerce/orders/{token}/tickets.pdf")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["content-type"], "application/pdf")
+        self.assertEqual(response.headers["content-length"], str(len(b"%PDF-ticket")))
+        self.assertIn('attachment; filename="tickets.pdf"', response.headers["content-disposition"])
+        self.assertEqual(response.content, b"%PDF-ticket")
+        self.assertEqual(self.service.calls[-1], ("get_public_order", token))
+        build_pdf.assert_called_once()
 
     def test_checkin_requires_authenticated_organizer(self):
         path = f"/commerce/events/{EVENT_ID}/check-in"
