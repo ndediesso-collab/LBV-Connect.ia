@@ -8,7 +8,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.supabase import supabase
@@ -55,6 +55,11 @@ def _run(call, *args, **kwargs):
         return call(*args, **kwargs)
     except CommerceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+
+def _safe_token_log(token: str) -> str:
+    import hashlib
+    return hashlib.sha256(str(token or "").encode("utf-8")).hexdigest()[:12]
 
 
 def _deliver_ticket_to_assistant(user_id: str, event_id: str, order_id: str) -> dict:
@@ -425,15 +430,25 @@ def download_manager_tickets(
     from app.services.oria_commerce_ticket_pdf import build_ticket_pdf
     try:
         pdf_bytes, filename = build_ticket_pdf(data)
+        if not pdf_bytes.startswith(b"%PDF-"):
+            raise RuntimeError("Le générateur de billets n'a pas produit un PDF valide.")
     except ValueError as exc:
         raise HTTPException(
             status_code=409,
             detail="Les billets seront disponibles après validation du paiement.",
         ) from exc
-    return StreamingResponse(
-        BytesIO(pdf_bytes),
+    except Exception as exc:
+        logger.exception("Ticket PDF generation failed (order_token_hash=%s)", _safe_token_log(access_token))
+        raise HTTPException(status_code=500, detail="Impossible de générer le billet PDF. Réessaie dans un instant.") from exc
+    return Response(
+        content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Length": str(len(pdf_bytes)),
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 
@@ -494,13 +509,23 @@ def download_public_tickets(access_token: str):
     from app.services.oria_commerce_ticket_pdf import build_ticket_pdf
     try:
         pdf_bytes, filename = build_ticket_pdf(data)
+        if not pdf_bytes.startswith(b"%PDF-"):
+            raise RuntimeError("Le générateur de billets n'a pas produit un PDF valide.")
     except ValueError as exc:
         raise HTTPException(
             status_code=409,
             detail="Les billets seront disponibles après validation du paiement.",
         ) from exc
-    return StreamingResponse(
-        BytesIO(pdf_bytes),
+    except Exception as exc:
+        logger.exception("Ticket PDF generation failed (order_token_hash=%s)", _safe_token_log(access_token))
+        raise HTTPException(status_code=500, detail="Impossible de générer le billet PDF. Réessaie dans un instant.") from exc
+    return Response(
+        content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Length": str(len(pdf_bytes)),
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
     )
