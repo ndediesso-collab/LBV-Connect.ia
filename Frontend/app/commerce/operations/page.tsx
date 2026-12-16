@@ -270,6 +270,50 @@ export default function OriaActivityOperationsPage() {
     }
   };
 
+  const getTicketingOrderRoute = () => {
+    if (!selected || selected.operation_type !== "ticketing") return null;
+    const metadata = selected.metadata || {};
+    const eventId = typeof metadata.event_id === "string" ? metadata.event_id : "";
+    const metadataOrderId = typeof metadata.ticket_order_id === "string" ? metadata.ticket_order_id : "";
+    const sourceOrderId = (selected.source_reference || "").startsWith("ticket_order:")
+      ? (selected.source_reference || "").slice("ticket_order:".length)
+      : "";
+    const orderId = metadataOrderId || sourceOrderId;
+    return eventId && orderId ? { eventId, orderId } : null;
+  };
+
+  const retryTicketDelivery = async () => {
+    const route = getTicketingOrderRoute();
+    if (!route || !selected) {
+      setError("Lien entre cette opération et la commande de billetterie introuvable.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await api<{ email_delivery?: { status: string; detail?: string } }>(
+        `/commerce/events/${route.eventId}/orders/${route.orderId}/deliver-ticket`,
+        { method: "POST" },
+      );
+      await loadDetails(businessId, selected.id);
+      const status = result.email_delivery?.status;
+      setNotice(status === "sent"
+        ? "Billets QR et reçu renvoyés par e-mail au client."
+        : status === "already_sent"
+          ? "Les documents avaient déjà été envoyés par e-mail."
+          : status === "no_recipient"
+            ? "Aucun e-mail client n'est renseigné. Le client peut télécharger ses documents depuis son lien sécurisé."
+            : status === "not_configured"
+              ? "Le service e-mail Commerce n'est pas configuré. Les documents restent téléchargeables depuis le lien sécurisé."
+              : "La relance e-mail a échoué. La commande reste payée et les documents sont téléchargeables.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de relancer les billets et le reçu.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const confirmPayment = async (paymentId: string) => {
     if (!businessId || !selected) return;
     setSaving(true);
@@ -526,6 +570,12 @@ export default function OriaActivityOperationsPage() {
                   <p className="mt-2 text-xs font-semibold">Commande {ticketOrder.reference} · {paymentStatusLabels[ticketOrder.payment_status] || ticketOrder.payment_status}</p>
                 </> : <p className="mt-2 text-xs">Chargement des coordonnées de commande ou commande introuvable.</p>}
               </div>}
+
+              {selected.operation_type === "ticketing" && canWrite && ticketOrder?.payment_status === "paid" && (
+                <button type="button" disabled={saving} onClick={() => void retryTicketDelivery()} className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-border px-3 py-2.5 text-xs font-semibold disabled:opacity-50">
+                  <Mail size={14} /> Renvoyer les billets et le reçu
+                </button>
+              )}
 
               {canWrite && selected.status !== "cancelled" && Number(selected.balance_due) > 0 && <div className="mt-4 rounded-xl border border-border p-3">
                 <h3 className="text-sm font-semibold">Enregistrer un versement</h3>
