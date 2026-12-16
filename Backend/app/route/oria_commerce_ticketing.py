@@ -438,7 +438,7 @@ def download_manager_tickets(
             detail="Les billets seront disponibles après validation du paiement.",
         ) from exc
     except Exception as exc:
-        logger.exception("Ticket PDF generation failed (order_token_hash=%s)", _safe_token_log(access_token))
+        logger.exception("Manager ticket PDF generation failed (order_id=%s)", order_id)
         raise HTTPException(status_code=500, detail="Impossible de générer le billet PDF. Réessaie dans un instant.") from exc
     return Response(
         content=pdf_bytes,
