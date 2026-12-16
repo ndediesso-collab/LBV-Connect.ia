@@ -418,13 +418,13 @@ export default function PublicEventPurchasePage() {
                   </label>
                   <label className="grid gap-1.5 text-[11px] font-bold">
                     Numéro du compte payeur
-                    <input required type="tel" minLength={9} maxLength={16} pattern="\\+[1-9][0-9]{7,14}" autoComplete="tel" value={payerPhone} onChange={e => setPayerPhone(e.target.value)} placeholder="+241 06 00 00 00" className="h-12 w-full rounded-xl border border-border bg-background px-3.5 text-sm font-normal outline-none transition placeholder:text-muted/65 focus:border-foreground focus:ring-2 focus:ring-foreground/10" />
+                    <input required type="tel" minLength={9} maxLength={16} pattern="\+[1-9][0-9]{7,14}" autoComplete="tel" value={payerPhone} onChange={e => setPayerPhone(e.target.value)} placeholder="+241 06 00 00 00" className="h-12 w-full rounded-xl border border-border bg-background px-3.5 text-sm font-normal outline-none transition placeholder:text-muted/65 focus:border-foreground focus:ring-2 focus:ring-foreground/10" />
                   </label>
                 </div>
                 <p className="mt-2 text-[10px] leading-4 text-muted">Tu n&apos;auras pas à ressaisir ces informations après le transfert.</p>
               </div>
 
-              <button disabled={saving || !chosenType || chosenType.available < 1 || !paymentNumber || !buyer.name.trim() || !buyer.phone.trim() || payerName.trim().length < 2 || !/^\\+[1-9][0-9]{7,14}$/.test(payerPhone.trim())} className="mt-5 inline-flex min-h-13 w-full items-center justify-center gap-2 rounded-2xl bg-neutral-950 px-5 py-4 text-sm font-bold text-white shadow-lg shadow-neutral-950/10 transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40">
+              <button disabled={saving || !chosenType || chosenType.available < 1 || !paymentNumber || !buyer.name.trim() || !buyer.phone.trim() || payerName.trim().length < 2 || !/^\+[1-9][0-9]{7,14}$/.test(payerPhone.trim())} className="mt-5 inline-flex min-h-13 w-full items-center justify-center gap-2 rounded-2xl bg-neutral-950 px-5 py-4 text-sm font-bold text-white shadow-lg shadow-neutral-950/10 transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40">
                 {saving ? <LoaderCircle size={17} className="animate-spin" /> : <Ticket size={17} />}
                 {saving ? "Création de la réservation…" : "Réserver mes billets"}
               </button>
