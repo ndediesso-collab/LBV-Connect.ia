@@ -14,12 +14,20 @@ type Operation = {
   operation_type: string; title: string; description?: string | null; status: string;
   currency: string; total_amount: number; amount_paid: number; balance_due: number;
   payment_status?: string; occurred_at: string; created_at: string;
+  source?: string; source_reference?: string; metadata?: Record<string, unknown>;
+  customer?: { id: string; display_name: string; company_name?: string | null } | null;
 };
 type Payment = {
   id: string; operation_id: string; direction: string; amount: number;
   currency: string; payment_method: string; status: string;
   payment_reference?: string | null; note?: string | null; confirmed_at?: string | null;
   rejected_at?: string | null; rejection_reason?: string | null; created_at: string;
+  source?: string; source_reference?: string | null;
+};
+type TicketOrder = {
+  id: string; reference: string; buyer_name: string; buyer_phone: string;
+  buyer_email?: string | null; payer_name?: string | null; payer_phone?: string | null;
+  payment_method: string; payment_status: string; total_amount: number; currency: string;
 };
 type Document = {
   id: string; document_type: string; document_number: string; title: string;
@@ -58,6 +66,7 @@ export default function OriaActivityOperationsPage() {
   const [selected, setSelected] = useState<Operation | null>(null);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [documents, setDocuments] = useState<Document[]>([]);
+  const [ticketOrder, setTicketOrder] = useState<TicketOrder | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -111,9 +120,28 @@ export default function OriaActivityOperationsPage() {
       api<{ payments: Payment[] }>("/commerce/businesses/" + id + "/operations/" + operationId + "/payments"),
       api<{ documents: Document[] }>("/commerce/businesses/" + id + "/operations/" + operationId + "/documents"),
     ]);
-    setSelected(detail.operation);
+    const operation = detail.operation;
+    setSelected(operation);
     setPayments(Array.isArray(paymentPayload.payments) ? paymentPayload.payments : []);
     setDocuments(Array.isArray(documentPayload.documents) ? documentPayload.documents : []);
+
+    const metadata = operation.metadata || {};
+    const eventId = typeof metadata.event_id === "string" ? metadata.event_id : "";
+    const metadataOrderId = typeof metadata.ticket_order_id === "string" ? metadata.ticket_order_id : "";
+    const sourceOrderId = (operation.source_reference || "").startsWith("ticket_order:")
+      ? (operation.source_reference || "").slice("ticket_order:".length)
+      : "";
+    const orderId = metadataOrderId || sourceOrderId;
+    if (operation.operation_type === "ticketing" && eventId && orderId) {
+      try {
+        const orderPayload = await api<{ orders: TicketOrder[] }>(`/commerce/events/${eventId}/orders`);
+        setTicketOrder((orderPayload.orders || []).find(order => order.id === orderId) || null);
+      } catch {
+        setTicketOrder(null);
+      }
+    } else {
+      setTicketOrder(null);
+    }
   }, [api]);
 
   const reload = useCallback(async (id = businessId) => {
@@ -243,10 +271,47 @@ export default function OriaActivityOperationsPage() {
   };
 
   const confirmPayment = async (paymentId: string) => {
-    if (!businessId) return;
+    if (!businessId || !selected) return;
     setSaving(true);
     setError("");
     try {
+      if (selected.operation_type === "ticketing") {
+        const metadata = selected.metadata || {};
+        const eventId = typeof metadata.event_id === "string" ? metadata.event_id : "";
+        const metadataOrderId = typeof metadata.ticket_order_id === "string" ? metadata.ticket_order_id : "";
+        const sourceOrderId = (selected.source_reference || "").startsWith("ticket_order:")
+          ? (selected.source_reference || "").slice("ticket_order:".length)
+          : "";
+        const orderId = metadataOrderId || sourceOrderId;
+        if (!eventId || !orderId) {
+          throw new Error("Lien entre cette opération et la commande de billetterie introuvable.");
+        }
+        const result = await api<{ email_delivery?: { status: string; detail?: string } }>(
+          `/commerce/events/${eventId}/orders/${orderId}/validate-payment`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              payment_reference: confirmFields.payment_reference.trim() || null,
+              note: confirmFields.note.trim() || "Paiement vérifié sur le compte marchand.",
+            }),
+          },
+        );
+        setConfirmingPayment("");
+        setConfirmFields({ payment_reference: "", note: "" });
+        setDocumentAccessUrl("");
+        await loadDetails(businessId, selected.id);
+        await loadOperations(businessId);
+        const deliveryStatus = result.email_delivery?.status;
+        setNotice(deliveryStatus === "sent"
+          ? "Paiement confirmé : billets QR et reçu envoyés par e-mail au client."
+          : deliveryStatus === "no_recipient"
+            ? "Paiement confirmé : billets et reçu sont disponibles via le lien sécurisé de commande. Aucun e-mail client n'est renseigné."
+            : deliveryStatus === "not_configured"
+              ? "Paiement confirmé : billets et reçu sont disponibles via le lien sécurisé. L'e-mail Commerce n'est pas configuré."
+              : "Paiement confirmé et billets émis. L'e-mail n'a pas abouti ; le client peut télécharger ses documents depuis son lien.");
+        return;
+      }
+
       const payload = await api<{ payment: { document?: { document_number?: string }; document_generation_pending?: boolean; document_access_url?: string } }>(
         "/commerce/businesses/" + businessId + "/payments/" + paymentId + "/confirm",
         {
@@ -266,10 +331,8 @@ export default function OriaActivityOperationsPage() {
       } else {
         setDocumentAccessUrl("");
       }
-      if (selected) {
-        await loadDetails(businessId, selected.id);
-        await loadOperations(businessId);
-      }
+      await loadDetails(businessId, selected.id);
+      await loadOperations(businessId);
       setNotice(payload.payment.document_generation_pending
         ? "Paiement confirmé. Le reçu est enregistré, mais son PDF doit être généré lors du téléchargement."
         : "Paiement confirmé. Le reçu correspondant est disponible dans les documents.");
@@ -448,6 +511,21 @@ export default function OriaActivityOperationsPage() {
                   <Mini label="Solde" value={money(selected.balance_due, selected.currency)} />
                 </div>
               </div>
+
+              {selected.operation_type === "ticketing" && <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-950">
+                <h3 className="text-xs font-bold">Identité du client et du payeur</h3>
+                {ticketOrder ? <>
+                  <p className="mt-3 text-[10px] font-semibold uppercase tracking-wide text-amber-900/70">Acheteur du billet</p>
+                  <p className="mt-1 text-sm font-semibold">{ticketOrder.buyer_name}</p>
+                  <p className="text-xs">{ticketOrder.buyer_phone}</p>
+                  {ticketOrder.buyer_email && <p className="text-xs">{ticketOrder.buyer_email}</p>}
+                  <div className="my-3 border-t border-amber-300/70" />
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-amber-900/70">Titulaire du compte {methodLabels[ticketOrder.payment_method] || "Mobile Money"}</p>
+                  <p className="mt-1 text-sm font-semibold">{ticketOrder.payer_name || "Non renseigné"}</p>
+                  <p className="text-xs">{ticketOrder.payer_phone || "Non renseigné"}</p>
+                  <p className="mt-2 text-xs font-semibold">Commande {ticketOrder.reference} · {paymentStatusLabels[ticketOrder.payment_status] || ticketOrder.payment_status}</p>
+                </> : <p className="mt-2 text-xs">Chargement des coordonnées de commande ou commande introuvable.</p>}
+              </div>}
 
               {canWrite && selected.status !== "cancelled" && Number(selected.balance_due) > 0 && <div className="mt-4 rounded-xl border border-border p-3">
                 <h3 className="text-sm font-semibold">Enregistrer un versement</h3>
