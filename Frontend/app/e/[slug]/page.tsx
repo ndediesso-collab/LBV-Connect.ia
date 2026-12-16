@@ -492,21 +492,21 @@ export default function PublicEventPurchasePage() {
                   <div className="flex items-center gap-2"><CheckCircle2 size={19} /><h3 className="font-bold">Paiement confirmé !</h3></div>
                   <p className="mt-2 text-xs leading-5">Tes billets électroniques sont prêts. Télécharge le PDF et présente les QR codes à l&apos;entrée.</p>
                   <a
-                    href={`${API_URL}/public/commerce/orders/${encodeURIComponent(accessToken)}/tickets.pdf`}
+                    href={`/api/commerce-proxy/public/commerce/orders/${encodeURIComponent(accessToken)}/tickets.pdf?inline=true`}
                     onClick={event => {
                       if (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) {
                         event.preventDefault();
-                        window.open(`${API_URL}/public/commerce/orders/${encodeURIComponent(accessToken)}/tickets.pdf?inline=true`, "_blank", "noopener,noreferrer");
+                        window.open(`/api/commerce-proxy/public/commerce/orders/${encodeURIComponent(accessToken)}/tickets.pdf?inline=true`, "_blank", "noopener,noreferrer");
                       }
                     }}
                     className="mt-4 inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-emerald-800 px-4 py-3 text-sm font-bold text-white transition hover:bg-emerald-900"
                   >Ouvrir / télécharger mes billets PDF</a>
                   <a
-                    href={`${API_URL}/public/commerce/orders/${encodeURIComponent(accessToken)}/receipt.pdf`}
+                    href={`/api/commerce-proxy/public/commerce/orders/${encodeURIComponent(accessToken)}/receipt.pdf?inline=true`}
                     onClick={event => {
                       if (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) {
                         event.preventDefault();
-                        window.open(`${API_URL}/public/commerce/orders/${encodeURIComponent(accessToken)}/receipt.pdf?inline=true`, "_blank", "noopener,noreferrer");
+                        window.open(`/api/commerce-proxy/public/commerce/orders/${encodeURIComponent(accessToken)}/receipt.pdf?inline=true`, "_blank", "noopener,noreferrer");
                       }
                     }}
                     className="mt-2 inline-flex min-h-12 w-full items-center justify-center rounded-xl border border-emerald-300 bg-white px-4 py-3 text-sm font-bold text-emerald-900"
