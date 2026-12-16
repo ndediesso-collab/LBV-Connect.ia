@@ -77,8 +77,8 @@ export default function PublicEventPurchasePage() {
   const loadOrder = useCallback(async (token: string) => {
     const payload = await api<PublicOrder>(`/public/commerce/orders/${encodeURIComponent(token)}`);
     setOrder(payload);
-    setPayerName(current => current.trim() ? current : payload.order.payer_name || payload.order.buyer_name || "");
-    setPayerPhone(current => current.trim() ? current : payload.order.payer_phone || payload.order.buyer_phone || "");
+    setPayerName(current => current.trim() ? current : payload.order.payer_name || "");
+    setPayerPhone(current => current.trim() ? current : payload.order.payer_phone || "");
     return payload;
   }, [api]);
 
@@ -164,7 +164,7 @@ export default function PublicEventPurchasePage() {
 
   async function submitPayment(formEvent?: FormEvent<HTMLFormElement>) {
     formEvent?.preventDefault();
-    if (!accessToken) return;
+    if (!accessToken) { setError("Lien de réservation introuvable. Rouvre le lien de ta commande."); return; }
     setSaving(true); setError(""); setNotice("");
     try {
       await api("/public/commerce/orders/payment-submission", {
@@ -181,7 +181,7 @@ export default function PublicEventPurchasePage() {
   }
 
   async function refreshStatus() {
-    if (!accessToken) return;
+    if (!accessToken) { setError("Lien de réservation introuvable. Rouvre le lien de ta commande."); return; }
     setSaving(true); setError("");
     try {
       await loadOrder(accessToken);
@@ -462,16 +462,16 @@ export default function PublicEventPurchasePage() {
                     {event.payment_instructions && <p className="mt-3 whitespace-pre-wrap text-xs leading-5">{event.payment_instructions}</p>}
                   </div>
 
-                  {order.order.payer_name && order.order.payer_phone && (
+                  {payerName.trim() && payerPhone.trim() && (
                     <div className="mt-4 rounded-2xl border border-border p-4">
                       <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-muted">Compte payeur déclaré</p>
-                      <p className="mt-2 text-sm font-bold">{order.order.payer_name}</p>
-                      <p className="mt-1 text-xs text-muted">{order.order.payer_phone}</p>
+                      <p className="mt-2 text-sm font-bold">{payerName}</p>
+                      <p className="mt-1 text-xs text-muted">{payerPhone}</p>
                     </div>
                   )}
 
                   {order.order.payment_status !== "payment_submitted" && (
-                    <button type="button" disabled={saving || !order.order.payer_name || !order.order.payer_phone} onClick={() => void submitPayment()} className="mt-4 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-neutral-950 px-4 py-3 text-sm font-bold text-white transition hover:bg-neutral-800 disabled:opacity-40">
+                    <button type="button" disabled={saving || payerName.trim().length < 2 || !/^\\+[1-9][0-9]{7,14}$/.test(payerPhone.trim())} onClick={() => void submitPayment()} className="mt-4 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-neutral-950 px-4 py-3 text-sm font-bold text-white transition hover:bg-neutral-800 disabled:opacity-40">
                       {saving ? <LoaderCircle size={16} className="animate-spin" /> : <CheckCircle2 size={17} />}
                       {saving ? "Transmission…" : "J'ai effectué le transfert"}
                     </button>
@@ -481,7 +481,7 @@ export default function PublicEventPurchasePage() {
                     <p className="flex items-center gap-2 font-bold text-foreground"><Clock3 size={13} /> {order.order.payment_status === "payment_submitted" ? "Vérification par l'organisateur" : "Après ton transfert"}</p>
                     <p className="mt-1">{order.order.payment_status === "payment_submitted" ? "Ta déclaration a été transmise. L'organisateur doit vérifier l'encaissement réel avant d'émettre les billets." : "Une fois le transfert effectué, confirme-le ci-dessus. L'organisateur vérifiera son compte avant de valider tes billets."}</p>
                   </div>
-                  <button disabled={saving} onClick={() => void refreshStatus()} className="mt-3 w-full rounded-xl border border-border px-4 py-3 text-xs font-bold transition hover:bg-surface-secondary disabled:opacity-40">
+                  <button type="button" disabled={saving} onClick={() => void refreshStatus()} className="mt-3 w-full rounded-xl border border-border px-4 py-3 text-xs font-bold transition hover:bg-surface-secondary disabled:opacity-40">
                     {saving ? "Actualisation…" : "Actualiser le statut"}
                   </button>
                 </>
