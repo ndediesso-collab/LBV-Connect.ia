@@ -500,7 +500,7 @@ export default function PublicEventPurchasePage() {
                       }
                     }}
                     className="mt-4 inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-emerald-800 px-4 py-3 text-sm font-bold text-white transition hover:bg-emerald-900"
-                  >{typeof navigator !== "undefined" && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ? "Ouvrir mes billets PDF" : "Télécharger mes billets PDF"}</a>
+                  >Ouvrir / télécharger mes billets PDF</a>
                   <a
                     href={`${API_URL}/public/commerce/orders/${encodeURIComponent(accessToken)}/receipt.pdf`}
                     onClick={event => {
@@ -510,7 +510,7 @@ export default function PublicEventPurchasePage() {
                       }
                     }}
                     className="mt-2 inline-flex min-h-12 w-full items-center justify-center rounded-xl border border-emerald-300 bg-white px-4 py-3 text-sm font-bold text-emerald-900"
-                  >{typeof navigator !== "undefined" && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ? "Ouvrir mon reçu de paiement" : "Télécharger mon reçu de paiement"}</a>
+                  >Ouvrir / télécharger mon reçu de paiement</a>
                   <p className="mt-2 text-center text-[11px] leading-5 text-emerald-900/75">Sur téléphone, le PDF s&apos;ouvre dans un nouvel onglet. Utilise le bouton de partage pour l&apos;enregistrer dans tes fichiers.</p>
                   <div className="mt-3 space-y-2">
                     {order.tickets.map(ticket => <div key={ticket.id} className="rounded-xl border border-emerald-200 bg-white px-3 py-2.5 text-xs"><strong>{ticket.ticket_code}</strong> · {ticket.holder_name}</div>)}
