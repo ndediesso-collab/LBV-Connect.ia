@@ -64,12 +64,6 @@ export default function PublicEventPurchasePage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [mobilePdfViewer, setMobilePdfViewer] = useState(false);
-
-  useEffect(() => {
-    const userAgent = window.navigator.userAgent || "";
-    setMobilePdfViewer(/iPhone|iPad|iPod|Android/i.test(userAgent));
-  }, []);
 
   const api = useCallback(async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
     const headers = new Headers(init.headers);
@@ -498,18 +492,26 @@ export default function PublicEventPurchasePage() {
                   <div className="flex items-center gap-2"><CheckCircle2 size={19} /><h3 className="font-bold">Paiement confirmé !</h3></div>
                   <p className="mt-2 text-xs leading-5">Tes billets électroniques sont prêts. Télécharge le PDF et présente les QR codes à l&apos;entrée.</p>
                   <a
-                    href={`${API_URL}/public/commerce/orders/${encodeURIComponent(accessToken)}/tickets.pdf${mobilePdfViewer ? "?inline=true" : ""}`}
-                    target={mobilePdfViewer ? "_blank" : undefined}
-                    rel={mobilePdfViewer ? "noopener noreferrer" : undefined}
+                    href={`${API_URL}/public/commerce/orders/${encodeURIComponent(accessToken)}/tickets.pdf`}
+                    onClick={event => {
+                      if (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) {
+                        event.preventDefault();
+                        window.open(`${API_URL}/public/commerce/orders/${encodeURIComponent(accessToken)}/tickets.pdf?inline=true`, "_blank", "noopener,noreferrer");
+                      }
+                    }}
                     className="mt-4 inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-emerald-800 px-4 py-3 text-sm font-bold text-white transition hover:bg-emerald-900"
-                  >{mobilePdfViewer ? "Ouvrir mes billets PDF" : "Télécharger mes billets PDF"}</a>
+                  >{typeof navigator !== "undefined" && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ? "Ouvrir mes billets PDF" : "Télécharger mes billets PDF"}</a>
                   <a
-                    href={`${API_URL}/public/commerce/orders/${encodeURIComponent(accessToken)}/receipt.pdf${mobilePdfViewer ? "?inline=true" : ""}`}
-                    target={mobilePdfViewer ? "_blank" : undefined}
-                    rel={mobilePdfViewer ? "noopener noreferrer" : undefined}
+                    href={`${API_URL}/public/commerce/orders/${encodeURIComponent(accessToken)}/receipt.pdf`}
+                    onClick={event => {
+                      if (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) {
+                        event.preventDefault();
+                        window.open(`${API_URL}/public/commerce/orders/${encodeURIComponent(accessToken)}/receipt.pdf?inline=true`, "_blank", "noopener,noreferrer");
+                      }
+                    }}
                     className="mt-2 inline-flex min-h-12 w-full items-center justify-center rounded-xl border border-emerald-300 bg-white px-4 py-3 text-sm font-bold text-emerald-900"
-                  >{mobilePdfViewer ? "Ouvrir mon reçu de paiement" : "Télécharger mon reçu de paiement"}</a>
-                  {mobilePdfViewer && <p className="mt-2 text-center text-[11px] leading-5 text-emerald-900/75">Le PDF s&apos;ouvre dans un nouvel onglet. Utilise le bouton de partage du téléphone pour l&apos;enregistrer dans tes fichiers.</p>}
+                  >{typeof navigator !== "undefined" && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ? "Ouvrir mon reçu de paiement" : "Télécharger mon reçu de paiement"}</a>
+                  <p className="mt-2 text-center text-[11px] leading-5 text-emerald-900/75">Sur téléphone, le PDF s&apos;ouvre dans un nouvel onglet. Utilise le bouton de partage pour l&apos;enregistrer dans tes fichiers.</p>
                   <div className="mt-3 space-y-2">
                     {order.tickets.map(ticket => <div key={ticket.id} className="rounded-xl border border-emerald-200 bg-white px-3 py-2.5 text-xs"><strong>{ticket.ticket_code}</strong> · {ticket.holder_name}</div>)}
                   </div>
