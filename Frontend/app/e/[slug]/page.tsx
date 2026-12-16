@@ -471,7 +471,7 @@ export default function PublicEventPurchasePage() {
                   )}
 
                   {order.order.payment_status !== "payment_submitted" && (
-                    <button type="button" disabled={saving || payerName.trim().length < 2 || !/^\\+[1-9][0-9]{7,14}$/.test(payerPhone.trim())} onClick={() => void submitPayment()} className="mt-4 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-neutral-950 px-4 py-3 text-sm font-bold text-white transition hover:bg-neutral-800 disabled:opacity-40">
+                    <button type="button" disabled={saving || payerName.trim().length < 2 || !/^\+[1-9][0-9]{7,14}$/.test(payerPhone.trim())} onClick={() => void submitPayment()} className="mt-4 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-neutral-950 px-4 py-3 text-sm font-bold text-white transition hover:bg-neutral-800 disabled:opacity-40">
                       {saving ? <LoaderCircle size={16} className="animate-spin" /> : <CheckCircle2 size={17} />}
                       {saving ? "Transmission…" : "J'ai effectué le transfert"}
                     </button>
