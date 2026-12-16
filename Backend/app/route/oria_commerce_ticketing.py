@@ -491,20 +491,28 @@ def get_public_order(access_token: str):
 
 
 @public_router.get("/orders/{access_token}/receipt.pdf")
-def download_public_ticket_receipt(access_token: str):
+def download_public_ticket_receipt(access_token: str, inline: bool = False):
     payload, document_number = _run(
         operations_service.get_public_document_pdf,
         access_token,
     )
-    return StreamingResponse(
-        BytesIO(payload),
+    if not payload.startswith(b"%PDF-"):
+        raise HTTPException(status_code=500, detail="Le reçu PDF généré est invalide.")
+    disposition = "inline" if inline else "attachment"
+    return Response(
+        content=payload,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{document_number}.pdf"'},
+        headers={
+            "Content-Disposition": f'{disposition}; filename="{document_number}.pdf"',
+            "Content-Length": str(len(payload)),
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 
 @public_router.get("/orders/{access_token}/tickets.pdf")
-def download_public_tickets(access_token: str):
+def download_public_tickets(access_token: str, inline: bool = False):
     data = _run(ticketing_service.get_public_order, access_token)
     from app.services.oria_commerce_ticket_pdf import build_ticket_pdf
     try:
@@ -519,11 +527,12 @@ def download_public_tickets(access_token: str):
     except Exception as exc:
         logger.exception("Ticket PDF generation failed (order_token_hash=%s)", _safe_token_log(access_token))
         raise HTTPException(status_code=500, detail="Impossible de générer le billet PDF. Réessaie dans un instant.") from exc
+    disposition = "inline" if inline else "attachment"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Disposition": f'{disposition}; filename="{filename}"',
             "Content-Length": str(len(pdf_bytes)),
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
