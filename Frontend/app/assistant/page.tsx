@@ -455,7 +455,7 @@ export default function AssistantWorkspacePage() {
         </div>
       </header>
 
-      <div className="assistantWorkspaceGrid mx-auto grid max-w-7xl gap-6 px-4 py-7 sm:px-6 lg:grid-cols-[320px_minmax(0,1fr)] lg:py-10>
+      <div className="assistantWorkspaceGrid mx-auto grid max-w-7xl gap-6 px-4 py-7 sm:px-6 lg:grid-cols-[320px_minmax(0,1fr)] lg:py-10">
         <aside className="space-y-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted">Espace de création</p>
