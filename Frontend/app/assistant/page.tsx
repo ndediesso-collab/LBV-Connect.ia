@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Archive, BellRing, Bot, Check, Copy, ExternalLink, ImagePlus, LoaderCircle, Plus, RotateCcw, RotateCw, Save, Smartphone, Trash2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import styles from "../mobile-responsive.module.css";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
 type Assistant = {
@@ -438,14 +439,14 @@ export default function AssistantWorkspacePage() {
   };
 
   return (
-    <main className="min-h-screen bg-background text-foreground">
+    <main className={`${styles.assistantPage} min-h-screen bg-background text-foreground`}>
       <header className="sticky top-0 z-20 border-b border-border bg-background/90 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
+        <div className="assistantHeaderInner mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
           <Link href="/chat" className="flex items-center gap-3 font-semibold tracking-tight">
             <span className="grid size-9 place-items-center rounded-xl bg-foreground text-background"><Bot size={20} /></span>
             <span>ORIA <span className="font-normal text-muted">/ Assistant</span></span>
           </Link>
-          <div className="flex items-center gap-2">
+          <div className="assistantHeaderNav flex items-center gap-2">
             <Link href="/commerce/bilan-commercial" className="rounded-full border border-border px-4 py-2 text-sm font-semibold transition hover:bg-surface-secondary">Bilan commercial</Link>
             <Link href="/commerce" className="rounded-full border border-border px-4 py-2 text-sm font-semibold transition hover:bg-surface-secondary">ORIA Activité</Link>
             <Link href="/commerce/demandes" className="rounded-full border border-border px-4 py-2 text-sm font-semibold transition hover:bg-surface-secondary">Demandes reçues</Link>
@@ -454,7 +455,7 @@ export default function AssistantWorkspacePage() {
         </div>
       </header>
 
-      <div className="mx-auto grid max-w-7xl gap-6 px-4 py-7 sm:px-6 lg:grid-cols-[320px_minmax(0,1fr)] lg:py-10">
+      <div className="assistantWorkspaceGrid mx-auto grid max-w-7xl gap-6 px-4 py-7 sm:px-6 lg:grid-cols-[320px_minmax(0,1fr)] lg:py-10>
         <aside className="space-y-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted">Espace de création</p>
@@ -705,7 +706,7 @@ export default function AssistantWorkspacePage() {
               {error && <p role="alert" className="mt-5 rounded-xl border border-border-strong bg-surface-secondary px-4 py-3 text-sm text-foreground">{error}</p>}
               {notice && <p role="status" className="mt-5 rounded-xl border border-border bg-surface-secondary px-4 py-3 text-sm">{notice}</p>}
 
-              <div className="mt-7 flex flex-wrap items-center gap-3">
+              <div className="assistantFormActions mt-7 flex flex-wrap items-center gap-3">
                 <button disabled={saving} type="submit" className="inline-flex items-center gap-2 rounded-xl bg-foreground px-5 py-3 text-sm font-semibold text-background disabled:opacity-50"><Save size={16} />{saving ? "Enregistrement…" : creating ? "Créer l'assistant" : "Enregistrer"}</button>
                 {selected && <button type="button" disabled={saving} onClick={() => void archiveSelected()} className="ml-auto inline-flex items-center gap-2 rounded-xl px-3 py-3 text-sm text-muted hover:bg-surface-secondary hover:text-foreground disabled:opacity-50"><Archive size={16} /> Archiver</button>}
               </div>

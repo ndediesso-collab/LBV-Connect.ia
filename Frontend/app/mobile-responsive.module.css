@@ -1,0 +1,319 @@
+/* Correctifs mobiles limités aux trois écrans ORIA ciblés. */
+.ticketingPage,
+.operationsPage,
+.assistantPage {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: clip;
+}
+
+.ticketingPage :global(*),
+.operationsPage :global(*),
+.assistantPage :global(*) {
+  box-sizing: border-box;
+}
+
+.ticketingPage :global(h1),
+.ticketingPage :global(h2),
+.ticketingPage :global(h3),
+.ticketingPage :global(p),
+.operationsPage :global(h1),
+.operationsPage :global(h2),
+.operationsPage :global(h3),
+.operationsPage :global(p),
+.assistantPage :global(h1),
+.assistantPage :global(h2),
+.assistantPage :global(h3),
+.assistantPage :global(p),
+.assistantPage :global(label),
+.assistantPage :global(a) {
+  overflow-wrap: anywhere;
+}
+
+.ticketingPage :global(input),
+.ticketingPage :global(textarea),
+.ticketingPage :global(select),
+.operationsPage :global(input),
+.operationsPage :global(textarea),
+.operationsPage :global(select),
+.assistantPage :global(input),
+.assistantPage :global(textarea),
+.assistantPage :global(select) {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.commerceNavigationResponsive {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 640px) {
+  .commerceNavigationResponsive :global(nav) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.45rem;
+    width: 100%;
+    min-width: 0;
+    overflow: visible;
+    padding-bottom: 0.6rem;
+  }
+
+  .commerceNavigationResponsive :global(nav a) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    width: 100%;
+    min-width: 0;
+    min-height: 42px;
+    padding: 0.65rem 0.45rem;
+    border: 1px solid var(--border);
+    border-radius: 0.75rem;
+    text-align: center;
+    white-space: normal;
+    line-height: 1.25;
+    font-size: 11px;
+  }
+
+  .ticketingPage :global(input:not([type="checkbox"]):not([type="radio"])),
+  .ticketingPage :global(textarea),
+  .ticketingPage :global(select),
+  .operationsPage :global(input:not([type="checkbox"]):not([type="radio"])),
+  .operationsPage :global(textarea),
+  .operationsPage :global(select),
+  .assistantPage :global(input:not([type="checkbox"]):not([type="radio"])),
+  .assistantPage :global(textarea),
+  .assistantPage :global(select) {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    font-size: 16px;
+  }
+
+  .ticketingPage :global(button),
+  .operationsPage :global(button),
+  .assistantPage :global(button) {
+    max-width: 100%;
+    min-height: 42px;
+    white-space: normal;
+    line-height: 1.3;
+  }
+
+  /* Les commandes passent en fiches lisibles sur les écrans étroits. */
+  .ticketingPage :global(.ticketingOrdersScroll) {
+    overflow: visible;
+    max-width: 100%;
+  }
+
+  .ticketingPage :global(.ticketingOrdersTable) {
+    display: block;
+    width: 100%;
+    min-width: 0 !important;
+    table-layout: fixed;
+  }
+
+  .ticketingPage :global(.ticketingOrdersTable thead) {
+    display: none;
+  }
+
+  .ticketingPage :global(.ticketingOrdersTable tbody) {
+    display: grid;
+    gap: 0.75rem;
+  }
+
+  .ticketingPage :global(.ticketingOrdersTable tbody tr) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.8rem;
+    min-width: 0;
+    padding: 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: 1rem;
+    background: var(--surface);
+  }
+
+  .ticketingPage :global(.ticketingOrdersTable td) {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .ticketingPage :global(.ticketingOrdersTable td::before) {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 0.25rem;
+    color: var(--muted);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .ticketingPage :global(.ticketingOrdersTable td:nth-child(1)),
+  .ticketingPage :global(.ticketingOrdersTable td:nth-child(4)),
+  .ticketingPage :global(.ticketingOrdersTable td:nth-child(6)) {
+    grid-column: 1 / -1;
+  }
+
+  .ticketingPage :global(.ticketingOrdersTable td:nth-child(6) > div) {
+    display: flex;
+    flex-wrap: wrap;
+    width: 100%;
+    gap: 0.5rem;
+  }
+
+  .ticketingPage :global(.ticketingOrdersTable td:nth-child(6) button) {
+    flex: 1 1 8rem;
+    justify-content: center;
+  }
+
+  .ticketingPage :global(.ticketingEventActions) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .ticketingPage :global(.ticketingEventActions > *) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    width: 100%;
+    text-align: center;
+  }
+
+  /* Les modales gardent une hauteur exploitable et défilent indépendamment. */
+  .ticketingPage :global(.ticketingModalOverlay) {
+    align-items: flex-start;
+    padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
+  }
+
+  .ticketingPage :global(.ticketingModalForm) {
+    width: 100%;
+    max-width: 100%;
+    max-height: calc(100dvh - 24px);
+    margin-block: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .operationsPage :global(.operationsHeaderInner) {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .operationsPage :global(.operationsHeaderInner > div:last-child) {
+    flex: 1 0 100%;
+    width: 100%;
+  }
+
+  .operationsPage :global(.operationsBusinessSelect) {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .operationsPage :global(.operationsPageActions) {
+    align-items: stretch;
+  }
+
+  .operationsPage :global(.operationsPageActions > div:first-child) {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .operationsPage :global(.operationsPageActionButtons) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    gap: 0.5rem;
+  }
+
+  .operationsPage :global(.operationsPageActionButtons > button) {
+    justify-content: center;
+    min-width: 0;
+    padding-inline: 0.5rem;
+    text-align: center;
+  }
+
+  .operationsPage :global(.operationsFilters) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.6rem;
+  }
+
+  .operationsPage :global(.operationsFilters > input),
+  .operationsPage :global(.operationsFilters > select) {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .operationsPage :global(.operationsSummaryGrid) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .operationsPage :global(.operationsSummaryGrid > div) {
+    min-width: 0;
+    padding: 0.65rem;
+  }
+
+  .operationsPage :global(.operationsSummaryGrid p:last-child) {
+    overflow-wrap: anywhere;
+    font-size: 12px;
+    line-height: 1.35;
+  }
+
+  .assistantPage :global(.assistantHeaderInner) {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 0.75rem;
+  }
+
+  .assistantPage :global(.assistantHeaderNav) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    min-width: 0;
+    gap: 0.5rem;
+  }
+
+  .assistantPage :global(.assistantHeaderNav a) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    min-height: 42px;
+    padding: 0.6rem 0.45rem;
+    text-align: center;
+    font-size: 11px;
+    line-height: 1.25;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .assistantPage :global(.assistantWorkspaceGrid),
+  .assistantPage :global(aside),
+  .assistantPage :global(section),
+  .assistantPage :global(form) {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .assistantPage :global(.assistantFormActions) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+  }
+
+  .assistantPage :global(.assistantFormActions > button) {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}

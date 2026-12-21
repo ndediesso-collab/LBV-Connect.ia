@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import {
   Activity, BarChart3, Bot, CalendarDays, ContactRound, MessagesSquare, Package,
 } from "lucide-react";
+import styles from "../../app/mobile-responsive.module.css";
 
 const NAV_ITEMS = [
   { href: "/commerce", label: "Clients", description: "Fiches clients et historique", icon: ContactRound, exact: true },
@@ -17,9 +18,13 @@ const NAV_ITEMS = [
 
 export default function CommerceNavigation() {
   const pathname = usePathname();
+  const ticketingEventPath = pathname.startsWith("/commerce/billetterie/")
+    && pathname.slice("/commerce/billetterie/".length).length > 0
+    && !pathname.slice("/commerce/billetterie/".length).includes("/");
+  const responsiveTarget = pathname === "/commerce/operations" || ticketingEventPath;
 
   return (
-    <div className="border-b border-border bg-surface">
+    <div className={`border-b border-border bg-surface ${responsiveTarget ? styles.commerceNavigationResponsive : ""}`}>
       <div className="mx-auto max-w-7xl px-4 pt-4 sm:px-6 lg:px-8">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>

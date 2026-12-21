@@ -9,6 +9,7 @@ import {
   ScanLine, XCircle,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import styles from "../../../mobile-responsive.module.css";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
 
@@ -498,7 +499,7 @@ export default function TicketingEventPage() {
   }
 
   return (
-    <main className="min-h-screen bg-background px-4 py-6 text-foreground sm:px-6 lg:px-8">
+    <main className={`${styles.ticketingPage} min-h-screen bg-background px-4 py-6 text-foreground sm:px-6 lg:px-8`}>
       <div className="mx-auto max-w-6xl">
         <Link href="/commerce/billetterie" className="inline-flex items-center gap-2 text-sm text-muted hover:text-foreground"><ArrowLeft size={16} /> Tous les événements</Link>
 
@@ -514,7 +515,7 @@ export default function TicketingEventPage() {
                   <p className="mt-2 text-sm text-muted">{event.venue} · {formatDate(event.starts_at)}</p>
                   {event.description && <p className="mt-3 max-w-2xl whitespace-pre-wrap text-sm leading-6 text-muted">{event.description}</p>}
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="ticketingEventActions flex flex-wrap gap-2">
                   {!event.archived_at && (
                     <button disabled={busy} onClick={openEventEditor} className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-xs font-semibold"><Pencil size={14} /> Modifier</button>
                   )}
@@ -663,29 +664,29 @@ export default function TicketingEventPage() {
                 <div className="rounded-xl border border-dashed border-border bg-surface px-5 py-10 text-center text-sm text-muted">Aucune commande pour le moment.</div>
               ) : (
                 <div className="overflow-hidden rounded-xl border border-border bg-surface">
-                  <div className="overflow-x-auto">
-                    <table className="w-full min-w-[820px] text-left text-xs">
+                  <div className="ticketingOrdersScroll overflow-x-auto">
+                    <table className="ticketingOrdersTable w-full min-w-[820px] text-left text-xs">
                       <thead className="bg-surface-secondary text-muted"><tr><th className="px-4 py-3 font-medium">Commande / Client</th><th className="px-4 py-3 font-medium">Billets</th><th className="px-4 py-3 font-medium">Montant</th><th className="px-4 py-3 font-medium">Paiement</th><th className="px-4 py-3 font-medium">Statut</th><th className="px-4 py-3 font-medium">Actions</th></tr></thead>
                       <tbody>
                         {orders.map(order => (
                           <tr key={order.id} className="border-t border-border align-top">
-                            <td className="px-4 py-3">
+                            <td data-label="Commande / Client" className="px-4 py-3">
                               <p className="font-semibold">{order.reference}</p>
                               <p className="mt-1">{order.buyer_name}</p>
                               <p className="mt-0.5 text-muted">{order.buyer_phone}</p>
                               {order.buyer_email && <p className="mt-0.5 text-muted">{order.buyer_email}</p>}
                             </td>
-                            <td className="px-4 py-3">{order.ticket_type_name} × {order.quantity}</td>
-                            <td className="px-4 py-3 font-semibold">{money(order.total_amount, order.currency)}</td>
-                            <td className="px-4 py-3">
+                            <td data-label="Billets" className="px-4 py-3">{order.ticket_type_name} × {order.quantity}</td>
+                            <td data-label="Montant" className="px-4 py-3 font-semibold">{money(order.total_amount, order.currency)}</td>
+                            <td data-label="Paiement" className="px-4 py-3">
                               <p>{paymentLabels[order.payment_method] || order.payment_method}</p>
                               {order.payer_name && <p className="mt-1 text-muted">Titulaire : {order.payer_name}</p>}
                               {order.payer_phone && <p className="mt-0.5 text-muted">Compte payeur : {order.payer_phone}</p>}
                               {order.payment_reference && <p className="mt-1 text-muted">Ancienne référence : {order.payment_reference}</p>}
                               {order.payment_note && <p className="mt-1 text-muted">{order.payment_note}</p>}
                             </td>
-                            <td className="px-4 py-3"><span className={`rounded-full px-2 py-1 ${order.payment_status === "paid" ? "bg-emerald-50 text-emerald-800" : order.payment_status === "payment_submitted" ? "bg-amber-50 text-amber-800" : "bg-surface-secondary text-muted"}`}>{statusLabels[order.payment_status] || order.payment_status}</span></td>
-                            <td className="px-4 py-3">
+                            <td data-label="Statut" className="px-4 py-3"><span className={`rounded-full px-2 py-1 ${order.payment_status === "paid" ? "bg-emerald-50 text-emerald-800" : order.payment_status === "payment_submitted" ? "bg-amber-50 text-amber-800" : "bg-surface-secondary text-muted"}`}>{statusLabels[order.payment_status] || order.payment_status}</span></td>
+                            <td data-label="Actions" className="px-4 py-3">
                               <div className="flex flex-wrap gap-2">
                                 {(order.payment_status === "payment_submitted" || (order.source === "manual" && order.payment_status === "pending_payment")) && (
                                   <>
@@ -716,8 +717,8 @@ export default function TicketingEventPage() {
         )}
 
         {showEventForm && event && (
-          <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4">
-            <form onSubmit={saveEvent} className="my-5 w-full max-w-2xl rounded-2xl border border-border bg-surface p-5 shadow-2xl sm:p-7">
+          <div className="ticketingModalOverlay fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4">
+            <form onSubmit={saveEvent} className="ticketingModalForm my-5 w-full max-w-2xl rounded-2xl border border-border bg-surface p-5 shadow-2xl sm:p-7">
               <div className="mb-6 flex items-start justify-between gap-3">
                 <div>
                   <h2 className="text-xl font-semibold">Modifier l&apos;événement</h2>
@@ -768,8 +769,8 @@ export default function TicketingEventPage() {
         )}
 
         {showTypeForm && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4">
-            <form onSubmit={createTicketType} className="w-full max-w-md rounded-2xl border border-border bg-surface p-5 shadow-2xl">
+          <div className="ticketingModalOverlay fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4">
+            <form onSubmit={createTicketType} className="ticketingModalForm w-full max-w-md rounded-2xl border border-border bg-surface p-5 shadow-2xl">
               <h2 className="text-lg font-semibold">{editingTicketTypeId ? "Modifier la catégorie" : "Nouvelle catégorie"}</h2>
               <div className="mt-4 grid gap-3">
                 <label className="grid gap-1 text-xs font-semibold">Nom
@@ -797,8 +798,8 @@ export default function TicketingEventPage() {
         )}
 
         {showManualForm && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4">
-            <form onSubmit={createManualSale} className="w-full max-w-md rounded-2xl border border-border bg-surface p-5 shadow-2xl">
+          <div className="ticketingModalOverlay fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4">
+            <form onSubmit={createManualSale} className="ticketingModalForm w-full max-w-md rounded-2xl border border-border bg-surface p-5 shadow-2xl">
               <h2 className="text-lg font-semibold">Enregistrer une vente</h2>
               <p className="mt-1 text-xs text-muted">Pour Airtel Money ou Moov Money, renseigne obligatoirement le nom du titulaire et le numéro du compte qui a payé. La vente reste à vérifier avant l&apos;émission des billets.</p>
               <div className="mt-4 grid gap-3">

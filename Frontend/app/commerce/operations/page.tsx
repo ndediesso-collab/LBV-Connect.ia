@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, CircleDollarSign, Copy, Download, ExternalLink, LoaderCircle, Mail, Plus, RefreshCw, Wallet } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import styles from "../../mobile-responsive.module.css";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "https://lbv-connect-api.onrender.com").replace(/\/$/, "");
 
@@ -444,16 +445,16 @@ export default function OriaActivityOperationsPage() {
   };
 
   return (
-    <main className="min-h-screen bg-background text-foreground">
-      <header className="sticky top-0 z-30 border-b border-border bg-background/90 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3 px-4 py-3 sm:px-6">
+    <main className={`${styles.operationsPage} min-h-screen bg-background text-foreground`}>
+      <header className="operationsHeader sticky top-0 z-30 border-b border-border bg-background/90 backdrop-blur-xl">
+        <div className="operationsHeaderInner mx-auto flex max-w-[1440px] items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <Link href="/commerce" aria-label="Retour à ORIA Activité" className="grid size-9 shrink-0 place-items-center rounded-xl border border-border hover:bg-surface-secondary"><ArrowLeft size={17} /></Link>
             <div className="grid size-9 shrink-0 place-items-center rounded-xl bg-foreground text-background"><Wallet size={18} /></div>
             <div><p className="text-sm font-semibold">ORIA <span className="font-normal text-muted">/ Activité</span></p><p className="text-[11px] text-muted">Opérations commerciales et paiements</p></div>
           </div>
           <div className="flex items-center gap-2">
-            <select aria-label="Activité sélectionnée" value={businessId} onChange={event => { setSelected(null); setPayments([]); setDocuments([]); setDocumentAccessUrl(""); setBusinessId(event.target.value); }} className="max-w-[180px] rounded-xl border border-border bg-surface px-3 py-2 text-xs font-semibold">
+            <select aria-label="Activité sélectionnée" value={businessId} onChange={event => { setSelected(null); setPayments([]); setDocuments([]); setDocumentAccessUrl(""); setBusinessId(event.target.value); }} className="operationsBusinessSelect max-w-[180px] rounded-xl border border-border bg-surface px-3 py-2 text-xs font-semibold">
               {businesses.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
             </select>
           </div>
@@ -477,9 +478,9 @@ export default function OriaActivityOperationsPage() {
             </div>
           </div>
         </section>}
-        <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div className="operationsPageActions mb-6 flex flex-wrap items-end justify-between gap-4">
           <div><p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-muted">GESTION MANUELLE DISPONIBLE</p><h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">Opérations</h1><p className="mt-1 text-sm text-muted">Enregistre les ventes, locations, prestations et réservations. Les encaissements ne sont comptés qu&apos;après confirmation.</p></div>
-          <div className="flex gap-2">
+          <div className="operationsPageActionButtons flex gap-2">
             <button type="button" onClick={() => void reload()} disabled={loading || !businessId} className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-xs font-semibold hover:bg-surface-secondary disabled:opacity-50"><RefreshCw size={14} /> Actualiser</button>
             {canWrite && <button type="button" onClick={() => setShowCreate(value => !value)} disabled={!customers.length} className="inline-flex items-center gap-2 rounded-xl bg-foreground px-3 py-2.5 text-xs font-semibold text-background disabled:opacity-50"><Plus size={15} /> Nouvelle opération</button>}
           </div>
@@ -527,7 +528,7 @@ export default function OriaActivityOperationsPage() {
 
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
           <section className="rounded-2xl border border-border bg-surface p-4 sm:p-5">
-            <div className="mb-4 flex flex-wrap gap-3">
+            <div className="operationsFilters mb-4 flex flex-wrap gap-3">
               <input value={search} onChange={event => setSearch(event.target.value)} placeholder="Rechercher une opération" className="min-w-[160px] flex-1 rounded-xl border border-border bg-background px-3 py-2 text-sm" />
               <select value={filter} onChange={event => setFilter(event.target.value)} className="rounded-xl border border-border bg-background px-3 py-2 text-xs">
                 <option value="all">Tous les statuts</option><option value="draft">Brouillon</option><option value="confirmed">Confirmées</option><option value="in_progress">En cours</option><option value="completed">Terminées</option><option value="cancelled">Annulées</option>
@@ -549,7 +550,7 @@ export default function OriaActivityOperationsPage() {
                 <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">{selected.reference}</p>
                 <h2 className="mt-1 text-lg font-semibold">{selected.title}</h2>
                 <p className="mt-1 text-xs text-muted">{operationLabels[selected.operation_type] || "Opération"} · {statusLabels[selected.status] || selected.status} · {dateLabel(selected.occurred_at)}</p>
-                <div className="mt-4 grid grid-cols-3 gap-2">
+                <div className="operationsSummaryGrid mt-4 grid grid-cols-3 gap-2">
                   <Mini label="Total" value={money(selected.total_amount, selected.currency)} />
                   <Mini label="Encaissé" value={money(selected.amount_paid, selected.currency)} />
                   <Mini label="Solde" value={money(selected.balance_due, selected.currency)} />
