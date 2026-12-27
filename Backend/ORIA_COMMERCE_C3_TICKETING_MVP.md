@@ -192,3 +192,18 @@ C21 ajoute une comptabilité propre à la billetterie, en réutilisant les comma
 - `POST /commerce/marketplace/admin/payout-requests/{payout_request_id}/status`
 
 La migration `Backend/oria_commerce_ticketing_wallet_c21.sql` doit être exécutée après C20. Elle n'est pas lancée automatiquement au démarrage du backend. Le test SQL `Backend/tests/sql/oria_commerce_ticketing_wallet_c21_smoke_test.sql` couvre le split 7 000 = 500 de commission + 6 500 de net organisateur, la non-duplication des écritures, le suivi séparé des frais, la réservation/libération et l'inversion au remboursement.
+
+
+## Statistiques marketplace et frontière de paiement — C22
+
+La couche analytique C22 complète le portefeuille C21 sans modifier les métriques des événements Oria classiques.
+
+- Le suivi public des visites est dédupliqué par événement, visiteur pseudonyme haché et journée UTC. Le navigateur génère un identifiant aléatoire ; seul son hash SHA-256 est enregistré. Aucune adresse IP n'est utilisée pour cette mesure.
+- Des triggers idempotents enregistrent le début d'une commande web, le passage d'une commande marketplace à `paid`, et chaque ticket effectivement contrôlé. Les événements hors marketplace sont exclus.
+- La RPC `oria_commerce_ticketing_event_analytics_get_v1` est réservée aux membres actifs owner/admin/operator de l'organisation ; elle restitue les vues, débuts de commande, commandes et billets payés, check-ins et taux de conversion.
+- Le frontend utilise `POST /public/commerce/events/{slug}/track-view` et `GET /commerce/events/{event_id}/analytics`.
+
+Le connecteur de paiement est isolé derrière `Backend/app/services/oria_commerce_ticketing_payments.py`. Le mode par défaut `TICKETING_PAYMENT_ADAPTER=manual` expose les instructions de transfert Mobile Money existantes. Toute tentative de sélectionner `ebilling` / `ebilling_payin` échoue avant la création d'une réservation tant que le connecteur n'est pas implémenté et validé. La déclaration du payeur ne marque jamais une commande comme payée : seuls les mécanismes existants de confirmation backend émettent les billets. Le PAYIN automatique, les callbacks signés et l'enquête de statut restent à construire avec les accès marchands réels.
+
+La migration `Backend/oria_commerce_ticketing_analytics_c22.sql` s'applique après C21. Elle est testée avec `Backend/tests/sql/oria_commerce_ticketing_analytics_c22_smoke_test.sql` dans la CI isolée ; elle n'est pas appliquée automatiquement sur la base de production.
+
