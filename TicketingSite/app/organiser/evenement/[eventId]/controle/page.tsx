@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { FormEvent } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Camera, CameraOff, CheckCircle2, LoaderCircle, ScanLine, XCircle } from "lucide-react";
 import jsQR from "jsqr";
@@ -159,7 +160,7 @@ export default function TicketCheckinPage() {
     };
   }, [router, stopCamera, supabase]);
 
-  function submitManual(event: React.FormEvent<HTMLFormElement>) {
+  function submitManual(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void verify(manualCode);
   }
