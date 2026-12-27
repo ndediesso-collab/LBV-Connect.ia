@@ -507,6 +507,10 @@ class FakeTicketingService:
         }
 
     def update_ticketing_payout_admin(self, payout_request_id, status, reference, note):
+        if status == "completed" and not str(reference or "").strip():
+            raise CommerceError(422, "A provider reference is required to complete a payout.")
+        if status in {"ambiguous", "failed"} and not str(note or "").strip():
+            raise CommerceError(422, "An explanation is required for this payout status.")
         self.calls.append(("update_ticketing_payout_admin", payout_request_id, status, reference, note))
         return {"id": payout_request_id, "status": status}
 
