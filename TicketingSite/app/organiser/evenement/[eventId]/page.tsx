@@ -151,6 +151,34 @@ export default function OrganiserEventManagePage() {
     return () => { active = false; };
   }, [load, router, supabase]);
 
+  // Keep live sales visible to organizers while a published event page is open.
+  useEffect(() => {
+    if (event?.status !== "published") return;
+
+    let active = true;
+    let interval: number;
+
+    const refreshSales = async () => {
+      try {
+        const [orderPayload, analyticsPayload] = await Promise.all([
+          organiserApi<{ orders: Order[] }>("/commerce/events/" + eventId + "/orders"),
+          organiserApi<{ analytics: EventAnalytics }>("/commerce/events/" + eventId + "/analytics").catch(() => null)
+        ]);
+        if (!active) return;
+        setOrders(orderPayload.orders || []);
+        setAnalytics(analyticsPayload?.analytics || null);
+      } catch {
+        // A temporary network failure must not interrupt event management.
+      }
+    };
+
+    interval = window.setInterval(() => { void refreshSales(); }, 20000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [event?.status, eventId]);
+
   async function createType(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
     const unitPrice = Number(form.unit_price);
