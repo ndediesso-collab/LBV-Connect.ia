@@ -24,6 +24,7 @@ declare
     v_platform_balance bigint;
     v_clearing_balance bigint;
     v_reject_overdraft boolean := false;
+    v_reject_low_ticket_price boolean := false;
 begin
     insert into auth.users (id,email,email_confirmed_at,phone,phone_confirmed_at)
     values (v_owner,'ticketing-wallet-c21@example.invalid',now(),'+24106000991',now());
@@ -49,6 +50,18 @@ begin
         v_owner,v_event_id,'Standard C21',null,3500,10
     ) into v_type;
     v_type_id := (v_type->>'id')::uuid;
+
+    begin
+        perform public.oria_commerce_ticket_type_create_v1(
+            v_owner,v_event_id,'Invalid 249 XAF',null,249,10
+        );
+        raise exception using errcode='P0001', message='Marketplace ticket below minimum was incorrectly accepted';
+    exception when sqlstate '22023' then
+        v_reject_low_ticket_price := true;
+    end;
+    if not v_reject_low_ticket_price then
+        raise exception 'Marketplace must reject paid ticket prices below 250 XAF';
+    end if;
 
     select public.oria_commerce_event_set_status_v1(v_owner,v_event_id,'published')
       into v_event;
