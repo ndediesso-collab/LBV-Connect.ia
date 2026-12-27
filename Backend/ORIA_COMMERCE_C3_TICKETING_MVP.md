@@ -177,6 +177,7 @@ C21 ajoute une comptabilité propre à la billetterie, en réutilisant les comma
 - Les écritures sont append-only et protégées par une clé d'idempotence unique par vente, remboursement ou réservation de reversement.
 - Un remboursement génère les écritures inverses de l'affectation initiale. Les frais de prestataire restent séparés de la commission plateforme.
 - Chaque organisation ne peut consulter que son propre portefeuille. L'accès est réservé aux propriétaires et administrateurs de l'organisation.
+- Les événements classiques d'Oria qui partagent C3 restent exclus du portefeuille marketplace. Seuls les événements créés par le frontend autonome et explicitement inscrits dans `oria_commerce_ticketing_marketplace_events` sont soumis à cette commission.
 - La demande de reversement réserve le solde disponible sous verrou transactionnel, ce qui bloque les demandes concurrentes qui dépasseraient le montant disponible. Une annulation est possible tant que la demande est en attente de vérification et libère la réservation.
 - Les états `processing` et `ambiguous` gardent le montant réservé. Le transfert réel, sa confirmation, l'échec définitif et la réconciliation PAYOUT doivent être activés dans une étape administrative dédiée après validation contractuelle du fournisseur.
 
