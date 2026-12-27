@@ -35,6 +35,7 @@ Le nouveau domaine et le nom de marque restent des valeurs à remplacer avant la
 
 - Page publique listant les événements publiés.
 - Page publique de réservation, choix de catégories, quantité et coordonnées acheteur/payeur.
+- Lien public unique par événement et générateur d'affiche promotionnelle avec QR code téléchargeable.
 - Création et connexion de comptes organisateurs via le projet Supabase partagé.
 - Création de l'organisation organisatrice et création d'événements.
 - Création de catégories de billets et publication d'un événement.
@@ -57,12 +58,12 @@ Le nouveau domaine et le nom de marque restent des valeurs à remplacer avant la
 
 ## Paiement et commission
 
-Le checkout utilise encore le parcours manuel Airtel Money / Moov Money existant. Aucun paiement eBilling automatique n'est activé à ce stade. La future intégration doit être faite exclusivement côté backend : création de facture, demande USSD Push, réception et vérification du callback final, puis émission des billets.
+Le parcours de paiement eBilling n'est pas encore connecté. Le parcours manuel existant est conservé temporairement pour les tests et la compatibilité avec Oria Commerce. La future intégration PAYIN/USSD Push sera réalisée exclusivement côté backend : création de facture, callback signé et vérifié, puis émission automatique des billets après confirmation définitive.
 
-Le montant de commission de 250 FCFA n'est pas encore appliqué au calcul des commandes : il faut confirmer s'il est prélevé par billet ou par commande, et s'il est ajouté au montant client ou déduit du reversement organisateur.
+Règle commerciale validée : la plateforme prélève 250 XAF par billet payé, quel que soit son prix. Cette commission est déduite du montant de la vente ; le solde net est attribué à l'organisateur. Les frais eBilling sont suivis séparément. Le modèle de portefeuille et de reversement PAYOUT reste à implémenter et à faire valider contractuellement par Digitech Africa.
 
 ## Limites du lot
 
 Les pages de gestion avancée (édition complète d'événement, bannières, remboursements et outils de reporting) restent à compléter. Les tests de build et tests d'intégration en environnement réel n'ont pas encore été exécutés.
 
-Le frontend est indépendant pour l'expérience utilisateur, mais le backend, la base de données et l'authentification restent partagés avec Oria.
+Le frontend et l'identité de la billetterie sont indépendants. Le backend FastAPI, Oria Commerce, le projet Supabase et l'authentification restent partagés avec Oria. Les nouvelles fonctions de billetterie doivent étendre les services existants sans dupliquer ni casser les parcours Oria.

@@ -205,7 +205,7 @@ export default function OrganiserEventManagePage() {
 
         <section className="portal-panel share-panel">
           <div><p className="eyebrow">Page publique</p><h2>Partagez votre billetterie.</h2><p>Le lien permet aux participants de consulter les billets et de réserver sans créer de compte.</p><code>{publicUrl}</code></div>
-          <div className="share-actions"><button type="button" className="button button-light" onClick={copyPublicLink}>{copied ? <Check size={16} /> : <Copy size={16} />} {copied ? "Copié" : "Copier le lien"}</button><a href={"/e/" + event.slug} target="_blank" rel="noreferrer" className="button button-dark"><ExternalLink size={16} /> Voir la page</a></div>
+          <div className="share-actions"><button type="button" className="button button-light" onClick={copyPublicLink}>{copied ? <Check size={16} /> : <Copy size={16} />} {copied ? "Copié" : "Copier le lien"}</button><a href={"/e/" + event.slug + "/affiche"} target="_blank" rel="noreferrer" className="button button-light"><Ticket size={16} /> Créer mon affiche QR</a><a href={"/e/" + event.slug} target="_blank" rel="noreferrer" className="button button-dark"><ExternalLink size={16} /> Voir la page</a></div>
         </section>
 
         <div className="portal-stats">
