@@ -196,6 +196,11 @@ class PublicOrderBody(BaseModel):
     payment_method: Literal["airtel_money", "moov_money"]
 
 
+class PublicViewTrackBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    visitor_token: str = Field(min_length=32, max_length=256)
+
+
 class PublicPaymentSubmissionBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     access_token: str = Field(min_length=32, max_length=256)
@@ -283,6 +288,14 @@ def create_event(
 @router.get("/events/{event_id}")
 def get_event(event_id: UUID, user_id: str = Depends(authenticated_user)):
     return {"event": _run(ticketing_service.get_event, user_id, str(event_id))}
+
+
+@router.get("/events/{event_id}/analytics")
+def get_ticketing_event_analytics(
+    event_id: UUID,
+    user_id: str = Depends(authenticated_user),
+):
+    return {"analytics": _run(ticketing_service.get_event_analytics, user_id, str(event_id))}
 
 @router.put("/events/{event_id}/banner")
 async def upload_event_ticket_banner(
@@ -554,6 +567,11 @@ def list_public_events(limit: int = 12):
 @public_router.get("/events/{slug}")
 def get_public_event(slug: str):
     return {"event": _run(ticketing_service.get_public_event, slug)}
+
+
+@public_router.post("/events/{slug}/track-view")
+def track_public_event_view(slug: str, body: PublicViewTrackBody):
+    return _run(ticketing_service.track_public_event_view, slug, body.visitor_token)
 
 
 @public_router.post("/events/{slug}/orders", status_code=201)
