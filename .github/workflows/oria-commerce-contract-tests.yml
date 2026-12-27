@@ -394,3 +394,13 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_commerce_ticketing_wallet_c21_smoke_test.sql
+
+      - name: Apply standalone ticketing analytics C22
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_commerce_ticketing_analytics_c22.sql
+
+      - name: Run marketplace views, orders, paid tickets and QR check-in C22 smoke test
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_commerce_ticketing_analytics_c22_smoke_test.sql
