@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import type { FormEvent } from "react";
 import { ArrowLeft, ArrowUpRight, CalendarDays, CheckCircle2, Clock3, Download, LoaderCircle, MapPin, ShieldCheck, Ticket, Wallet } from "lucide-react";
 import { API_URL, formatDate, formatMoney, PublicEvent, publicApi } from "@/lib/api";
 
