@@ -87,6 +87,48 @@ export default function EventCheckoutPage() {
     return payload;
   }
 
+  // Keep the buyer's order status in sync while payment is pending or under review.
+  // Polling stops immediately when the backend confirms or rejects the payment.
+  useEffect(() => {
+    const status = order?.order.payment_status;
+    if (
+      !accessToken ||
+      (status !== "pending_payment" && status !== "payment_submitted")
+    ) {
+      return;
+    }
+
+    let active = true;
+    let timer: ReturnType<typeof window.setTimeout>;
+
+    const refreshPendingOrder = async () => {
+      try {
+        const payload = await publicApi<OrderData>(
+          "/public/commerce/orders/" + encodeURIComponent(accessToken)
+        );
+        if (!active) return;
+        setOrder(payload);
+
+        if (
+          payload.order.payment_status === "pending_payment" ||
+          payload.order.payment_status === "payment_submitted"
+        ) {
+          timer = window.setTimeout(refreshPendingOrder, 12000);
+        }
+      } catch {
+        if (active) {
+          timer = window.setTimeout(refreshPendingOrder, 20000);
+        }
+      }
+    };
+
+    timer = window.setTimeout(refreshPendingOrder, 12000);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [accessToken, order?.order.payment_status]);
+
   useEffect(() => {
     let active = true;
     async function load() {
@@ -339,6 +381,7 @@ export default function EventCheckoutPage() {
               <p className="eyebrow">Commande {order.order.reference}</p>
               <h2>{isPaid ? "Votre place est confirmée." : "Finalisez votre réservation."}</h2>
               <div className="order-status"><span className={"status-dot" + (isPaid ? " paid" : "")} />{statusLabels[order.order.payment_status] || order.order.payment_status}</div>
+              {!isPaid && <p className="form-legal">La confirmation est vérifiée automatiquement pendant que cette page reste ouverte.</p>}
               <div className="order-summary">
                 <div><span>Événement</span><strong>{order.event.title}</strong></div>
                 <div><span>Billet(s)</span><strong>{order.order.quantity} × {order.ticket_type.name}</strong></div>
