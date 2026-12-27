@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 import logging
+import os
 from io import BytesIO
 from typing import Literal
 from uuid import UUID
@@ -48,6 +49,19 @@ def authenticated_user(
         return verify_supabase_access_token(supabase, authorization)
     except CommerceAuthenticationError as exc:
         raise HTTPException(status_code=401, detail="Authentification Supabase requise ou invalide.") from exc
+
+def platform_admin_user(
+    user_id: str = Depends(authenticated_user),
+) -> str:
+    """Fail-closed platform admin gate backed by a server-only user ID allowlist."""
+    allowed = {
+        value.strip()
+        for value in os.getenv("TICKETING_PLATFORM_ADMIN_USER_IDS", "").split(",")
+        if value.strip()
+    }
+    if not allowed or user_id not in allowed:
+        raise HTTPException(status_code=403, detail="Accès réservé à l'administration de la billetterie.")
+    return user_id
 
 
 def _run(call, *args, **kwargs):
@@ -158,6 +172,13 @@ class PayoutRequestBody(BaseModel):
     payout_phone: str = Field(min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
 
 
+class PayoutAdminUpdateBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: Literal["processing", "ambiguous", "completed", "failed"]
+    provider_reference: str | None = Field(default=None, max_length=160)
+    admin_note: str | None = Field(default=None, max_length=1000)
+
+
 class CheckinBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     qr_token: UUID
@@ -199,6 +220,29 @@ def get_ticketing_wallet(
     user_id: str = Depends(authenticated_user),
 ):
     return {"wallet": _run(ticketing_service.get_ticketing_wallet, user_id, str(business_id))}
+
+
+@router.get("/marketplace/admin/finance")
+def get_ticketing_marketplace_admin_finance(
+    _admin_user_id: str = Depends(platform_admin_user),
+):
+    return {"overview": _run(ticketing_service.get_ticketing_admin_overview)}
+
+
+@router.post("/marketplace/admin/payout-requests/{payout_request_id}/status")
+def update_ticketing_marketplace_admin_payout(
+    payout_request_id: UUID,
+    body: PayoutAdminUpdateBody,
+    _admin_user_id: str = Depends(platform_admin_user),
+):
+    request = _run(
+        ticketing_service.update_ticketing_payout_admin,
+        str(payout_request_id),
+        body.status,
+        body.provider_reference,
+        body.admin_note,
+    )
+    return {"payout_request": request}
 
 
 @router.post("/businesses/{business_id}/payout-requests", status_code=201)
