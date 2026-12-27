@@ -68,6 +68,30 @@ class TicketingServiceTests(unittest.TestCase):
         self.client = FakeSupabaseClient()
         self.service = OriaCommerceTicketingService(self.client)
 
+    def test_public_catalogue_calls_marketplace_only_rpc(self):
+        self.client.responses["oria_commerce_ticketing_marketplace_public_events_list_v1"] = [
+            {"id": EVENT_ID, "slug": "after-school-party-a1b2c3d4", "title": "Marketplace event"},
+        ]
+        result = self.service.list_public_events(100)
+        self.assertEqual(
+            self.client.calls[-1],
+            ("oria_commerce_ticketing_marketplace_public_events_list_v1", {"p_limit": 48}),
+        )
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["slug"], "after-school-party-a1b2c3d4")
+
+    def test_public_event_detail_calls_marketplace_scoped_rpc(self):
+        self.client.responses["oria_commerce_ticketing_marketplace_public_event_get_v1"] = {
+            "id": EVENT_ID, "slug": "after-school-party-a1b2c3d4",
+            "title": "Marketplace event", "ticket_types": [],
+        }
+        result = self.service.get_public_event("after-school-party-a1b2c3d4")
+        self.assertEqual(
+            self.client.calls[0],
+            ("oria_commerce_ticketing_marketplace_public_event_get_v1", {"p_slug": "after-school-party-a1b2c3d4"}),
+        )
+        self.assertEqual(result["title"], "Marketplace event")
+
     def test_public_view_tracking_hashes_visitor_token_before_database_write(self):
         visitor_token = "visitor-token-for-a-single-browser-session"
         self.client.responses["oria_commerce_ticketing_public_track_view_v1"] = {"tracked": True}
