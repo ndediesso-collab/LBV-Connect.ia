@@ -68,6 +68,36 @@ class TicketingServiceTests(unittest.TestCase):
         self.client = FakeSupabaseClient()
         self.service = OriaCommerceTicketingService(self.client)
 
+    def test_ticketing_admin_overview_calls_backend_only_rpc(self):
+        self.client.responses["oria_commerce_ticketing_admin_overview_v1"] = {
+            "gross_sales_total": 7000, "platform_commission_total": 500,
+        }
+        result = self.service.get_ticketing_admin_overview()
+        self.assertEqual(self.client.calls[-1], ("oria_commerce_ticketing_admin_overview_v1", {}))
+        self.assertEqual(result["gross_sales_total"], 7000)
+
+    def test_admin_payout_update_validates_completion_reference_and_ambiguous_note(self):
+        self.client.responses["oria_commerce_ticketing_payout_admin_update_v1"] = {
+            "id": ORDER_ID, "status": "completed",
+        }
+        result = self.service.update_ticketing_payout_admin(
+            ORDER_ID, "completed", "PAYOUT-REF-123",
+        )
+        name, params = self.client.calls[-1]
+        self.assertEqual(name, "oria_commerce_ticketing_payout_admin_update_v1")
+        self.assertEqual(params["p_status"], "completed")
+        self.assertEqual(params["p_provider_reference"], "PAYOUT-REF-123")
+        self.assertIsNone(params["p_admin_note"])
+        self.assertEqual(result["status"], "completed")
+
+        for status in ("ambiguous", "failed"):
+            with self.assertRaises(CommerceError):
+                self.service.update_ticketing_payout_admin(ORDER_ID, status)
+        with self.assertRaises(CommerceError):
+            self.service.update_ticketing_payout_admin(ORDER_ID, "completed")
+        with self.assertRaises(CommerceError):
+            self.service.update_ticketing_payout_admin(ORDER_ID, "unknown")
+
     def test_ticketing_wallet_uses_owner_scoped_rpc(self):
         self.client.responses["oria_commerce_ticketing_wallet_get_v1"] = {
             "business_id": BUSINESS_ID, "available_balance": 2750,
@@ -468,6 +498,19 @@ class FakeTicketingService:
             "tickets": [{"ticket_code": "TKT-TEST", "qr_token": "00000000-0000-4000-8000-000000000001", "holder_name": "Jean Mba"}],
         }
 
+    def get_ticketing_admin_overview(self):
+        self.calls.append(("get_ticketing_admin_overview",))
+        return {
+            "gross_sales_total": 7000,
+            "platform_commission_total": 500,
+            "organizers": [],
+            "payout_requests": [],
+        }
+
+    def update_ticketing_payout_admin(self, payout_request_id, status, reference, note):
+        self.calls.append(("update_ticketing_payout_admin", payout_request_id, status, reference, note))
+        return {"id": payout_request_id, "status": status}
+
     def get_ticketing_wallet(self, user_id, business_id):
         self.calls.append(("get_ticketing_wallet", user_id, business_id))
         return {"business_id": business_id, "available_balance": 2750, "currency": "XAF"}
@@ -501,6 +544,44 @@ class TicketingRouteTests(unittest.TestCase):
 
     def tearDown(self):
         self.http.close()
+
+    def test_platform_admin_finance_routes_fail_closed_and_require_allowlisted_user(self):
+        import os
+        from unittest.mock import patch
+
+        path = "/commerce/marketplace/admin/finance"
+        with patch.dict(os.environ, {"TICKETING_PLATFORM_ADMIN_USER_IDS": ""}):
+            denied = self.http.get(path, headers=self.auth)
+        self.assertEqual(denied.status_code, 403)
+
+        with patch.dict(os.environ, {"TICKETING_PLATFORM_ADMIN_USER_IDS": "99999999-9999-4999-8999-999999999999"}):
+            denied = self.http.get(path, headers=self.auth)
+        self.assertEqual(denied.status_code, 403)
+
+        with patch.dict(os.environ, {"TICKETING_PLATFORM_ADMIN_USER_IDS": USER_ID}):
+            allowed = self.http.get(path, headers=self.auth)
+            self.assertEqual(allowed.status_code, 200)
+            self.assertEqual(allowed.json()["overview"]["gross_sales_total"], 7000)
+            self.assertEqual(self.service.calls[-1], ("get_ticketing_admin_overview",))
+
+            missing_reference = self.http.post(
+                f"/commerce/marketplace/admin/payout-requests/{ORDER_ID}/status",
+                headers=self.auth,
+                json={"status": "completed"},
+            )
+            self.assertEqual(missing_reference.status_code, 422)
+
+            completed = self.http.post(
+                f"/commerce/marketplace/admin/payout-requests/{ORDER_ID}/status",
+                headers=self.auth,
+                json={"status": "completed", "provider_reference": "PAY-REF-001"},
+            )
+            self.assertEqual(completed.status_code, 200)
+            self.assertEqual(completed.json()["payout_request"]["status"], "completed")
+            self.assertEqual(
+                self.service.calls[-1],
+                ("update_ticketing_payout_admin", ORDER_ID, "completed", "PAY-REF-001", None),
+            )
 
     def test_organizer_wallet_and_payout_routes_require_authentication(self):
         unauthenticated = self.http.get(f"/commerce/businesses/{BUSINESS_ID}/wallet")
