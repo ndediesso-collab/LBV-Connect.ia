@@ -358,7 +358,36 @@ begin
 end;
 $backfill$;
 
--- A minimum price is enforced at paid-order finalization only for marketplace events.
+-- Prevent creating or editing a paid marketplace ticket below the 250 XAF
+-- per-ticket commission. Free tickets (0 XAF) remain allowed. Classic Oria
+-- ticket categories are intentionally outside this constraint.
+create or replace function public.oria_commerce_ticketing_marketplace_ticket_price_guard_v1()
+returns trigger
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+begin
+    if new.unit_price > 0 and new.unit_price < 250
+       and exists (
+           select 1 from public.oria_commerce_ticketing_marketplace_events m
+            where m.event_id=new.event_id and m.business_id=new.business_id
+       ) then
+        raise exception 'A paid marketplace ticket must cost at least 250 XAF' using errcode='22023';
+    end if;
+    return new;
+end;
+$function$;
+
+drop trigger if exists oria_commerce_ticketing_marketplace_ticket_price_guard
+    on public.oria_commerce_ticket_types;
+create trigger oria_commerce_ticketing_marketplace_ticket_price_guard
+before insert or update of unit_price on public.oria_commerce_ticket_types
+for each row
+execute function public.oria_commerce_ticketing_marketplace_ticket_price_guard_v1();
+
+revoke all on function public.oria_commerce_ticketing_marketplace_ticket_price_guard_v1() from public,anon,authenticated;
+
 
 create or replace function public.oria_commerce_ticketing_wallet_get_v1(
     p_user_id uuid, p_business_id uuid
