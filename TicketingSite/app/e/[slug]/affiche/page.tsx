@@ -15,7 +15,10 @@ export default function EventPosterPage() {
   const [loading, setLoading] = useState(true);
   const [rendering, setRendering] = useState(false);
   const [error, setError] = useState("");
-  const publicUrl = useMemo(() => typeof window === "undefined" ? "" : window.location.origin + "/e/" + slug, [slug]);
+  const [siteOrigin, setSiteOrigin] = useState("");
+  const publicUrl = siteOrigin ? siteOrigin + "/e/" + slug : "";
+
+  useEffect(() => { setSiteOrigin(window.location.origin); }, []);
 
   useEffect(() => {
     let active = true;
