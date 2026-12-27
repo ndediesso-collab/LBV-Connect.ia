@@ -57,6 +57,8 @@ Le nouveau domaine et le nom de marque restent des valeurs à remplacer avant la
 - `GET/POST /commerce/events/{event_id}/ticket-types` : catégories.
 - `GET /commerce/events/{event_id}/orders` et `POST .../validate-payment` : suivi et validation.
 - `POST /commerce/events/{event_id}/check-in` : contrôle d'accès QR.
+- `GET /commerce/events/{event_id}/analytics` : vues uniques, débuts de commande, achats et contrôles QR.
+- `POST /public/commerce/events/{slug}/track-view` : comptage public des visites, dédupliqué côté serveur.
 
 ## Paiement et commission
 
@@ -80,7 +82,14 @@ Le frontend et l'identité de la billetterie sont indépendants. Le backend Fast
 
 Après C20, exécuter une seule fois `Backend/oria_commerce_ticketing_wallet_c21.sql` sur le projet Supabase partagé. Cette migration crée le journal, les ventilations de commandes, les demandes de reversement et les RPC privées du portefeuille. Elle reprend aussi une fois les anciennes commandes déjà payées ou remboursées.
 
-La CI applique C20 puis C21 sur PostgreSQL jetable et vérifie la création atomique des événements marketplace, la commission, l'idempotence, les remboursements, les transitions de reversement et les totaux de la console admin. La migration n'est pas appliquée automatiquement en production.
+La CI applique C20, C21 puis C22 sur PostgreSQL jetable et vérifie la création atomique des événements marketplace, la commission, l'idempotence, les remboursements, les transitions de reversement, les totaux de la console admin et les compteurs de visites/commandes/QR. Les migrations ne sont pas appliquées automatiquement en production.
 
 
 Configuration serveur supplémentaire : `TICKETING_PAYMENT_ADAPTER=manual` pour le mode actuel ; `TICKETING_PLATFORM_ADMIN_USER_IDS` contient les UUID Supabase des administrateurs autorisés, séparés par des virgules. Ces variables ne doivent pas être préfixées par `NEXT_PUBLIC_`.
+
+
+## Statistiques événementielles — C22
+
+La page de gestion d'un événement affiche les vues uniques, débuts de commande, commandes payées, billets payés, entrées contrôlées et taux de conversion. Un identifiant aléatoire local est envoyé au backend, où il est haché avant stockage. La visite est comptée une fois par navigateur et par jour UTC ; aucune adresse IP n'est enregistrée par cette mesure. Les réservations, paiements confirmés et check-ins sont inscrits par des triggers idempotents, uniquement pour les événements inscrits dans le périmètre marketplace.
+
+Après C21, exécuter une fois `Backend/oria_commerce_ticketing_analytics_c22.sql` sur la base partagée. Le smoke test `Backend/tests/sql/oria_commerce_ticketing_analytics_c22_smoke_test.sql` est exécuté par la CI sur PostgreSQL isolé. Ne pas appliquer en production avant revue et fenêtre de migration planifiée.
