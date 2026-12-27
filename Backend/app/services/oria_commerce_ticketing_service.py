@@ -10,7 +10,7 @@ import json
 import re
 import secrets
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Mapping
 from urllib.parse import quote
 from uuid import UUID
@@ -238,6 +238,39 @@ class OriaCommerceTicketingService:
             path = None
         event["banner_url"] = self._with_banner_url({"banner_storage_path": path}).get("banner_url")
         return event
+
+    def list_public_events(self, limit: int = 12) -> list[dict[str, Any]]:
+        """Return a small, explicitly public catalogue of upcoming published events."""
+        safe_limit = max(1, min(int(limit), 48))
+        try:
+            response = (
+                self.client.table("oria_commerce_events")
+                .select(
+                    "id,slug,title,description,venue,starts_at,ends_at,timezone,currency,banner_storage_path"
+                )
+                .eq("status", "published")
+                .gte("starts_at", datetime.now(timezone.utc).isoformat())
+                .order("starts_at")
+                .limit(safe_limit)
+                .execute()
+            )
+            rows = getattr(response, "data", None) or []
+        except Exception as exc:
+            raise CommerceError(503, "Le catalogue des événements est temporairement indisponible.") from exc
+
+        if not isinstance(rows, list):
+            raise CommerceError(503, "Réponse de catalogue de billetterie invalide.")
+
+        events: list[dict[str, Any]] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            event = dict(row)
+            self._with_banner_url(event)
+            # Never expose the internal Supabase Storage object path.
+            event.pop("banner_storage_path", None)
+            events.append(event)
+        return events
 
     def create_public_order(self, slug: str, fields: Mapping[str, Any]) -> dict[str, Any]:
         method = fields.get("payment_method")
