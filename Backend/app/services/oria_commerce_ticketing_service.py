@@ -228,8 +228,7 @@ class OriaCommerceTicketingService:
         if not re.fullmatch(r"[a-z0-9]+([a-z0-9-]{1,98}[a-z0-9])?", slug or ""):
             raise CommerceError(404, "Événement introuvable.")
         event = self._object("oria_commerce_ticketing_marketplace_public_event_get_v1", {"p_slug": slug})
-        # The public RPC returns checkout fields only. Resolve the banner path separately
-        # and keep classic Oria events outside this standalone marketplace endpoint.
+        # The public RPC returns checkout fields only. Resolve the banner path separately.
         try:
             response = (
                 self.client.table("oria_commerce_events")
@@ -254,14 +253,12 @@ class OriaCommerceTicketingService:
         })
         if not isinstance(rows, list):
             raise CommerceError(503, "Réponse de catalogue de billetterie invalide.")
-
         events: list[dict[str, Any]] = []
         for row in rows:
             if not isinstance(row, dict):
                 continue
             event = dict(row)
             self._with_banner_url(event)
-            # Never expose the internal Supabase Storage object path.
             event.pop("banner_storage_path", None)
             events.append(event)
         return events
@@ -302,7 +299,7 @@ class OriaCommerceTicketingService:
         return {
             "order": order,
             "access_token": raw_token,
-            "payment": {**payment_preview, **adapter.prepare_checkout(order)},
+            "payment": payment_preview,
         }
 
     def submit_public_payment(
