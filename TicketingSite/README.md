@@ -60,7 +60,7 @@ Le nouveau domaine et le nom de marque restent des valeurs à remplacer avant la
 
 ## Paiement et commission
 
-Le parcours de paiement eBilling n'est pas encore connecté. Le parcours manuel existant est conservé temporairement pour les tests et la compatibilité avec Oria Commerce. La future intégration PAYIN/USSD Push sera réalisée exclusivement côté backend : création de facture, callback signé et vérifié, puis émission automatique des billets après confirmation définitive.
+Le backend utilise une frontière d'adaptateur (`Backend/app/services/oria_commerce_ticketing_payments.py`). `TICKETING_PAYMENT_ADAPTER=manual` (valeur par défaut) conserve les instructions de transfert Airtel/Moov existantes et n'émet jamais de billet à la déclaration du payeur. Toute valeur `ebilling`/`ebilling_payin` est refusée tant que le connecteur n'est pas prêt, avant même de créer une réservation. La future intégration PAYIN/USSD Push sera réalisée exclusivement côté backend : création de facture, callback signé et vérifié, enquête de statut des cas ambigus, puis émission automatique des billets après confirmation définitive.
 
 Règle commerciale validée : seuls les événements explicitement marqués comme événements du nouveau site de billetterie sont concernés. Les événements Oria classiques, qui partagent le même moteur, restent hors de cette commission. Pour chaque billet payé sur le marketplace, la plateforme prélève 250 XAF, déduits du montant de la vente ; le solde net est attribué à l'organisateur. Les billets gratuits n'entraînent pas de commission. Le journal C21 enregistre chaque commande une seule fois et inverse la ventilation en cas de remboursement. Les frais eBilling sont suivis dans un champ séparé, sans être confondus avec la commission.
 
@@ -81,3 +81,6 @@ Le frontend et l'identité de la billetterie sont indépendants. Le backend Fast
 Après C20, exécuter une seule fois `Backend/oria_commerce_ticketing_wallet_c21.sql` sur le projet Supabase partagé. Cette migration crée le journal, les ventilations de commandes, les demandes de reversement et les RPC privées du portefeuille. Elle reprend aussi une fois les anciennes commandes déjà payées ou remboursées.
 
 La CI applique C20 puis C21 sur PostgreSQL jetable et vérifie la création atomique des événements marketplace, la commission, l'idempotence, les remboursements, les transitions de reversement et les totaux de la console admin. La migration n'est pas appliquée automatiquement en production.
+
+
+Configuration serveur supplémentaire : `TICKETING_PAYMENT_ADAPTER=manual` pour le mode actuel ; `TICKETING_PLATFORM_ADMIN_USER_IDS` contient les UUID Supabase des administrateurs autorisés, séparés par des virgules. Ces variables ne doivent pas être préfixées par `NEXT_PUBLIC_`.
