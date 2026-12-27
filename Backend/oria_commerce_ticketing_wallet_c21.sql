@@ -84,6 +84,18 @@ create table if not exists public.oria_commerce_ticketing_ledger_entries (
     )
 );
 
+-- Keep the migration rerunnable after a preview installation that may
+-- already have the original entry-type CHECK constraint.
+alter table public.oria_commerce_ticketing_ledger_entries
+    drop constraint if exists oria_commerce_ticketing_ledger_entries_entry_type_check;
+alter table public.oria_commerce_ticketing_ledger_entries
+    add constraint oria_commerce_ticketing_ledger_entries_entry_type_check
+    check (entry_type in (
+        'sale_organizer_credit','sale_platform_commission','sale_clearing',
+        'refund_organizer_debit','refund_platform_commission','refund_clearing',
+        'payout_reserved','payout_released','payout_clearing'
+    ));
+
 create index if not exists oria_commerce_ticketing_ledger_wallet_idx
     on public.oria_commerce_ticketing_ledger_entries (business_id, currency, created_at desc)
     where account_type = 'organizer';
