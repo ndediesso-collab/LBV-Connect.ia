@@ -117,7 +117,7 @@ class OriaCommerceTicketingService:
         title = str(fields.get("title", "")).strip()
         if not title:
             raise CommerceError(422, "Le nom de l'événement est obligatoire.")
-        event = self._object("oria_commerce_event_create_v1", {
+        params = {
             "p_user_id": _uuid(user_id, "utilisateur"),
             "p_business_id": _uuid(business_id, "entreprise"),
             "p_slug": _slug(title),
@@ -131,13 +131,13 @@ class OriaCommerceTicketingService:
             "p_airtel_money_number": fields.get("airtel_money_number") or None,
             "p_moov_money_number": fields.get("moov_money_number") or None,
             "p_payment_instructions": fields.get("payment_instructions") or None,
-        })
-        if fields.get("marketplace_mode") is True:
-            self._object("oria_commerce_ticketing_marketplace_event_mark_v1", {
-                "p_user_id": _uuid(user_id, "utilisateur"),
-                "p_event_id": _uuid(event.get("id"), "événement"),
-            })
-        return event
+        }
+        rpc_name = (
+            "oria_commerce_ticketing_marketplace_event_create_v1"
+            if fields.get("marketplace_mode") is True
+            else "oria_commerce_event_create_v1"
+        )
+        return self._object(rpc_name, params)
 
     def get_event(self, user_id: str, event_id: str) -> dict[str, Any]:
         event = self._object("oria_commerce_event_get_v1", {
