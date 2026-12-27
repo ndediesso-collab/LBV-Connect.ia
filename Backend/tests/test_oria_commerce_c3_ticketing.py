@@ -158,10 +158,9 @@ class TicketingServiceTests(unittest.TestCase):
         self.assertTrue(params["p_slug"].startswith("after-school-party-"))
         self.assertEqual(result["id"], EVENT_ID)
 
-    def test_standalone_marketplace_event_is_explicitly_marked_after_creation(self):
-        self.client.responses["oria_commerce_event_create_v1"] = {"id": EVENT_ID, "title": "Marketplace event"}
-        self.client.responses["oria_commerce_ticketing_marketplace_event_mark_v1"] = {
-            "event_id": EVENT_ID, "marketplace_enabled": True,
+    def test_standalone_marketplace_event_uses_atomic_creation_rpc(self):
+        self.client.responses["oria_commerce_ticketing_marketplace_event_create_v1"] = {
+            "id": EVENT_ID, "title": "Marketplace event", "marketplace_enabled": True,
         }
         result = self.service.create_event(USER_ID, BUSINESS_ID, {
             "title": "Marketplace event",
@@ -170,12 +169,12 @@ class TicketingServiceTests(unittest.TestCase):
             "marketplace_mode": True,
         })
         self.assertEqual(result["id"], EVENT_ID)
-        self.assertEqual(
-            [call[0] for call in self.client.calls],
-            ["oria_commerce_event_create_v1", "oria_commerce_ticketing_marketplace_event_mark_v1"],
-        )
-        self.assertEqual(self.client.calls[-1][1]["p_user_id"], USER_ID)
-        self.assertEqual(self.client.calls[-1][1]["p_event_id"], EVENT_ID)
+        self.assertEqual(len(self.client.calls), 1)
+        name, params = self.client.calls[0]
+        self.assertEqual(name, "oria_commerce_ticketing_marketplace_event_create_v1")
+        self.assertEqual(params["p_user_id"], USER_ID)
+        self.assertEqual(params["p_business_id"], BUSINESS_ID)
+        self.assertEqual(params["p_title"], "Marketplace event")
 
     def test_update_event_calls_business_scoped_update_rpc(self):
         self.client.responses["oria_commerce_event_update_v1"] = {"id": EVENT_ID, "title": "New date"}
