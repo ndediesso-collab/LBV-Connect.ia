@@ -537,6 +537,48 @@ class OriaCommerceTicketingService:
             "p_reason": cleaned,
         })
 
+    def get_ticketing_wallet(self, user_id: str, business_id: str) -> dict[str, Any]:
+        return self._object("oria_commerce_ticketing_wallet_get_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_business_id": _uuid(business_id, "entreprise"),
+        })
+
+    def create_ticketing_payout_request(
+        self,
+        user_id: str,
+        business_id: str,
+        amount: int,
+        payout_operator: str,
+        payout_phone: str,
+    ) -> dict[str, Any]:
+        try:
+            requested_amount = int(amount)
+        except (TypeError, ValueError) as exc:
+            raise CommerceError(422, "Indique un montant de reversement valide.") from exc
+        if requested_amount <= 0 or requested_amount > 100_000_000_000:
+            raise CommerceError(422, "Le montant du reversement doit être supérieur à zéro.")
+        operator = str(payout_operator or "").strip()
+        if operator not in {"airtel_money", "moov_money"}:
+            raise CommerceError(422, "Choisis Airtel Money ou Moov Money pour le reversement.")
+        phone = str(payout_phone or "").strip()
+        if not re.fullmatch(r"\\+[1-9][0-9]{7,14}", phone):
+            raise CommerceError(422, "Saisis un numéro Mobile Money au format international (+241…).")
+        return self._object("oria_commerce_ticketing_payout_request_create_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_business_id": _uuid(business_id, "entreprise"),
+            "p_amount": requested_amount,
+            "p_payout_operator": operator,
+            "p_payout_phone": phone,
+        })
+
+    def cancel_ticketing_payout_request(
+        self, user_id: str, payout_request_id: str,
+    ) -> dict[str, Any]:
+        return self._object("oria_commerce_ticketing_payout_cancel_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_payout_request_id": _uuid(payout_request_id, "demande de reversement"),
+        })
+
     def checkin(self, user_id: str, event_id: str, qr_token: str) -> dict[str, Any]:
         try:
             token = str(UUID(qr_token))
