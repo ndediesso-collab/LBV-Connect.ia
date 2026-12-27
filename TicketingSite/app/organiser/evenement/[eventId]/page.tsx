@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, Check, Copy, ExternalLink, LoaderCircle, Plus, QrCode, Ticket, Wallet } from "lucide-react";
+import { ArrowLeft, Check, Copy, ExternalLink, LoaderCircle, Plus, QrCode, Ticket, Wallet, Pencil, Save, X } from "lucide-react";
 import { organiserApi } from "@/lib/organiser-api";
 import { createClient } from "@/lib/supabase";
 
@@ -15,6 +15,12 @@ type EventRecord = {
   description: string | null;
   venue: string;
   starts_at: string;
+  ends_at?: string | null;
+  sales_open_at?: string | null;
+  sales_close_at?: string | null;
+  airtel_money_number?: string | null;
+  moov_money_number?: string | null;
+  payment_instructions?: string | null;
   status: "draft" | "published" | "cancelled" | "completed";
   currency?: string;
 };
@@ -82,7 +88,16 @@ export default function OrganiserEventManagePage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [copied, setCopied] = useState(false);
-  const [form, setForm] = useState({ name: "", description: "", unit_price: "5000", quantity_total: "100" });
+  const [showEventEditor, setShowEventEditor] = useState(false);
+  const [editingTypeId, setEditingTypeId] = useState("");
+  const [eventForm, setEventForm] = useState({
+    title: "", description: "", venue: "", starts_at: "", ends_at: "",
+    sales_open_at: "", sales_close_at: "", airtel_money_number: "",
+    moov_money_number: "", payment_instructions: ""
+  });
+  const [form, setForm] = useState({
+    name: "", description: "", unit_price: "5000", quantity_total: "100", is_active: true
+  });
   const [paymentReference, setPaymentReference] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
@@ -93,6 +108,24 @@ export default function OrganiserEventManagePage() {
       organiserApi<{ analytics: EventAnalytics }>("/commerce/events/" + eventId + "/analytics").catch(() => null)
     ]);
     setEvent(eventPayload.event);
+    const localInput = (value?: string | null) => {
+      if (!value) return "";
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return "";
+      return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    };
+    setEventForm({
+      title: eventPayload.event.title || "",
+      description: eventPayload.event.description || "",
+      venue: eventPayload.event.venue || "",
+      starts_at: localInput(eventPayload.event.starts_at),
+      ends_at: localInput(eventPayload.event.ends_at),
+      sales_open_at: localInput(eventPayload.event.sales_open_at),
+      sales_close_at: localInput(eventPayload.event.sales_close_at),
+      airtel_money_number: eventPayload.event.airtel_money_number || "",
+      moov_money_number: eventPayload.event.moov_money_number || "",
+      payment_instructions: eventPayload.event.payment_instructions || ""
+    });
     setTypes(typePayload.ticket_types || []);
     setOrders(orderPayload.orders || []);
     setAnalytics(analyticsPayload?.analytics || null);
@@ -124,20 +157,67 @@ export default function OrganiserEventManagePage() {
     setError("");
     setNotice("");
     try {
-      await organiserApi("/commerce/events/" + eventId + "/ticket-types", {
-        method: "POST",
+      if (editingTypeId) {
+        await organiserApi("/commerce/events/" + eventId + "/ticket-types/" + editingTypeId, {
+          method: "PATCH",
+          body: JSON.stringify({
+            name: form.name.trim(),
+            description: form.description.trim() || null,
+            unit_price: Number(form.unit_price),
+            quantity_total: Number(form.quantity_total),
+            is_active: form.is_active
+          })
+        });
+        setNotice("Catégorie de billets modifiée.");
+      } else {
+        await organiserApi("/commerce/events/" + eventId + "/ticket-types", {
+          method: "POST",
+          body: JSON.stringify({
+            name: form.name.trim(),
+            description: form.description.trim() || null,
+            unit_price: Number(form.unit_price),
+            quantity_total: Number(form.quantity_total)
+          })
+        });
+        setNotice("Catégorie de billets ajoutée.");
+      }
+      setEditingTypeId("");
+      setForm({ name: "", description: "", unit_price: "5000", quantity_total: "100", is_active: true });
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible d'enregistrer cette catégorie.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function updateEvent(formEvent: FormEvent<HTMLFormElement>) {
+    formEvent.preventDefault();
+    setSaving(true);
+    setError("");
+    setNotice("");
+    const toIso = (value: string) => value ? new Date(value).toISOString() : null;
+    try {
+      await organiserApi("/commerce/events/" + eventId, {
+        method: "PATCH",
         body: JSON.stringify({
-          name: form.name.trim(),
-          description: form.description.trim() || null,
-          unit_price: Number(form.unit_price),
-          quantity_total: Number(form.quantity_total)
+          title: eventForm.title.trim(),
+          description: eventForm.description.trim() || null,
+          venue: eventForm.venue.trim(),
+          starts_at: toIso(eventForm.starts_at),
+          ends_at: toIso(eventForm.ends_at),
+          sales_open_at: toIso(eventForm.sales_open_at),
+          sales_close_at: toIso(eventForm.sales_close_at),
+          airtel_money_number: eventForm.airtel_money_number.trim() || null,
+          moov_money_number: eventForm.moov_money_number.trim() || null,
+          payment_instructions: eventForm.payment_instructions.trim() || null
         })
       });
-      setForm({ name: "", description: "", unit_price: "5000", quantity_total: "100" });
+      setShowEventEditor(false);
       await load();
-      setNotice("Catégorie de billets ajoutée.");
+      setNotice("Les informations de l'événement ont été mises à jour.");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Impossible d'ajouter cette catégorie.");
+      setError(err instanceof Error ? err.message : "Impossible de modifier l'événement.");
     } finally {
       setSaving(false);
     }
@@ -224,6 +304,31 @@ export default function OrganiserEventManagePage() {
           <div className="share-actions"><button type="button" className="button button-light" onClick={copyPublicLink}>{copied ? <Check size={16} /> : <Copy size={16} />} {copied ? "Copié" : "Copier le lien"}</button><a href={"/e/" + event.slug + "/affiche"} target="_blank" rel="noreferrer" className="button button-light"><Ticket size={16} /> Créer mon affiche QR</a><a href={"/e/" + event.slug} target="_blank" rel="noreferrer" className="button button-dark"><ExternalLink size={16} /> Voir la page</a></div>
         </section>
 
+        <div className="event-edit-actions">
+          <button type="button" className="button button-light" onClick={() => setShowEventEditor((value) => !value)}>
+            {showEventEditor ? <X size={16} /> : <Pencil size={16} />}
+            {showEventEditor ? "Fermer la modification" : "Modifier l'événement"}
+          </button>
+        </div>
+        {showEventEditor && (
+          <section className="portal-panel event-editor-panel">
+            <div className="panel-heading"><div><p className="eyebrow">Édition</p><h2>Modifier les informations.</h2></div></div>
+            <form className="portal-form-grid" onSubmit={updateEvent}>
+              <label className="wide">Nom de l'événement<input required maxLength={180} value={eventForm.title} onChange={(e) => setEventForm((old) => ({ ...old, title: e.target.value }))} /></label>
+              <label className="wide">Description<textarea rows={3} maxLength={5000} value={eventForm.description} onChange={(e) => setEventForm((old) => ({ ...old, description: e.target.value }))} /></label>
+              <label className="wide">Lieu<input required maxLength={220} value={eventForm.venue} onChange={(e) => setEventForm((old) => ({ ...old, venue: e.target.value }))} /></label>
+              <label>Date et heure<input type="datetime-local" required value={eventForm.starts_at} onChange={(e) => setEventForm((old) => ({ ...old, starts_at: e.target.value }))} /></label>
+              <label>Fin (facultatif)<input type="datetime-local" value={eventForm.ends_at} onChange={(e) => setEventForm((old) => ({ ...old, ends_at: e.target.value }))} /></label>
+              <label>Ouverture des ventes<input type="datetime-local" value={eventForm.sales_open_at} onChange={(e) => setEventForm((old) => ({ ...old, sales_open_at: e.target.value }))} /></label>
+              <label>Clôture des ventes<input type="datetime-local" value={eventForm.sales_close_at} onChange={(e) => setEventForm((old) => ({ ...old, sales_close_at: e.target.value }))} /></label>
+              <label>Numéro Airtel Money<input maxLength={24} value={eventForm.airtel_money_number} onChange={(e) => setEventForm((old) => ({ ...old, airtel_money_number: e.target.value }))} placeholder="+241…" /></label>
+              <label>Numéro Moov Money<input maxLength={24} value={eventForm.moov_money_number} onChange={(e) => setEventForm((old) => ({ ...old, moov_money_number: e.target.value }))} placeholder="+241…" /></label>
+              <label className="wide">Consignes de paiement<textarea rows={2} maxLength={2000} value={eventForm.payment_instructions} onChange={(e) => setEventForm((old) => ({ ...old, payment_instructions: e.target.value }))} /></label>
+              <div className="wide editor-actions"><button type="button" className="button button-light" onClick={() => setShowEventEditor(false)}>Annuler</button><button type="submit" className="button button-dark" disabled={saving || !eventForm.title.trim() || !eventForm.venue.trim() || !eventForm.starts_at}>{saving ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />} Enregistrer</button></div>
+            </form>
+          </section>
+        )}
+
         <div className="portal-stats">
           <div><span>Catégories de billets</span><strong>{types.length}</strong></div>
           <div><span>Capacité totale</span><strong>{totalTickets}</strong></div>
@@ -256,15 +361,15 @@ export default function OrganiserEventManagePage() {
             <div className="panel-heading"><div><p className="eyebrow">Configuration</p><h2>Vos catégories de billets</h2></div></div>
             {types.length === 0 ? <p className="muted-copy">Ajoutez au moins une catégorie pour pouvoir publier la vente.</p> : (
               <div className="ticket-type-list">
-                {types.map((item) => <div className="ticket-type-row" key={item.id}><span className="portal-event-icon"><Ticket size={17} /></span><span><strong>{item.name}</strong><small>{item.sold} vendu(s) / {item.quantity_total} au total</small></span><b>{money(item.unit_price, currency)}</b></div>)}
+                {types.map((item) => <div className="ticket-type-row" key={item.id}><span className="portal-event-icon"><Ticket size={17} /></span><span className="ticket-type-copy"><strong>{item.name}</strong><small>{item.sold} vendu(s) / {item.quantity_total} au total · {item.is_active ? "Actif" : "Désactivé"}</small></span><b>{money(item.unit_price, currency)}</b><button type="button" className="icon-button" aria-label={"Modifier " + item.name} onClick={() => { setEditingTypeId(item.id); setForm({ name: item.name, description: item.description || "", unit_price: String(item.unit_price), quantity_total: String(item.quantity_total), is_active: item.is_active }); }}><Pencil size={15} /></button></div>)}
               </div>
             )}
             <form className="type-form" onSubmit={createType}>
-              <h3>Ajouter une catégorie</h3>
+              <h3>{editingTypeId ? "Modifier la catégorie" : "Ajouter une catégorie"}</h3>
               <label>Nom du billet<input required maxLength={100} value={form.name} onChange={(e) => setForm((old) => ({ ...old, name: e.target.value }))} placeholder="Standard, VIP, VVIP…" /></label>
               <label>Description (facultative)<textarea rows={2} maxLength={2000} value={form.description} onChange={(e) => setForm((old) => ({ ...old, description: e.target.value }))} /></label>
               <div className="portal-form-grid"><label>Prix (FCFA)<input required min="0" max="100000000" type="number" value={form.unit_price} onChange={(e) => setForm((old) => ({ ...old, unit_price: e.target.value }))} /></label><label>Quantité<input required min="1" max="1000000" type="number" value={form.quantity_total} onChange={(e) => setForm((old) => ({ ...old, quantity_total: e.target.value }))} /></label></div>
-              <button className="button button-dark full-button" type="submit" disabled={saving || !form.name.trim()}>{saving ? <LoaderCircle className="spin" size={16} /> : <Plus size={16} />} Ajouter le billet</button>
+              {editingTypeId && <label className="toggle-row"><input type="checkbox" checked={form.is_active} onChange={(e) => setForm((old) => ({ ...old, is_active: e.target.checked }))} /> Catégorie disponible à la vente</label>}<div className="editor-actions">{editingTypeId && <button type="button" className="button button-light" onClick={() => { setEditingTypeId(""); setForm({ name: "", description: "", unit_price: "5000", quantity_total: "100", is_active: true }); }}>Annuler</button>}<button className="button button-dark" type="submit" disabled={saving || !form.name.trim()}>{saving ? <LoaderCircle className="spin" size={16} /> : editingTypeId ? <Save size={16} /> : <Plus size={16} />} {editingTypeId ? "Enregistrer" : "Ajouter le billet"}</button></div>
             </form>
             {event.status === "draft" && <button className="button button-dark full-button publish-button" type="button" disabled={saving || types.length === 0} onClick={publishEvent}>{saving ? <LoaderCircle className="spin" size={16} /> : <Check size={16} />} Publier l'événement</button>}
           </section>
