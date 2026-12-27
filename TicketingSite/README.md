@@ -13,6 +13,8 @@ Créer `TicketingSite/.env.local` avec :
 
     NEXT_PUBLIC_API_URL=https://lbv-connect-api.onrender.com
     NEXT_PUBLIC_SITE_URL=http://localhost:3000
+    NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your-supabase-publishable-key
 
 Puis lancer :
 
@@ -28,6 +30,7 @@ Variables d'environnement du frontend :
 
 - `NEXT_PUBLIC_API_URL` : URL publique du backend FastAPI.
 - `NEXT_PUBLIC_SITE_URL` : URL publique du nouveau site.
+- `NEXT_PUBLIC_SUPABASE_URL` et `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` : projet Supabase partagé utilisé pour l'authentification des organisateurs.
 
 Pour autoriser le nouveau domaine à appeler l'API, définir côté backend Render la variable `TICKETING_SITE_ORIGINS` avec la ou les origines exactes, séparées par des virgules (par exemple `https://billetterie.ton-domaine.ga`). Ne pas mettre de chemin après le nom de domaine. Le backend doit être redéployé avec cette variable.
 
