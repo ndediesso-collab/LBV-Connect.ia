@@ -27,6 +27,7 @@ export default function EventPosterPage() {
   const [siteOrigin, setSiteOrigin] = useState("");
   const [preset, setPreset] = useState<PosterPreset>("story");
   const [qrDataUrl, setQrDataUrl] = useState("");
+  const [qrSvg, setQrSvg] = useState("");
   const publicUrl = siteOrigin ? siteOrigin + "/e/" + slug : "";
   const dimensions = PRESETS[preset];
 
@@ -145,7 +146,11 @@ export default function EventPosterPage() {
         });
         if (!active) return;
 
-        const qrSize = Math.min(width * 0.48, height * 0.32);
+        const qrSvgContent = await QRCode.toString(publicUrl, { type: "svg", errorCorrectionLevel: "H", margin: 2, color: { dark: "#111111", light: "#ffffff" } });
+        if (!active) return;
+        setQrSvg(qrSvgContent);
+
+        const qrSize = Math.min(width * 0.42, height * 0.29);
         const padding = qrSize * 0.105;
         const cardWidth = qrSize + padding * 2;
         const cardHeight = qrSize + padding * 2 + bodySize * 2.25;
@@ -192,6 +197,17 @@ export default function EventPosterPage() {
     anchor.click();
   }
 
+  function downloadQrSvg() {
+    if (!qrSvg) return;
+    const blob = new Blob([qrSvg], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.download = (event?.slug || "evenement") + "-qr-code.svg";
+    anchor.href = url;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  }
+
   if (loading) return <main className="portal-loading"><LoaderCircle className="spin" size={24} /> Préparation de votre affiche…</main>;
   if (!event) return <main className="portal-loading"><p>{error || "Événement introuvable."}</p><Link href="/" className="text-link"><ArrowLeft size={16} /> Retour</Link></main>;
 
@@ -222,6 +238,7 @@ export default function EventPosterPage() {
           <div className="share-actions poster-controls">
             <button type="button" className="button button-dark" onClick={downloadPoster} disabled={rendering}><Download size={16} /> Télécharger l'affiche PNG</button>
             <button type="button" className="button button-light" onClick={downloadQr} disabled={rendering || !qrDataUrl}><QrCode size={16} /> Télécharger le QR seul</button>
+            <button type="button" className="button button-light" onClick={downloadQrSvg} disabled={rendering || !qrSvg}><QrCode size={16} /> QR vectoriel SVG</button>
             <button type="button" className="button button-light" onClick={() => window.print()} disabled={rendering}><Printer size={16} /> Imprimer</button>
           </div>
           <p className="muted-copy poster-controls">Affiche haute résolution avec QR code à contraste élevé. Pour une impression A4/A3, choisissez le format correspondant avant de lancer l'impression.</p>
