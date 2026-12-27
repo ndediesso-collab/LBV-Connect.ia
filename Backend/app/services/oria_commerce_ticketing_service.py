@@ -550,6 +550,24 @@ class OriaCommerceTicketingService:
             "p_reason": cleaned,
         })
 
+    def track_public_event_view(self, slug: str, visitor_token: str) -> dict[str, Any]:
+        normalized_slug = str(slug or "").strip().lower()
+        token = str(visitor_token or "").strip()
+        if not re.fullmatch(r"[a-z0-9]+([a-z0-9-]{1,98}[a-z0-9])?", normalized_slug):
+            raise CommerceError(404, "Événement introuvable.")
+        if not 32 <= len(token) <= 256:
+            raise CommerceError(422, "Identifiant de visite invalide.")
+        return self._object("oria_commerce_ticketing_public_track_view_v1", {
+            "p_slug": normalized_slug,
+            "p_visitor_token_sha256": _hash_token(token),
+        })
+
+    def get_event_analytics(self, user_id: str, event_id: str) -> dict[str, Any]:
+        return self._object("oria_commerce_ticketing_event_analytics_get_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_event_id": _uuid(event_id, "événement"),
+        })
+
     def get_ticketing_admin_overview(self) -> dict[str, Any]:
         return self._object("oria_commerce_ticketing_admin_overview_v1", {})
 
