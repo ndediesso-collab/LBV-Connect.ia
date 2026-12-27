@@ -225,11 +225,11 @@ class OriaCommerceTicketingService:
         })
 
     def get_public_event(self, slug: str) -> dict[str, Any]:
-        if not re.fullmatch(r"[a-z0-9-]{3,100}", slug or ""):
+        if not re.fullmatch(r"[a-z0-9]+([a-z0-9-]{1,98}[a-z0-9])?", slug or ""):
             raise CommerceError(404, "Événement introuvable.")
-        event = self._object("oria_commerce_event_public_get_v1", {"p_slug": slug})
-        # The public event RPC deliberately returns only checkout fields. Resolve the
-        # banner path separately so storage keys never become part of the public API.
+        event = self._object("oria_commerce_ticketing_marketplace_public_event_get_v1", {"p_slug": slug})
+        # The public RPC returns checkout fields only. Resolve the banner path separately
+        # and keep classic Oria events outside this standalone marketplace endpoint.
         try:
             response = (
                 self.client.table("oria_commerce_events")
@@ -247,24 +247,11 @@ class OriaCommerceTicketingService:
         return event
 
     def list_public_events(self, limit: int = 12) -> list[dict[str, Any]]:
-        """Return a small, explicitly public catalogue of upcoming published events."""
+        """Return only upcoming events explicitly registered in the standalone marketplace."""
         safe_limit = max(1, min(int(limit), 48))
-        try:
-            response = (
-                self.client.table("oria_commerce_events")
-                .select(
-                    "id,slug,title,description,venue,starts_at,ends_at,timezone,currency,banner_storage_path"
-                )
-                .eq("status", "published")
-                .gte("starts_at", datetime.now(timezone.utc).isoformat())
-                .order("starts_at")
-                .limit(safe_limit)
-                .execute()
-            )
-            rows = getattr(response, "data", None) or []
-        except Exception as exc:
-            raise CommerceError(503, "Le catalogue des événements est temporairement indisponible.") from exc
-
+        rows = self._list("oria_commerce_ticketing_marketplace_public_events_list_v1", {
+            "p_limit": safe_limit,
+        })
         if not isinstance(rows, list):
             raise CommerceError(503, "Réponse de catalogue de billetterie invalide.")
 
@@ -281,9 +268,18 @@ class OriaCommerceTicketingService:
 
     def create_public_order(self, slug: str, fields: Mapping[str, Any]) -> dict[str, Any]:
         adapter = get_ticketing_payment_adapter()
+        # Load and validate the published marketplace event and manual payment
+        # destination before reserving stock. Missing instructions must not strand a checkout.
         method = fields.get("payment_method")
         if method not in ONLINE_PAYMENT_METHODS:
             raise CommerceError(422, "Choisis Airtel Money ou Moov Money.")
+        event = self.get_public_event(slug)
+        payment_preview = adapter.prepare_checkout({
+            "payment_method": method,
+            "airtel_money_number": event.get("airtel_money_number"),
+            "moov_money_number": event.get("moov_money_number"),
+            "payment_instructions": event.get("payment_instructions"),
+        })
         raw_token, token_hash = _token()
         payer_name = str(fields.get("payer_name") or "").strip()
         payer_phone = str(fields.get("payer_phone") or "").strip()
@@ -306,7 +302,7 @@ class OriaCommerceTicketingService:
         return {
             "order": order,
             "access_token": raw_token,
-            "payment": adapter.prepare_checkout(order),
+            "payment": {**payment_preview, **adapter.prepare_checkout(order)},
         }
 
     def submit_public_payment(
