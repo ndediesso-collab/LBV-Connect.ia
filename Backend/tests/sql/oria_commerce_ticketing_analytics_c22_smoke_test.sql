@@ -22,6 +22,7 @@ declare
     v_already_used jsonb;
     v_stats jsonb;
     v_marketplace_analytics_count bigint;
+    v_public_events jsonb;
     v_legacy_analytics_count bigint;
 begin
     insert into auth.users (id,email,email_confirmed_at,phone,phone_confirmed_at)
@@ -48,6 +49,19 @@ begin
 
     select public.oria_commerce_event_set_status_v1(v_owner,v_event_id,'published')
       into v_event;
+
+    select public.oria_commerce_ticketing_marketplace_public_event_get_v1(
+        'c22-analytics-smoke'
+    ) into v_view_1;
+    if v_view_1->>'id' <> v_event_id::text then
+        raise exception 'Marketplace public event detail RPC returned the wrong event';
+    end if;
+    select public.oria_commerce_ticketing_marketplace_public_events_list_v1(12)
+      into v_public_events;
+    if jsonb_array_length(v_public_events) <> 1
+       or v_public_events->0->>'id' <> v_event_id::text then
+        raise exception 'Marketplace public catalogue must only return registered marketplace events';
+    end if;
 
     select public.oria_commerce_ticketing_public_track_view_v1(
         'c22-analytics-smoke',repeat('a',64)
@@ -116,6 +130,17 @@ begin
     select public.oria_commerce_ticketing_public_track_view_v1(
         'c22-legacy-smoke',repeat('c',64)
     ) into v_view_1;
+    begin
+        perform public.oria_commerce_ticketing_marketplace_public_event_get_v1('c22-legacy-smoke');
+        raise exception using errcode='P0001', message='Classic Oria event was incorrectly public in marketplace';
+    exception when sqlstate 'P0002' then
+        null;
+    end;
+    select public.oria_commerce_ticketing_marketplace_public_events_list_v1(12)
+      into v_public_events;
+    if jsonb_array_length(v_public_events) <> 1 then
+        raise exception 'Classic Oria event appeared in the standalone marketplace catalogue';
+    end if;
     if v_view_1->>'tracked' <> 'false' then
         raise exception 'Classic Oria event must not be counted in marketplace analytics';
     end if;
