@@ -150,6 +150,13 @@ class RefundOrderBody(BaseModel):
     reason: str = Field(min_length=1, max_length=1000)
 
 
+class PayoutRequestBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    amount: int = Field(gt=0, le=100000000000)
+    payout_operator: Literal["airtel_money", "moov_money"]
+    payout_phone: str = Field(min_length=9, max_length=16, pattern=r"^\\+[1-9][0-9]{7,14}$")
+
+
 class CheckinBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     qr_token: UUID
@@ -183,6 +190,39 @@ class EventAssistantLinkBody(BaseModel):
 @router.get("/businesses/{business_id}/events")
 def list_events(business_id: UUID, user_id: str = Depends(authenticated_user)):
     return {"events": _run(ticketing_service.list_events, user_id, str(business_id))}
+
+
+@router.get("/businesses/{business_id}/wallet")
+def get_ticketing_wallet(
+    business_id: UUID,
+    user_id: str = Depends(authenticated_user),
+):
+    return {"wallet": _run(ticketing_service.get_ticketing_wallet, user_id, str(business_id))}
+
+
+@router.post("/businesses/{business_id}/payout-requests", status_code=201)
+def create_ticketing_payout_request(
+    business_id: UUID,
+    body: PayoutRequestBody,
+    user_id: str = Depends(authenticated_user),
+):
+    request = _run(
+        ticketing_service.create_ticketing_payout_request,
+        user_id, str(business_id), body.amount, body.payout_operator, body.payout_phone,
+    )
+    return {"payout_request": request}
+
+
+@router.post("/payout-requests/{payout_request_id}/cancel")
+def cancel_ticketing_payout_request(
+    payout_request_id: UUID,
+    user_id: str = Depends(authenticated_user),
+):
+    request = _run(
+        ticketing_service.cancel_ticketing_payout_request,
+        user_id, str(payout_request_id),
+    )
+    return {"payout_request": request}
 
 
 @router.post("/businesses/{business_id}/events", status_code=201)
