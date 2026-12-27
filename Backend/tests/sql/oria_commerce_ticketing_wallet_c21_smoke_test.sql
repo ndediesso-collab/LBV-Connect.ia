@@ -65,8 +65,7 @@ begin
         raise exception 'C21 test order was not validated and ticketed';
     end if;
 
-    select * into v_wallet
-      from (select public.oria_commerce_ticketing_wallet_get_v1(v_owner,v_business_id) as data) q;
+    select public.oria_commerce_ticketing_wallet_get_v1(v_owner,v_business_id) into v_wallet;
     if (v_wallet->>'gross_sales_total')::bigint <> 7000
        or (v_wallet->>'platform_commission_total')::bigint <> 500
        or (v_wallet->>'organizer_earnings_total')::bigint <> 6500
