@@ -42,6 +42,9 @@ begin
     ) into v_event;
     v_event_id := (v_event->>'id')::uuid;
 
+    select public.oria_commerce_ticketing_marketplace_event_mark_v1(v_owner,v_event_id)
+      into v_order;
+
     select public.oria_commerce_ticket_type_create_v1(
         v_owner,v_event_id,'Standard C21',null,3500,10
     ) into v_type;
@@ -71,6 +74,35 @@ begin
        or (v_wallet->>'organizer_earnings_total')::bigint <> 6500
        or (v_wallet->>'available_balance')::bigint <> 6500 then
         raise exception 'C21 split incorrect: gross 7000, commission 500, organizer net 6500';
+    end if;
+
+    -- A legacy Oria event using the same engine must not incur marketplace commission.
+    select public.oria_commerce_event_create_v1(
+        v_owner,v_business_id,'c21-legacy-smoke','Legacy Oria Test Event',
+        'Événement Oria classique','Libreville',
+        now()+interval '9 days',now()+interval '9 days 4 hours',
+        now()-interval '1 day',now()+interval '8 days',
+        '+24107000991','+24106000991','Test classique'
+    ) into v_event;
+    select public.oria_commerce_ticket_type_create_v1(
+        v_owner,(v_event->>'id')::uuid,'Legacy 100 XAF',null,100,10
+    ) into v_type;
+    select public.oria_commerce_event_set_status_v1(
+        v_owner,(v_event->>'id')::uuid,'published'
+    ) into v_event;
+    select public.oria_commerce_public_order_create_v2(
+        'c21-legacy-smoke',(v_type->>'id')::uuid,1,'Client Oria','+24106000995',null,
+        'Payeur Oria','+24106000996','moov_money',repeat('e',64)
+    ) into v_order;
+    select public.oria_commerce_order_validate_payment_v1(
+        v_owner,(v_event->>'id')::uuid,(v_order->>'id')::uuid,
+        'C21-LEGACY-REF','Paiement test Oria classique'
+    ) into v_confirmed;
+    select public.oria_commerce_ticketing_wallet_get_v1(v_owner,v_business_id) into v_wallet;
+    if (v_wallet->>'gross_sales_total')::bigint <> 7000
+       or (v_wallet->>'platform_commission_total')::bigint <> 500
+       or (v_wallet->>'available_balance')::bigint <> 6500 then
+        raise exception 'Oria legacy event was incorrectly included in the marketplace wallet';
     end if;
 
     -- Replaying an update with the same paid status must not double-post the sale.
