@@ -1,0 +1,481 @@
+-- C21: ticketing marketplace wallet, immutable ledger and organizer payout requests.
+-- Runs on the existing ORIA Commerce Supabase project after C1-C20.
+-- A sale is posted by a database trigger when an order becomes paid, so manual
+-- validation and future eBilling callbacks share the same atomic, idempotent path.
+
+begin;
+
+create table if not exists public.oria_commerce_ticketing_wallet_guards (
+    business_id uuid primary key references public.oria_commerce_businesses(id) on delete restrict,
+    created_at timestamptz not null default now()
+);
+
+create table if not exists public.oria_commerce_ticketing_allocations (
+    id uuid primary key default gen_random_uuid(),
+    order_id uuid not null unique references public.oria_commerce_ticket_orders(id) on delete restrict,
+    business_id uuid not null references public.oria_commerce_businesses(id) on delete restrict,
+    event_id uuid not null references public.oria_commerce_events(id) on delete restrict,
+    currency text not null check (currency = 'XAF'),
+    quantity integer not null check (quantity > 0),
+    gross_amount bigint not null check (gross_amount >= 0),
+    platform_commission_amount bigint not null check (platform_commission_amount >= 0),
+    organizer_net_amount bigint not null check (organizer_net_amount >= 0),
+    -- eBilling fees are tracked independently and are not included in the
+    -- 250 XAF platform commission or organizer net until a signed fee schedule exists.
+    provider_fee_amount bigint not null default 0 check (provider_fee_amount >= 0),
+    created_at timestamptz not null default now(),
+    refunded_at timestamptz,
+    constraint oria_commerce_ticketing_allocations_balanced
+        check (gross_amount = platform_commission_amount + organizer_net_amount)
+);
+
+create table if not exists public.oria_commerce_ticketing_payout_requests (
+    id uuid primary key default gen_random_uuid(),
+    business_id uuid not null references public.oria_commerce_businesses(id) on delete restrict,
+    amount bigint not null check (amount > 0),
+    currency text not null check (currency = 'XAF'),
+    payout_operator text not null check (payout_operator in ('airtel_money','moov_money')),
+    payout_phone text not null check (payout_phone ~ '^[+][1-9][0-9]{7,14}$'),
+    status text not null default 'pending_review'
+        check (status in ('pending_review','processing','ambiguous','completed','failed','cancelled')),
+    requested_by_user_id uuid not null references auth.users(id) on delete restrict,
+    cancelled_by_user_id uuid references auth.users(id) on delete restrict,
+    provider_reference text,
+    admin_note text,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now(),
+    constraint oria_commerce_ticketing_payout_reference_valid
+        check (provider_reference is null or char_length(btrim(provider_reference)) between 3 and 160),
+    constraint oria_commerce_ticketing_payout_note_valid
+        check (admin_note is null or char_length(admin_note) <= 1000)
+);
+
+create table if not exists public.oria_commerce_ticketing_ledger_entries (
+    id uuid primary key default gen_random_uuid(),
+    entry_key text not null unique,
+    account_type text not null check (account_type in ('organizer','platform','clearing')),
+    entry_type text not null check (entry_type in (
+        'sale_organizer_credit','sale_platform_commission','sale_clearing',
+        'refund_organizer_debit','refund_platform_commission','refund_clearing',
+        'payout_reserved','payout_released'
+    )),
+    business_id uuid references public.oria_commerce_businesses(id) on delete restrict,
+    event_id uuid references public.oria_commerce_events(id) on delete restrict,
+    order_id uuid references public.oria_commerce_ticket_orders(id) on delete restrict,
+    payout_request_id uuid references public.oria_commerce_ticketing_payout_requests(id) on delete restrict,
+    amount bigint not null check (amount <> 0),
+    currency text not null check (currency = 'XAF'),
+    description text not null,
+    created_at timestamptz not null default now(),
+    constraint oria_commerce_ticketing_ledger_account_scope check (
+        (account_type = 'organizer' and business_id is not null)
+        or (account_type in ('platform','clearing') and business_id is null)
+    )
+);
+
+create index if not exists oria_commerce_ticketing_ledger_wallet_idx
+    on public.oria_commerce_ticketing_ledger_entries (business_id, currency, created_at desc)
+    where account_type = 'organizer';
+create index if not exists oria_commerce_ticketing_allocations_business_idx
+    on public.oria_commerce_ticketing_allocations (business_id, created_at desc);
+create index if not exists oria_commerce_ticketing_payouts_business_idx
+    on public.oria_commerce_ticketing_payout_requests (business_id, created_at desc);
+
+alter table public.oria_commerce_ticketing_wallet_guards enable row level security;
+alter table public.oria_commerce_ticketing_allocations enable row level security;
+alter table public.oria_commerce_ticketing_payout_requests enable row level security;
+alter table public.oria_commerce_ticketing_ledger_entries enable row level security;
+
+revoke all on table public.oria_commerce_ticketing_wallet_guards from public, anon, authenticated, service_role;
+revoke all on table public.oria_commerce_ticketing_allocations from public, anon, authenticated, service_role;
+revoke all on table public.oria_commerce_ticketing_payout_requests from public, anon, authenticated, service_role;
+revoke all on table public.oria_commerce_ticketing_ledger_entries from public, anon, authenticated, service_role;
+
+-- The ledger is append-only for application roles. Only security-definer RPCs
+-- may write it; each entry has a stable idempotency key.
+create or replace function public.oria_commerce_ticketing_post_order_v1(p_order_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+    v_order public.oria_commerce_ticket_orders%rowtype;
+    v_allocation public.oria_commerce_ticketing_allocations%rowtype;
+    v_commission bigint;
+    v_net bigint;
+begin
+    select * into v_order
+      from public.oria_commerce_ticket_orders o
+     where o.id = p_order_id
+     for update;
+    if not found or v_order.payment_status not in ('paid','refunded') then
+        return;
+    end if;
+
+    if v_order.currency <> 'XAF' then
+        raise exception 'Ticketing marketplace ledger currently supports XAF only' using errcode = '22023';
+    end if;
+    if v_order.unit_price > 0 and v_order.unit_price < 250 then
+        raise exception 'A paid ticket must cost at least 250 XAF (or be free)' using errcode = '22023';
+    end if;
+    if v_order.total_amount <> v_order.unit_price * v_order.quantity then
+        raise exception 'Ticket order total does not match its unit price and quantity' using errcode = '23514';
+    end if;
+
+    insert into public.oria_commerce_ticketing_wallet_guards (business_id)
+    values (v_order.business_id)
+    on conflict (business_id) do nothing;
+    perform 1 from public.oria_commerce_ticketing_wallet_guards g
+     where g.business_id = v_order.business_id
+     for update;
+
+    select * into v_allocation
+      from public.oria_commerce_ticketing_allocations a
+     where a.order_id = v_order.id
+     for update;
+
+    if not found then
+        v_commission := case when v_order.total_amount = 0 then 0 else 250 * v_order.quantity end;
+        v_net := v_order.total_amount - v_commission;
+        if v_net < 0 then
+            raise exception 'Platform commission exceeds ticket sale proceeds' using errcode = '22023';
+        end if;
+
+        insert into public.oria_commerce_ticketing_allocations (
+            order_id,business_id,event_id,currency,quantity,gross_amount,
+            platform_commission_amount,organizer_net_amount
+        ) values (
+            v_order.id,v_order.business_id,v_order.event_id,v_order.currency,v_order.quantity,
+            v_order.total_amount,v_commission,v_net
+        ) returning * into v_allocation;
+
+        if v_order.total_amount > 0 then
+            insert into public.oria_commerce_ticketing_ledger_entries (
+                entry_key,account_type,entry_type,event_id,order_id,amount,currency,description
+            ) values (
+                'order:'||v_order.id::text||':sale:clearing','clearing','sale_clearing',
+                v_order.event_id,v_order.id,-v_order.total_amount,'XAF','Affectation du paiement brut'
+            );
+            insert into public.oria_commerce_ticketing_ledger_entries (
+                entry_key,account_type,entry_type,event_id,order_id,amount,currency,description
+            ) values (
+                'order:'||v_order.id::text||':sale:platform','platform','sale_platform_commission',
+                v_order.event_id,v_order.id,v_commission,'XAF','Commission plateforme : 250 XAF par billet payé'
+            );
+            if v_net > 0 then
+                insert into public.oria_commerce_ticketing_ledger_entries (
+                    entry_key,account_type,entry_type,business_id,event_id,order_id,amount,currency,description
+                ) values (
+                    'order:'||v_order.id::text||':sale:organizer','organizer','sale_organizer_credit',
+                    v_order.business_id,v_order.event_id,v_order.id,v_net,'XAF','Solde net de vente crédité à l’organisateur'
+                );
+            end if;
+        end if;
+    end if;
+
+    if v_order.payment_status = 'refunded' and v_allocation.refunded_at is null then
+        update public.oria_commerce_ticketing_allocations
+           set refunded_at = now()
+         where id = v_allocation.id;
+
+        if v_allocation.gross_amount > 0 then
+            insert into public.oria_commerce_ticketing_ledger_entries (
+                entry_key,account_type,entry_type,event_id,order_id,amount,currency,description
+            ) values (
+                'order:'||v_order.id::text||':refund:clearing','clearing','refund_clearing',
+                v_order.event_id,v_order.id,v_allocation.gross_amount,'XAF','Annulation de l’affectation du paiement remboursé'
+            );
+            if v_allocation.platform_commission_amount > 0 then
+                insert into public.oria_commerce_ticketing_ledger_entries (
+                    entry_key,account_type,entry_type,event_id,order_id,amount,currency,description
+                ) values (
+                    'order:'||v_order.id::text||':refund:platform','platform','refund_platform_commission',
+                    v_order.event_id,v_order.id,-v_allocation.platform_commission_amount,'XAF','Annulation de la commission sur remboursement'
+                );
+            end if;
+            if v_allocation.organizer_net_amount > 0 then
+                insert into public.oria_commerce_ticketing_ledger_entries (
+                    entry_key,account_type,entry_type,business_id,event_id,order_id,amount,currency,description
+                ) values (
+                    'order:'||v_order.id::text||':refund:organizer','organizer','refund_organizer_debit',
+                    v_order.business_id,v_order.event_id,v_order.id,-v_allocation.organizer_net_amount,'XAF','Déduction du solde organisateur après remboursement'
+                );
+            end if;
+        end if;
+    end if;
+end;
+$function$;
+
+create or replace function public.oria_commerce_ticketing_order_ledger_trigger_v1()
+returns trigger
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+begin
+    if old.payment_status is distinct from new.payment_status
+       and new.payment_status in ('paid','refunded') then
+        perform public.oria_commerce_ticketing_post_order_v1(new.id);
+    end if;
+    return new;
+end;
+$function$;
+
+drop trigger if exists oria_commerce_ticketing_order_ledger_trigger
+    on public.oria_commerce_ticket_orders;
+create trigger oria_commerce_ticketing_order_ledger_trigger
+after update of payment_status on public.oria_commerce_ticket_orders
+for each row
+execute function public.oria_commerce_ticketing_order_ledger_trigger_v1();
+
+-- Historical paid orders are imported once using the same idempotent posting
+-- routine. Historical refunded orders are posted and reversed in one migration.
+do $backfill$
+declare
+    v_order record;
+begin
+    for v_order in
+        select o.id
+          from public.oria_commerce_ticket_orders o
+         where o.payment_status in ('paid','refunded')
+         order by o.created_at
+    loop
+        perform public.oria_commerce_ticketing_post_order_v1(v_order.id);
+    end loop;
+end;
+$backfill$;
+
+-- Existing legacy types remain readable. New or edited paid tickets must be
+-- priced at >=250 XAF; zero-price tickets remain free and carry no commission.
+alter table public.oria_commerce_ticket_types
+    drop constraint if exists oria_commerce_ticket_types_marketplace_price;
+alter table public.oria_commerce_ticket_types
+    add constraint oria_commerce_ticket_types_marketplace_price
+    check (unit_price = 0 or unit_price >= 250) not valid;
+
+create or replace function public.oria_commerce_ticketing_wallet_get_v1(
+    p_user_id uuid, p_business_id uuid
+) returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+    v_business public.oria_commerce_businesses%rowtype;
+    v_role text;
+    v_available bigint;
+    v_gross bigint;
+    v_commission bigint;
+    v_organizer_earnings bigint;
+    v_provider_fees bigint;
+    v_reserved bigint;
+    v_entries jsonb;
+    v_requests jsonb;
+begin
+    select * into v_business
+      from public.oria_commerce_businesses b
+     where b.id = p_business_id and b.archived_at is null;
+    if not found then raise exception 'Commerce business unavailable' using errcode = 'P0002'; end if;
+
+    select m.role into v_role
+      from public.oria_commerce_members m
+     where m.business_id = p_business_id and m.user_id = p_user_id and m.status = 'active';
+    if not found or v_role not in ('owner','admin') then
+        raise exception 'Only business owners and admins can view ticketing wallet' using errcode = '42501';
+    end if;
+    if v_business.currency <> 'XAF' then
+        raise exception 'Ticketing marketplace wallet currently supports XAF only' using errcode = '22023';
+    end if;
+
+    select coalesce(sum(e.amount),0)::bigint into v_available
+      from public.oria_commerce_ticketing_ledger_entries e
+     where e.account_type = 'organizer'
+       and e.business_id = p_business_id and e.currency = 'XAF';
+
+    select
+        coalesce(sum(a.gross_amount) filter (where a.refunded_at is null),0)::bigint,
+        coalesce(sum(a.platform_commission_amount) filter (where a.refunded_at is null),0)::bigint,
+        coalesce(sum(a.organizer_net_amount) filter (where a.refunded_at is null),0)::bigint,
+        coalesce(sum(a.provider_fee_amount),0)::bigint
+      into v_gross,v_commission,v_organizer_earnings,v_provider_fees
+      from public.oria_commerce_ticketing_allocations a
+     where a.business_id = p_business_id;
+
+    select coalesce(sum(r.amount),0)::bigint into v_reserved
+      from public.oria_commerce_ticketing_payout_requests r
+     where r.business_id = p_business_id
+       and r.status in ('pending_review','processing','ambiguous');
+
+    select coalesce(jsonb_agg(to_jsonb(x) order by x.created_at desc),'[]'::jsonb)
+      into v_entries
+      from (
+        select e.entry_type,e.amount,e.currency,e.description,e.created_at,e.order_id,e.payout_request_id
+          from public.oria_commerce_ticketing_ledger_entries e
+         where e.account_type='organizer' and e.business_id=p_business_id
+         order by e.created_at desc limit 20
+      ) x;
+
+    select coalesce(jsonb_agg(to_jsonb(x) order by x.created_at desc),'[]'::jsonb)
+      into v_requests
+      from (
+        select r.id,r.amount,r.currency,r.payout_operator,r.payout_phone,r.status,
+               r.provider_reference,r.admin_note,r.created_at,r.updated_at
+          from public.oria_commerce_ticketing_payout_requests r
+         where r.business_id=p_business_id
+         order by r.created_at desc limit 20
+      ) x;
+
+    return jsonb_build_object(
+        'business_id',p_business_id,'business_name',v_business.name,'currency','XAF',
+        'available_balance',v_available,'gross_sales_total',v_gross,
+        'platform_commission_total',v_commission,'organizer_earnings_total',v_organizer_earnings,
+        'provider_fee_total',v_provider_fees,'reserved_payout_total',v_reserved,
+        'recent_entries',v_entries,'payout_requests',v_requests
+    );
+end;
+$function$;
+
+create or replace function public.oria_commerce_ticketing_payout_request_create_v1(
+    p_user_id uuid, p_business_id uuid, p_amount bigint,
+    p_payout_operator text, p_payout_phone text
+) returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+    v_business public.oria_commerce_businesses%rowtype;
+    v_role text;
+    v_available bigint;
+    v_request public.oria_commerce_ticketing_payout_requests%rowtype;
+begin
+    select * into v_business from public.oria_commerce_businesses b
+     where b.id=p_business_id and b.archived_at is null for update;
+    if not found then raise exception 'Commerce business unavailable' using errcode='P0002'; end if;
+
+    select m.role into v_role from public.oria_commerce_members m
+     where m.business_id=p_business_id and m.user_id=p_user_id and m.status='active' for update;
+    if not found or v_role not in ('owner','admin') then
+        raise exception 'Only business owners and admins can request a payout' using errcode='42501';
+    end if;
+
+    if v_business.currency<>'XAF' or p_amount is null or p_amount<=0
+       or p_payout_operator not in ('airtel_money','moov_money')
+       or p_payout_phone is null or p_payout_phone !~ '^[+][1-9][0-9]{7,14}$' then
+        raise exception 'Invalid ticketing payout details' using errcode='22023';
+    end if;
+
+    insert into public.oria_commerce_ticketing_wallet_guards (business_id)
+    values (p_business_id) on conflict (business_id) do nothing;
+    perform 1 from public.oria_commerce_ticketing_wallet_guards g
+     where g.business_id=p_business_id for update;
+
+    select coalesce(sum(e.amount),0)::bigint into v_available
+      from public.oria_commerce_ticketing_ledger_entries e
+     where e.account_type='organizer' and e.business_id=p_business_id and e.currency='XAF';
+    if p_amount>v_available then
+        raise exception 'Payout amount exceeds available wallet balance' using errcode='22023';
+    end if;
+
+    insert into public.oria_commerce_ticketing_payout_requests (
+        business_id,amount,currency,payout_operator,payout_phone,requested_by_user_id
+    ) values (
+        p_business_id,p_amount,'XAF',p_payout_operator,p_payout_phone,p_user_id
+    ) returning * into v_request;
+
+    insert into public.oria_commerce_ticketing_ledger_entries (
+        entry_key,account_type,entry_type,business_id,payout_request_id,
+        amount,currency,description
+    ) values (
+        'payout:'||v_request.id::text||':reserved','organizer','payout_reserved',
+        p_business_id,v_request.id,-p_amount,'XAF','Montant réservé pour une demande de reversement'
+    );
+
+    return jsonb_build_object('request',to_jsonb(v_request),'available_balance',v_available-p_amount);
+end;
+$function$;
+
+create or replace function public.oria_commerce_ticketing_payout_cancel_v1(
+    p_user_id uuid, p_payout_request_id uuid
+) returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+    v_request public.oria_commerce_ticketing_payout_requests%rowtype;
+    v_role text;
+begin
+    select * into v_request
+      from public.oria_commerce_ticketing_payout_requests r
+     where r.id=p_payout_request_id
+     for update;
+    if not found then raise exception 'Payout request not found' using errcode='P0002'; end if;
+
+    select m.role into v_role from public.oria_commerce_members m
+     where m.business_id=v_request.business_id and m.user_id=p_user_id and m.status='active' for update;
+    if not found or v_role not in ('owner','admin') then
+        raise exception 'Only business owners and admins can cancel a payout request' using errcode='42501';
+    end if;
+    if v_request.status<>'pending_review' then
+        raise exception 'Only payout requests awaiting review can be cancelled' using errcode='55000';
+    end if;
+
+    insert into public.oria_commerce_ticketing_wallet_guards (business_id)
+    values (v_request.business_id) on conflict (business_id) do nothing;
+    perform 1 from public.oria_commerce_ticketing_wallet_guards g
+     where g.business_id=v_request.business_id for update;
+
+    update public.oria_commerce_ticketing_payout_requests
+       set status='cancelled',cancelled_by_user_id=p_user_id,updated_at=now()
+     where id=v_request.id returning * into v_request;
+
+    insert into public.oria_commerce_ticketing_ledger_entries (
+        entry_key,account_type,entry_type,business_id,payout_request_id,
+        amount,currency,description
+    ) values (
+        'payout:'||v_request.id::text||':released','organizer','payout_released',
+        v_request.business_id,v_request.id,v_request.amount,'XAF','Libération de la somme réservée (demande annulée)'
+    );
+
+    return to_jsonb(v_request);
+end;
+$function$;
+
+-- Service-role-only RPC used when the payment provider reports its actual fee.
+create or replace function public.oria_commerce_ticketing_provider_fee_set_v1(
+    p_order_id uuid, p_provider_fee_amount bigint
+) returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+    v_allocation public.oria_commerce_ticketing_allocations%rowtype;
+begin
+    if p_provider_fee_amount is null or p_provider_fee_amount<0 then
+        raise exception 'Invalid provider fee amount' using errcode='22023';
+    end if;
+    update public.oria_commerce_ticketing_allocations
+       set provider_fee_amount=p_provider_fee_amount
+     where order_id=p_order_id
+     returning * into v_allocation;
+    if not found then raise exception 'Ticketing allocation not found' using errcode='P0002'; end if;
+    return to_jsonb(v_allocation);
+end;
+$function$;
+
+revoke all on function public.oria_commerce_ticketing_post_order_v1(uuid) from public,anon,authenticated;
+revoke all on function public.oria_commerce_ticketing_order_ledger_trigger_v1() from public,anon,authenticated;
+revoke all on function public.oria_commerce_ticketing_wallet_get_v1(uuid,uuid) from public,anon,authenticated;
+revoke all on function public.oria_commerce_ticketing_payout_request_create_v1(uuid,uuid,bigint,text,text) from public,anon,authenticated;
+revoke all on function public.oria_commerce_ticketing_payout_cancel_v1(uuid,uuid) from public,anon,authenticated;
+revoke all on function public.oria_commerce_ticketing_provider_fee_set_v1(uuid,bigint) from public,anon,authenticated;
+
+grant execute on function public.oria_commerce_ticketing_wallet_get_v1(uuid,uuid) to service_role;
+grant execute on function public.oria_commerce_ticketing_payout_request_create_v1(uuid,uuid,bigint,text,text) to service_role;
+grant execute on function public.oria_commerce_ticketing_payout_cancel_v1(uuid,uuid) to service_role;
+grant execute on function public.oria_commerce_ticketing_provider_fee_set_v1(uuid,bigint) to service_role;
+
+commit;
