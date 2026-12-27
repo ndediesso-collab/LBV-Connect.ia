@@ -179,12 +179,16 @@ C21 ajoute une comptabilité propre à la billetterie, en réutilisant les comma
 - Chaque organisation ne peut consulter que son propre portefeuille. L'accès est réservé aux propriétaires et administrateurs de l'organisation.
 - Les événements classiques d'Oria qui partagent C3 restent exclus du portefeuille marketplace. Seuls les événements créés par le frontend autonome et explicitement inscrits dans `oria_commerce_ticketing_marketplace_events` sont soumis à cette commission.
 - La demande de reversement réserve le solde disponible sous verrou transactionnel, ce qui bloque les demandes concurrentes qui dépasseraient le montant disponible. Une annulation est possible tant que la demande est en attente de vérification et libère la réservation.
-- Les états `processing` et `ambiguous` gardent le montant réservé. Le transfert réel, sa confirmation, l'échec définitif et la réconciliation PAYOUT doivent être activés dans une étape administrative dédiée après validation contractuelle du fournisseur.
+- Les états `processing` et `ambiguous` gardent le montant réservé. Un échec définitif libère la réserve ; un reversement confirmé exige une référence prestataire et inscrit le mouvement de sortie en clearing.
+- La création d'un événement marketplace passe par `oria_commerce_ticketing_marketplace_event_create_v1`, qui crée l'événement C3 et l'inscrit dans le périmètre marketplace dans une seule transaction. Les événements Oria existants ne sont pas soumis à la commission.
+- La vue globale `oria_commerce_ticketing_admin_overview_v1` et les transitions `oria_commerce_ticketing_payout_admin_update_v1` sont accessibles uniquement via le backend et l'allowlist serveur `TICKETING_PLATFORM_ADMIN_USER_IDS`.
 
 ### RPC et routes ajoutées
 
 - `GET /commerce/businesses/{business_id}/wallet`
 - `POST /commerce/businesses/{business_id}/payout-requests`
 - `POST /commerce/payout-requests/{payout_request_id}/cancel`
+- `GET /commerce/marketplace/admin/finance`
+- `POST /commerce/marketplace/admin/payout-requests/{payout_request_id}/status`
 
 La migration `Backend/oria_commerce_ticketing_wallet_c21.sql` doit être exécutée après C20. Elle n'est pas lancée automatiquement au démarrage du backend. Le test SQL `Backend/tests/sql/oria_commerce_ticketing_wallet_c21_smoke_test.sql` couvre le split 7 000 = 500 de commission + 6 500 de net organisateur, la non-duplication des écritures, le suivi séparé des frais, la réservation/libération et l'inversion au remboursement.
