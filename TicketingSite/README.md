@@ -1,54 +1,66 @@
-# Site de billetterie autonome
+# Site de billetterie
 
-Frontend Next.js séparé de l'interface Oria. Il réutilise le backend FastAPI et la base Supabase existants pour les événements, commandes, réservations, billets et QR codes.
+Frontend Next.js autonome visuellement, connecté au backend FastAPI et au projet Supabase existants. L'interface Oria n'est pas utilisée par les participants ni par les organisateurs dans ce nouveau parcours.
 
-## Lancer en local
+## Démarrage local
 
 Depuis la racine du dépôt :
 
     cd TicketingSite
     npm install
-
-Créer `TicketingSite/.env.local` avec :
-
-    NEXT_PUBLIC_API_URL=https://lbv-connect-api.onrender.com
-    NEXT_PUBLIC_SITE_URL=http://localhost:3000
-    NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
-    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your-supabase-publishable-key
-
-Puis lancer :
-
+    cp .env.example .env.local
     npm run dev
 
-Le site sera accessible sur `http://localhost:3000`.
+Le site démarre sur `http://localhost:3000`.
+
+## Variables d'environnement
+
+- `NEXT_PUBLIC_API_URL` : URL publique du backend FastAPI existant.
+- `NEXT_PUBLIC_SITE_URL` : URL du nouveau site, locale en développement et domaine définitif en production.
+- `NEXT_PUBLIC_SUPABASE_URL` et `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` : projet Supabase partagé pour l'authentification des organisateurs.
+
+Les clés privées de service et les secrets de paiement ne doivent jamais être placés dans les variables `NEXT_PUBLIC_*` ni dans le navigateur.
 
 ## Déploiement Vercel
 
-Créer un nouveau projet Vercel lié au même dépôt et choisir `TicketingSite` comme **Root Directory**. Le frontend et le service backend restent deux déploiements distincts.
+Créer un projet Vercel distinct lié au même dépôt et choisir `TicketingSite` comme **Root Directory**. Le backend reste déployé séparément sur son service actuel.
 
-Variables d'environnement du frontend :
+Pour autoriser les appels navigateur vers le backend, définir côté Render la variable `TICKETING_SITE_ORIGINS` avec l'origine exacte du nouveau site, par exemple `https://billetterie.ton-domaine.ga`. Plusieurs origines peuvent être séparées par des virgules. Redéployer le backend après avoir configuré cette variable.
 
-- `NEXT_PUBLIC_API_URL` : URL publique du backend FastAPI.
-- `NEXT_PUBLIC_SITE_URL` : URL publique du nouveau site.
-- `NEXT_PUBLIC_SUPABASE_URL` et `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` : projet Supabase partagé utilisé pour l'authentification des organisateurs.
+Le nouveau domaine et le nom de marque restent des valeurs à remplacer avant la mise en ligne. Le nom `BILLETS.` est provisoire.
 
-Pour autoriser le nouveau domaine à appeler l'API, définir côté backend Render la variable `TICKETING_SITE_ORIGINS` avec la ou les origines exactes, séparées par des virgules (par exemple `https://billetterie.ton-domaine.ga`). Ne pas mettre de chemin après le nom de domaine. Le backend doit être redéployé avec cette variable.
+## Fonctionnalités déjà amorcées
 
-## API réutilisée
+- Page publique listant les événements publiés.
+- Page publique de réservation, choix de catégories, quantité et coordonnées acheteur/payeur.
+- Création et connexion de comptes organisateurs via le projet Supabase partagé.
+- Création de l'organisation organisatrice et création d'événements.
+- Création de catégories de billets et publication d'un événement.
+- Liste des commandes et validation manuelle des paiements.
+- Contrôle des billets par QR code via caméra ou saisie manuelle.
+- Réutilisation des PDF, QR codes, réservations et règles de stock du backend existant.
 
-- `GET /public/commerce/events?limit=24` : catalogue public des événements à venir.
-- `GET /public/commerce/events/{slug}` : détail d'un événement et ses catégories de billets.
-- `POST /public/commerce/events/{slug}/orders` : création de commande et réservation de stock.
-- `POST /public/commerce/orders/payment-submission` : déclaration du paiement manuel actuel.
-- `GET /public/commerce/orders/{access_token}` : consultation privée d'une commande via son jeton aléatoire.
-- `GET /public/commerce/orders/{access_token}/tickets.pdf` : téléchargement des billets après validation.
+## API utilisée
 
-## État du paiement
+- `GET /public/commerce/events?limit=24` : catalogue public (nouvelle route ajoutée dans cette branche).
+- `GET /public/commerce/events/{slug}` : détail public et catégories disponibles.
+- `POST /public/commerce/events/{slug}/orders` : réservation publique.
+- `POST /public/commerce/orders/payment-submission` : déclaration de paiement manuel.
+- `GET /public/commerce/orders/{access_token}` et `/tickets.pdf` : consultation et téléchargement de billets.
+- `GET/POST /commerce/businesses` : organisations de l'organisateur.
+- `GET/POST /commerce/businesses/{business_id}/events` : événements.
+- `GET/POST /commerce/events/{event_id}/ticket-types` : catégories.
+- `GET /commerce/events/{event_id}/orders` et `POST .../validate-payment` : suivi et validation.
+- `POST /commerce/events/{event_id}/check-in` : contrôle d'accès QR.
 
-Le checkout utilise provisoirement le mécanisme actuel Airtel Money / Moov Money avec validation par l'organisateur. Aucune intégration eBilling n'a été activée : elle sera développée uniquement après vérification des identifiants marchands, du protocole d'authentification, du parcours de retour, des webhooks/signatures, des statuts de facture, des frais et des conditions de reversement.
+## Paiement et commission
 
-## Périmètre actuel
+Le checkout utilise encore le parcours manuel Airtel Money / Moov Money existant. Aucun paiement eBilling automatique n'est activé à ce stade. La future intégration doit être faite exclusivement côté backend : création de facture, demande USSD Push, réception et vérification du callback final, puis émission des billets.
 
-Ce premier lot couvre le catalogue public et l'achat de billets. Le tableau de bord organisateur, la gestion complète des événements et le scanner seront ajoutés ensuite en réutilisant les routes privées existantes, avec une expérience visuelle indépendante. Le domaine et le nom définitifs de la plateforme restent à choisir.
+Le montant de commission de 250 FCFA n'est pas encore appliqué au calcul des commandes : il faut confirmer s'il est prélevé par billet ou par commande, et s'il est ajouté au montant client ou déduit du reversement organisateur.
 
-Le backend reste partagé avec Oria : ce projet est un frontend indépendant, pas encore une infrastructure indépendante.
+## Limites du lot
+
+Les pages de gestion avancée (édition complète d'événement, bannières, remboursements et outils de reporting) restent à compléter. Les tests de build et tests d'intégration en environnement réel n'ont pas encore été exécutés.
+
+Le frontend est indépendant pour l'expérience utilisateur, mais le backend, la base de données et l'authentification restent partagés avec Oria.
