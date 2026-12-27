@@ -151,6 +151,40 @@ begin
         raise exception 'C21 payout must reject amounts above available balance';
     end if;
 
+    -- Admin workflow: an ambiguous payout stays reserved until a definitive result.
+    select public.oria_commerce_ticketing_payout_request_create_v1(
+        v_owner,v_business_id,1000,'moov_money','+24106000994'
+    ) into v_payout;
+    v_payout_id := (v_payout->'request'->>'id')::uuid;
+    select public.oria_commerce_ticketing_payout_admin_update_v1(
+        v_payout_id,'processing',null,'Prise en charge par l’administration'
+    ) into v_payout;
+    select public.oria_commerce_ticketing_payout_admin_update_v1(
+        v_payout_id,'ambiguous',null,'Réponse opérateur incertaine, rapprochement requis'
+    ) into v_payout;
+    if v_payout->>'status' <> 'ambiguous' then
+        raise exception 'Ambiguous payout status was not saved';
+    end if;
+    select public.oria_commerce_ticketing_wallet_get_v1(v_owner,v_business_id) into v_wallet;
+    if (v_wallet->>'available_balance')::bigint <> 5500
+       or (v_wallet->>'reserved_payout_total')::bigint <> 1000 then
+        raise exception 'An ambiguous payout must keep its reservation';
+    end if;
+    select public.oria_commerce_ticketing_payout_admin_update_v1(
+        v_payout_id,'processing',null,'Le contrôle est repris'
+    ) into v_payout;
+    select public.oria_commerce_ticketing_payout_admin_update_v1(
+        v_payout_id,'failed',null,'Échec définitif confirmé par l’opérateur'
+    ) into v_payout;
+    if v_payout->>'status' <> 'failed' then
+        raise exception 'Definitive payout failure was not saved';
+    end if;
+    select public.oria_commerce_ticketing_wallet_get_v1(v_owner,v_business_id) into v_wallet;
+    if (v_wallet->>'available_balance')::bigint <> 6500
+       or (v_wallet->>'reserved_payout_total')::bigint <> 0 then
+        raise exception 'Definitive payout failure did not release its reservation';
+    end if;
+
     select public.oria_commerce_order_refund_v1(
         v_owner,v_event_id,v_order_id,'Remboursement de test C21'
     ) into v_refunded;
@@ -158,25 +192,66 @@ begin
         raise exception 'Ticket order refund did not complete';
     end if;
 
-    select coalesce(sum(e.amount),0)::bigint into v_organizer_balance
-      from public.oria_commerce_ticketing_ledger_entries e
-     where e.account_type='organizer' and e.business_id=v_business_id;
-    select coalesce(sum(e.amount),0)::bigint into v_platform_balance
-      from public.oria_commerce_ticketing_ledger_entries e
-     where e.account_type='platform';
-    select coalesce(sum(e.amount),0)::bigint into v_clearing_balance
-      from public.oria_commerce_ticketing_ledger_entries e
-     where e.account_type='clearing';
-
-    if v_organizer_balance <> 0 or v_platform_balance <> 0 or v_clearing_balance <> 0 then
-        raise exception 'Refund must reverse organizer, platform and clearing ledger movements';
+    -- A fresh marketplace sale tests a fully reconciled payout without hiding
+    -- the negative balance that a refund after an already completed payout would cause.
+    select public.oria_commerce_public_order_create_v2(
+        'c21-wallet-smoke',v_type_id,2,'Second client C21','+24106000997',null,
+        'Second payeur C21','+24106000998','moov_money',repeat('f',64)
+    ) into v_order;
+    v_order_id := (v_order->>'id')::uuid;
+    select public.oria_commerce_order_validate_payment_v1(
+        v_owner,v_event_id,v_order_id,'C21-TEST-REF-SECOND','Second payment test confirmed'
+    ) into v_confirmed;
+    if v_confirmed->>'payment_status' <> 'paid'
+       or jsonb_array_length(v_confirmed->'tickets') <> 2 then
+        raise exception 'Second marketplace order was not validated';
     end if;
+
+    select public.oria_commerce_ticketing_payout_request_create_v1(
+        v_owner,v_business_id,2000,'airtel_money','+24106000994'
+    ) into v_payout;
+    v_payout_id := (v_payout->'request'->>'id')::uuid;
+    select public.oria_commerce_ticketing_payout_admin_update_v1(
+        v_payout_id,'processing',null,'Transfert lancé'
+    ) into v_payout;
+    select public.oria_commerce_ticketing_payout_admin_update_v1(
+        v_payout_id,'completed','PAY-C21-SETTLED-002','Transfert confirmé par le prestataire'
+    ) into v_payout;
+    if v_payout->>'status' <> 'completed' then
+        raise exception 'Completed payout status was not saved';
+    end if;
+
+    select public.oria_commerce_ticketing_wallet_get_v1(v_owner,v_business_id) into v_wallet;
+    if (v_wallet->>'available_balance')::bigint <> 4500
+       or (v_wallet->>'reserved_payout_total')::bigint <> 0 then
+        raise exception 'Completed payout must remain debited from the organizer balance';
+    end if;
+
+    select public.oria_commerce_ticketing_admin_overview_v1() into v_order;
+    if (v_order->>'gross_sales_total')::bigint <> 7000
+       or (v_order->>'platform_commission_total')::bigint <> 500
+       or (v_order->>'organizer_earnings_total')::bigint <> 6500
+       or (v_order->>'completed_payout_total')::bigint <> 2000
+       or (v_order->>'failed_payout_total')::bigint <> 1000
+       or (v_order->>'refunded_gross_total')::bigint <> 7000
+       or (v_order->>'expected_clearing_balance_before_provider_fees')::bigint <> 5000 then
+        raise exception 'Platform admin finance overview totals do not match the wallet ledger';
+    end if;
+
 
     if not exists (
         select 1 from public.oria_commerce_ticketing_allocations a
-         where a.order_id=v_order_id and a.refunded_at is not null
+         where a.order_id<>v_order_id and a.refunded_at is not null
     ) then
-        raise exception 'Refund timestamp was not stored on the sale allocation';
+        raise exception 'Refund timestamp was not stored on the original sale allocation';
+    end if;
+
+    if not exists (
+        select 1 from public.oria_commerce_ticketing_ledger_entries e
+         where e.entry_key='payout:'||v_payout_id::text||':clearing'
+           and e.entry_type='payout_clearing' and e.amount=2000
+    ) then
+        raise exception 'Completed payout clearing ledger movement was not written';
     end if;
 
     raise notice 'C21 ticketing wallet smoke tests passed';
