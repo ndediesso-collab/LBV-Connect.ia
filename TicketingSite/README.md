@@ -66,9 +66,13 @@ Règle commerciale validée : seuls les événements explicitement marqués comm
 
 À la création, le backend inscrit l'événement dans le périmètre marketplace via une RPC propriétaire ; cette marque explicite protège les ventes Oria existantes contre toute commission non prévue. Les demandes de reversement sont créées avec réservation transactionnelle du solde. L'organisateur peut annuler une demande qui attend encore la vérification. Une demande ne déclenche pas de transfert réel : le circuit PAYOUT eBilling n'est pas raccordé et les demandes doivent rester en vérification manuelle jusqu'à l'autorisation contractuelle et technique du prestataire.
 
-## Limites du lot
+## Administration financière et sécurité
 
-Le tableau de bord de rapprochement global plateforme et le traitement administratif des demandes PAYOUT (confirmation, échec définitif et cas ambigus) restent à compléter. L'intégration eBilling PAYIN/PAYOUT, les frais réels et les tests d'intégration en environnement réel ne sont pas encore activés.
+La page `/administration/finances` présente les totaux, les soldes par organisateur et les demandes de reversement. Elle est protégée côté backend par la variable d'environnement serveur `TICKETING_PLATFORM_ADMIN_USER_IDS`, une liste de UUID Supabase séparés par des virgules. Cette variable ne doit jamais être exposée dans le frontend ni remplacée par un simple contrôle visuel. Sans liste configurée, l'accès est refusé par défaut.
+
+L'administration peut marquer un reversement en cours, ambigu, terminé ou en échec définitif. Une confirmation exige la référence du transfert ; un résultat ambigu ou un échec exige une note. Les montants restent réservés dans les états en cours/ambigus ; seul un échec définitif libère la réservation. Le statut terminé inscrit aussi le mouvement de décaissement dans le compte de compensation.
+
+L'intégration eBilling PAYIN/PAYOUT, les frais réels et les tests d'intégration en environnement réel ne sont pas encore activés. La console admin n'effectue donc aucun transfert Mobile Money réel : elle enregistre le résultat d'un traitement effectué et vérifié hors plateforme, jusqu'à la connexion du prestataire.
 
 Le frontend et l'identité de la billetterie sont indépendants. Le backend FastAPI, Oria Commerce, le projet Supabase et l'authentification restent partagés avec Oria. Les nouvelles fonctions de billetterie doivent étendre les services existants sans dupliquer ni casser les parcours Oria.
 
@@ -76,4 +80,4 @@ Le frontend et l'identité de la billetterie sont indépendants. Le backend Fast
 
 Après C20, exécuter une seule fois `Backend/oria_commerce_ticketing_wallet_c21.sql` sur le projet Supabase partagé. Cette migration crée le journal, les ventilations de commandes, les demandes de reversement et les RPC privées du portefeuille. Elle reprend aussi une fois les anciennes commandes déjà payées ou remboursées.
 
-La CI applique C20 puis C21 sur PostgreSQL jetable et vérifie la commission, l'idempotence, les remboursements et la réservation/libération de fonds. La migration n'est pas appliquée automatiquement en production.
+La CI applique C20 puis C21 sur PostgreSQL jetable et vérifie la création atomique des événements marketplace, la commission, l'idempotence, les remboursements, les transitions de reversement et les totaux de la console admin. La migration n'est pas appliquée automatiquement en production.
