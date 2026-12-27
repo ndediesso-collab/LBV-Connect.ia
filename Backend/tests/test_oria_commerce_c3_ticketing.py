@@ -68,6 +68,35 @@ class TicketingServiceTests(unittest.TestCase):
         self.client = FakeSupabaseClient()
         self.service = OriaCommerceTicketingService(self.client)
 
+    def test_public_view_tracking_hashes_visitor_token_before_database_write(self):
+        visitor_token = "visitor-token-for-a-single-browser-session"
+        self.client.responses["oria_commerce_ticketing_public_track_view_v1"] = {"tracked": True}
+        result = self.service.track_public_event_view("after-school-party-a1b2c3d4", visitor_token)
+        name, params = self.client.calls[-1]
+        self.assertEqual(name, "oria_commerce_ticketing_public_track_view_v1")
+        self.assertEqual(params["p_slug"], "after-school-party-a1b2c3d4")
+        self.assertEqual(params["p_visitor_token_sha256"], hashlib.sha256(visitor_token.encode()).hexdigest())
+        self.assertNotEqual(params["p_visitor_token_sha256"], visitor_token)
+        self.assertTrue(result["tracked"])
+
+        with self.assertRaises(CommerceError):
+            self.service.track_public_event_view("../invalid", visitor_token)
+        with self.assertRaises(CommerceError):
+            self.service.track_public_event_view("after-school-party-a1b2c3d4", "short")
+
+    def test_event_analytics_uses_owner_scoped_rpc(self):
+        self.client.responses["oria_commerce_ticketing_event_analytics_get_v1"] = {
+            "event_id": EVENT_ID, "views": 50, "paid_tickets": 12,
+        }
+        result = self.service.get_event_analytics(USER_ID, EVENT_ID)
+        self.assertEqual(
+            self.client.calls[-1],
+            ("oria_commerce_ticketing_event_analytics_get_v1", {
+                "p_user_id": USER_ID, "p_event_id": EVENT_ID,
+            }),
+        )
+        self.assertEqual(result["views"], 50)
+
     def test_ticketing_admin_overview_calls_backend_only_rpc(self):
         self.client.responses["oria_commerce_ticketing_admin_overview_v1"] = {
             "gross_sales_total": 7000, "platform_commission_total": 500,
@@ -495,6 +524,19 @@ class FakeTicketingService:
         self.calls.append(("archive_event", user_id, event_id))
         return {"id": event_id, "archived_at": "2026-12-07T10:00:00+01:00"}
 
+    def track_public_event_view(self, slug, visitor_token):
+        self.calls.append(("track_public_event_view", slug, visitor_token))
+        return {"tracked": True}
+
+    def get_event_analytics(self, user_id, event_id):
+        self.calls.append(("get_event_analytics", user_id, event_id))
+        return {
+            "event_id": event_id, "views": 50, "checkout_starts": 10,
+            "paid_orders": 8, "paid_tickets": 12, "checked_in_tickets": 5,
+            "checkout_conversion_rate": 20.0, "purchase_conversion_rate": 16.0,
+            "checkin_rate": 41.67,
+        }
+
     def get_public_event(self, slug):
         self.calls.append(("get_public_event", slug))
         return {"slug": slug, "title": "After School Party", "ticket_types": []}
@@ -568,6 +610,33 @@ class TicketingRouteTests(unittest.TestCase):
 
     def tearDown(self):
         self.http.close()
+
+    def test_public_view_tracking_and_authenticated_event_analytics_routes(self):
+        visitor_token = "visitor-token-from-local-storage-123456"
+        tracked = self.http.post(
+            "/public/commerce/events/after-school-party-a1b2c3d4/track-view",
+            json={"visitor_token": visitor_token},
+        )
+        self.assertEqual(tracked.status_code, 200)
+        self.assertTrue(tracked.json()["tracked"])
+        self.assertEqual(
+            self.service.calls[-1],
+            ("track_public_event_view", "after-school-party-a1b2c3d4", visitor_token),
+        )
+
+        invalid = self.http.post(
+            "/public/commerce/events/after-school-party-a1b2c3d4/track-view",
+            json={"visitor_token": "short"},
+        )
+        self.assertEqual(invalid.status_code, 422)
+
+        denied = self.http.get(f"/commerce/events/{EVENT_ID}/analytics")
+        self.assertEqual(denied.status_code, 401)
+
+        allowed = self.http.get(f"/commerce/events/{EVENT_ID}/analytics", headers=self.auth)
+        self.assertEqual(allowed.status_code, 200)
+        self.assertEqual(allowed.json()["analytics"]["views"], 50)
+        self.assertEqual(self.service.calls[-1], ("get_event_analytics", USER_ID, EVENT_ID))
 
     def test_platform_admin_finance_routes_fail_closed_and_require_allowlisted_user(self):
         import os
