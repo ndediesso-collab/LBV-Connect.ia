@@ -95,6 +95,20 @@ export default function EventCheckoutPage() {
         const payload = await publicApi<{ event: PublicEvent }>("/public/commerce/events/" + encodeURIComponent(slug));
         if (!active) return;
         setEvent(payload.event);
+        try {
+          const visitorKey = "ticketing-marketplace-visitor";
+          let visitorToken = window.localStorage.getItem(visitorKey);
+          if (!visitorToken) {
+            visitorToken = window.crypto.randomUUID();
+            window.localStorage.setItem(visitorKey, visitorToken);
+          }
+          void publicApi(
+            "/public/commerce/events/" + encodeURIComponent(slug) + "/track-view",
+            { method: "POST", body: JSON.stringify({ visitor_token: visitorToken }) }
+          ).catch(() => undefined);
+        } catch {
+          // View analytics are optional and never block access to the event page.
+        }
         const firstAvailable = payload.event.ticket_types?.find((item) => item.available > 0);
         setSelectedType(firstAvailable?.id || payload.event.ticket_types?.[0]?.id || "");
         if (!payload.event.airtel_money_number && payload.event.moov_money_number) setPaymentMethod("moov_money");
