@@ -95,6 +95,7 @@ class EventBody(BaseModel):
     airtel_money_number: str | None = Field(default=None, max_length=24)
     moov_money_number: str | None = Field(default=None, max_length=24)
     payment_instructions: str | None = Field(default=None, max_length=2000)
+    marketplace_mode: bool = False
 
     @field_validator("starts_at", "ends_at", "sales_open_at", "sales_close_at")
     @classmethod
