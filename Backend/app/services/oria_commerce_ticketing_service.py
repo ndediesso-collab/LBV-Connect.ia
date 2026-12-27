@@ -561,7 +561,7 @@ class OriaCommerceTicketingService:
         if operator not in {"airtel_money", "moov_money"}:
             raise CommerceError(422, "Choisis Airtel Money ou Moov Money pour le reversement.")
         phone = str(payout_phone or "").strip()
-        if not re.fullmatch(r"\\+[1-9][0-9]{7,14}", phone):
+        if not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
             raise CommerceError(422, "Saisis un numéro Mobile Money au format international (+241…).")
         return self._object("oria_commerce_ticketing_payout_request_create_v1", {
             "p_user_id": _uuid(user_id, "utilisateur"),
