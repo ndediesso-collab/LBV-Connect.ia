@@ -16,6 +16,7 @@ type EventRecord = {
   venue: string;
   starts_at: string;
   status: "draft" | "published" | "cancelled" | "completed";
+  currency?: string;
 };
 type TicketType = {
   id: string;
@@ -23,8 +24,8 @@ type TicketType = {
   description: string | null;
   unit_price: number;
   quantity_total: number;
-  available: number;
-  is_active?: boolean;
+  sold: number;
+  is_active: boolean;
 };
 type Order = {
   id: string;
@@ -36,6 +37,7 @@ type Order = {
   currency: string;
   payment_method: string;
   payment_status: string;
+  ticket_type_name: string;
   created_at?: string;
 };
 
@@ -181,6 +183,7 @@ export default function OrganiserEventManagePage() {
   if (!event) return <main className="portal-loading"><p>{error || "Événement introuvable."}</p><Link href="/organiser" className="text-link"><ArrowLeft size={15} /> Retour à vos événements</Link></main>;
 
   const totalTickets = types.reduce((sum, item) => sum + item.quantity_total, 0);
+  const currency = event.currency || orders[0]?.currency || "XAF";
   const paidOrders = orders.filter((item) => item.payment_status === "paid");
   const revenue = paidOrders.reduce((sum, item) => sum + item.total_amount, 0);
   const publicUrl = typeof window !== "undefined" ? window.location.origin + "/e/" + event.slug : "";
@@ -207,7 +210,7 @@ export default function OrganiserEventManagePage() {
 
         <div className="portal-stats">
           <div><span>Catégories de billets</span><strong>{types.length}</strong></div>
-          <div><span>Billets disponibles au départ</span><strong>{totalTickets}</strong></div>
+          <div><span>Capacité totale</span><strong>{totalTickets}</strong></div>
           <div><span>Commandes payées</span><strong>{paidOrders.length}</strong></div>
           <div><span>Recettes confirmées</span><strong>{money(revenue, orders[0]?.currency || "XAF")}</strong></div>
         </div>
@@ -217,7 +220,7 @@ export default function OrganiserEventManagePage() {
             <div className="panel-heading"><div><p className="eyebrow">Configuration</p><h2>Vos catégories de billets</h2></div></div>
             {types.length === 0 ? <p className="muted-copy">Ajoutez au moins une catégorie pour pouvoir publier la vente.</p> : (
               <div className="ticket-type-list">
-                {types.map((item) => <div className="ticket-type-row" key={item.id}><span className="portal-event-icon"><Ticket size={17} /></span><span><strong>{item.name}</strong><small>{item.available} disponible(s) / {item.quantity_total} au total</small></span><b>{money(item.unit_price, "XAF")}</b></div>)}
+                {types.map((item) => <div className="ticket-type-row" key={item.id}><span className="portal-event-icon"><Ticket size={17} /></span><span><strong>{item.name}</strong><small>{Math.max(0, item.quantity_total - item.sold)} disponible(s) / {item.quantity_total} au total</small></span><b>{money(item.unit_price, currency)}</b></div>)}
               </div>
             )}
             <form className="type-form" onSubmit={createType}>
