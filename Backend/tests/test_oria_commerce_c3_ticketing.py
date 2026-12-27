@@ -128,6 +128,25 @@ class TicketingServiceTests(unittest.TestCase):
         self.assertTrue(params["p_slug"].startswith("after-school-party-"))
         self.assertEqual(result["id"], EVENT_ID)
 
+    def test_standalone_marketplace_event_is_explicitly_marked_after_creation(self):
+        self.client.responses["oria_commerce_event_create_v1"] = {"id": EVENT_ID, "title": "Marketplace event"}
+        self.client.responses["oria_commerce_ticketing_marketplace_event_mark_v1"] = {
+            "event_id": EVENT_ID, "marketplace_enabled": True,
+        }
+        result = self.service.create_event(USER_ID, BUSINESS_ID, {
+            "title": "Marketplace event",
+            "venue": "Libreville",
+            "starts_at": "2026-12-20T19:00:00+01:00",
+            "marketplace_mode": True,
+        })
+        self.assertEqual(result["id"], EVENT_ID)
+        self.assertEqual(
+            [call[0] for call in self.client.calls],
+            ["oria_commerce_event_create_v1", "oria_commerce_ticketing_marketplace_event_mark_v1"],
+        )
+        self.assertEqual(self.client.calls[-1][1]["p_user_id"], USER_ID)
+        self.assertEqual(self.client.calls[-1][1]["p_event_id"], EVENT_ID)
+
     def test_update_event_calls_business_scoped_update_rpc(self):
         self.client.responses["oria_commerce_event_update_v1"] = {"id": EVENT_ID, "title": "New date"}
         self.service.update_event(USER_ID, EVENT_ID, {
@@ -533,6 +552,21 @@ class TicketingRouteTests(unittest.TestCase):
         self.assertEqual(valid.status_code, 201)
         self.assertEqual(valid.json()["public_url_path"], "/e/after-school-party-a1b2c3d4")
         self.assertEqual(self.service.calls[-1][1], USER_ID)
+
+    def test_standalone_event_creation_passes_marketplace_scope(self):
+        response = self.http.post(
+            f"/commerce/businesses/{BUSINESS_ID}/events",
+            headers=self.auth,
+            json={
+                "title": "Marketplace event",
+                "venue": "Libreville",
+                "starts_at": "2026-12-20T19:00:00+01:00",
+                "marketplace_mode": True,
+            },
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(self.service.calls[-1][0], "create_event")
+        self.assertTrue(self.service.calls[-1][3]["marketplace_mode"])
 
     def test_published_event_can_be_edited_with_authenticated_owner(self):
         response = self.http.patch(
