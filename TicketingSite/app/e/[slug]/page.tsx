@@ -99,7 +99,7 @@ export default function EventCheckoutPage() {
     }
 
     let active = true;
-    let timer: ReturnType<typeof window.setTimeout>;
+    let timer: number;
 
     const refreshPendingOrder = async () => {
       try {
