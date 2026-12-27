@@ -245,6 +245,12 @@ class TicketingServiceTests(unittest.TestCase):
         self.assertEqual(params["p_event_id"], EVENT_ID)
 
     def test_public_order_captures_payer_identity_at_reservation_and_only_sends_token_hash(self):
+        self.client.responses["oria_commerce_ticketing_marketplace_public_event_get_v1"] = {
+            "id": EVENT_ID, "slug": "after-school-party-a1b2c3d4",
+            "airtel_money_number": "+24107000123",
+            "moov_money_number": "+24106000123",
+            "payment_instructions": "Utilisez la référence de commande.",
+        }
         self.client.responses["oria_commerce_public_order_create_v2"] = {
             "id": ORDER_ID, "reference": "EVT-ABC1234567", "payment_status": "pending_payment",
             "payer_name": "Aline Moussavou", "payer_phone": "+24106000999",
@@ -261,7 +267,9 @@ class TicketingServiceTests(unittest.TestCase):
             "payer_phone": " +24106000999 ",
             "payment_method": "airtel_money",
         })
-        name, params = self.client.calls[0]
+        event_call = self.client.calls[0]
+        self.assertEqual(event_call, ("oria_commerce_ticketing_marketplace_public_event_get_v1", {"p_slug": "after-school-party-a1b2c3d4"}))
+        name, params = self.client.calls[1]
         self.assertEqual(name, "oria_commerce_public_order_create_v2")
         self.assertEqual(params["p_access_token_sha256"], hashlib.sha256(result["access_token"].encode()).hexdigest())
         self.assertEqual(params["p_payer_name"], "Aline Moussavou")
@@ -274,6 +282,26 @@ class TicketingServiceTests(unittest.TestCase):
         self.assertEqual(result["payment"]["recipient_number"], "+24107000123")
         self.assertFalse(result["payment"]["automatic_confirmation"])
         self.assertFalse(result["payment"]["issues_tickets"])
+
+    def test_missing_manual_payment_destination_fails_before_order_reservation(self):
+        self.client.responses["oria_commerce_ticketing_marketplace_public_event_get_v1"] = {
+            "id": EVENT_ID, "slug": "after-school-party-a1b2c3d4",
+            "airtel_money_number": None, "moov_money_number": None,
+        }
+        with self.assertRaises(CommerceError):
+            self.service.create_public_order("after-school-party-a1b2c3d4", {
+                "ticket_type_id": TYPE_ID,
+                "quantity": 1,
+                "buyer_name": "Jean Mba",
+                "buyer_phone": "+24106000000",
+                "payer_name": "Aline Mba",
+                "payer_phone": "+24106000999",
+                "payment_method": "airtel_money",
+            })
+        self.assertEqual(
+            [name for name, _ in self.client.calls],
+            ["oria_commerce_ticketing_marketplace_public_event_get_v1"],
+        )
 
     @patch.dict("os.environ", {"TICKETING_PAYMENT_ADAPTER": "ebilling"})
     def test_unconfigured_ebilling_adapter_fails_before_order_reservation(self):
