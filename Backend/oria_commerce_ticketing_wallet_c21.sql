@@ -10,6 +10,17 @@ create table if not exists public.oria_commerce_ticketing_wallet_guards (
     created_at timestamptz not null default now()
 );
 
+-- Explicit scope marker: only events created by the standalone marketplace
+-- participate in the 250 XAF commission and organizer wallet. Oria's existing
+-- ticketing flow keeps its current commercial terms.
+create table if not exists public.oria_commerce_ticketing_marketplace_events (
+    event_id uuid primary key references public.oria_commerce_events(id) on delete restrict,
+    business_id uuid not null references public.oria_commerce_businesses(id) on delete restrict,
+    created_by_user_id uuid not null references auth.users(id) on delete restrict,
+    created_at timestamptz not null default now(),
+    constraint oria_commerce_ticketing_marketplace_events_pair_unique unique (event_id,business_id)
+);
+
 create table if not exists public.oria_commerce_ticketing_allocations (
     id uuid primary key default gen_random_uuid(),
     order_id uuid not null unique references public.oria_commerce_ticket_orders(id) on delete restrict,
@@ -82,17 +93,65 @@ create index if not exists oria_commerce_ticketing_payouts_business_idx
     on public.oria_commerce_ticketing_payout_requests (business_id, created_at desc);
 
 alter table public.oria_commerce_ticketing_wallet_guards enable row level security;
+alter table public.oria_commerce_ticketing_marketplace_events enable row level security;
 alter table public.oria_commerce_ticketing_allocations enable row level security;
 alter table public.oria_commerce_ticketing_payout_requests enable row level security;
 alter table public.oria_commerce_ticketing_ledger_entries enable row level security;
 
 revoke all on table public.oria_commerce_ticketing_wallet_guards from public, anon, authenticated, service_role;
+revoke all on table public.oria_commerce_ticketing_marketplace_events from public, anon, authenticated, service_role;
 revoke all on table public.oria_commerce_ticketing_allocations from public, anon, authenticated, service_role;
 revoke all on table public.oria_commerce_ticketing_payout_requests from public, anon, authenticated, service_role;
 revoke all on table public.oria_commerce_ticketing_ledger_entries from public, anon, authenticated, service_role;
 
 -- The ledger is append-only for application roles. Only security-definer RPCs
 -- may write it; each entry has a stable idempotency key.
+create or replace function public.oria_commerce_ticketing_marketplace_event_mark_v1(
+    p_user_id uuid, p_event_id uuid
+) returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+    v_event public.oria_commerce_events%rowtype;
+    v_role text;
+begin
+    select * into v_event
+      from public.oria_commerce_events e
+     where e.id=p_event_id
+     for update;
+    if not found then raise exception 'Ticket event not found' using errcode='P0002'; end if;
+
+    select m.role into v_role
+      from public.oria_commerce_members m
+     where m.business_id=v_event.business_id
+       and m.user_id=p_user_id
+       and m.status='active'
+     for update;
+    if not found or v_role not in ('owner','admin') then
+        raise exception 'Only a business owner or admin can enable marketplace sales' using errcode='42501';
+    end if;
+
+    if v_event.status <> 'draft' then
+        raise exception 'Only a new draft event can be registered in the standalone marketplace' using errcode='55000';
+    end if;
+
+    insert into public.oria_commerce_ticketing_marketplace_events (
+        event_id,business_id,created_by_user_id
+    ) values (
+        v_event.id,v_event.business_id,p_user_id
+    )
+    on conflict (event_id) do nothing;
+
+    return jsonb_build_object(
+        'event_id',v_event.id,
+        'business_id',v_event.business_id,
+        'marketplace_enabled',true
+    );
+end;
+$function$;
+
 create or replace function public.oria_commerce_ticketing_post_order_v1(p_order_id uuid)
 returns void
 language plpgsql
@@ -110,6 +169,15 @@ begin
      where o.id = p_order_id
      for update;
     if not found or v_order.payment_status not in ('paid','refunded') then
+        return;
+    end if;
+
+    -- Never charge Oria's legacy ticketing events: C21 applies only to events
+    -- explicitly registered by the standalone ticketing website.
+    if not exists (
+        select 1 from public.oria_commerce_ticketing_marketplace_events m
+         where m.event_id=v_order.event_id and m.business_id=v_order.business_id
+    ) then
         return;
     end if;
 
@@ -238,6 +306,8 @@ begin
     for v_order in
         select o.id
           from public.oria_commerce_ticket_orders o
+          join public.oria_commerce_ticketing_marketplace_events m
+            on m.event_id=o.event_id and m.business_id=o.business_id
          where o.payment_status in ('paid','refunded')
          order by o.created_at
     loop
@@ -246,13 +316,7 @@ begin
 end;
 $backfill$;
 
--- Existing legacy types remain readable. New or edited paid tickets must be
--- priced at >=250 XAF; zero-price tickets remain free and carry no commission.
-alter table public.oria_commerce_ticket_types
-    drop constraint if exists oria_commerce_ticket_types_marketplace_price;
-alter table public.oria_commerce_ticket_types
-    add constraint oria_commerce_ticket_types_marketplace_price
-    check (unit_price = 0 or unit_price >= 250) not valid;
+-- A minimum price is enforced at paid-order finalization only for marketplace events.
 
 create or replace function public.oria_commerce_ticketing_wallet_get_v1(
     p_user_id uuid, p_business_id uuid
@@ -466,6 +530,7 @@ begin
 end;
 $function$;
 
+revoke all on function public.oria_commerce_ticketing_marketplace_event_mark_v1(uuid,uuid) from public,anon,authenticated;
 revoke all on function public.oria_commerce_ticketing_post_order_v1(uuid) from public,anon,authenticated;
 revoke all on function public.oria_commerce_ticketing_order_ledger_trigger_v1() from public,anon,authenticated;
 revoke all on function public.oria_commerce_ticketing_wallet_get_v1(uuid,uuid) from public,anon,authenticated;
@@ -473,6 +538,7 @@ revoke all on function public.oria_commerce_ticketing_payout_request_create_v1(u
 revoke all on function public.oria_commerce_ticketing_payout_cancel_v1(uuid,uuid) from public,anon,authenticated;
 revoke all on function public.oria_commerce_ticketing_provider_fee_set_v1(uuid,bigint) from public,anon,authenticated;
 
+grant execute on function public.oria_commerce_ticketing_marketplace_event_mark_v1(uuid,uuid) to service_role;
 grant execute on function public.oria_commerce_ticketing_wallet_get_v1(uuid,uuid) to service_role;
 grant execute on function public.oria_commerce_ticketing_payout_request_create_v1(uuid,uuid,bigint,text,text) to service_role;
 grant execute on function public.oria_commerce_ticketing_payout_cancel_v1(uuid,uuid) to service_role;
