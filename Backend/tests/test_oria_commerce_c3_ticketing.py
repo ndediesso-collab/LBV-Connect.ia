@@ -219,6 +219,8 @@ class TicketingServiceTests(unittest.TestCase):
         self.client.responses["oria_commerce_public_order_create_v2"] = {
             "id": ORDER_ID, "reference": "EVT-ABC1234567", "payment_status": "pending_payment",
             "payer_name": "Aline Moussavou", "payer_phone": "+24106000999",
+            "payment_method": "airtel_money", "airtel_money_number": "+24107000123",
+            "payment_instructions": "Utilisez la référence de commande.",
         }
         result = self.service.create_public_order("after-school-party-a1b2c3d4", {
             "ticket_type_id": TYPE_ID,
@@ -238,6 +240,25 @@ class TicketingServiceTests(unittest.TestCase):
         self.assertNotIn("access_token", params)
         self.assertNotIn("access_token_sha256", result["order"])
         self.assertEqual(result["order"]["id"], ORDER_ID)
+        self.assertEqual(result["payment"]["adapter"], "manual_mobile_money")
+        self.assertEqual(result["payment"]["mode"], "manual_transfer")
+        self.assertEqual(result["payment"]["recipient_number"], "+24107000123")
+        self.assertFalse(result["payment"]["automatic_confirmation"])
+        self.assertFalse(result["payment"]["issues_tickets"])
+
+    @patch.dict("os.environ", {"TICKETING_PAYMENT_ADAPTER": "ebilling"})
+    def test_unconfigured_ebilling_adapter_fails_before_order_reservation(self):
+        with self.assertRaises(CommerceError):
+            self.service.create_public_order("after-school-party-a1b2c3d4", {
+                "ticket_type_id": TYPE_ID,
+                "quantity": 1,
+                "buyer_name": "Jean Mba",
+                "buyer_phone": "+24106000000",
+                "payer_name": "Aline Mba",
+                "payer_phone": "+24106000999",
+                "payment_method": "airtel_money",
+            })
+        self.assertEqual(self.client.calls, [])
 
     def test_public_payment_confirmation_uses_payer_details_saved_at_reservation(self):
         self.client.responses["oria_commerce_public_order_mark_payment_submitted_v3"] = {
