@@ -154,7 +154,7 @@ class PayoutRequestBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     amount: int = Field(gt=0, le=100000000000)
     payout_operator: Literal["airtel_money", "moov_money"]
-    payout_phone: str = Field(min_length=9, max_length=16, pattern=r"^\\+[1-9][0-9]{7,14}$")
+    payout_phone: str = Field(min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
 
 
 class CheckinBody(BaseModel):
