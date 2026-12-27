@@ -33,7 +33,7 @@ begin
     ) into v_business;
     v_business_id := (v_business->>'id')::uuid;
 
-    select public.oria_commerce_event_create_v1(
+    select public.oria_commerce_ticketing_marketplace_event_create_v1(
         v_owner,v_business_id,'c21-wallet-smoke','C21 Wallet Test Event',
         'Test du portefeuille billetterie','Libreville',
         now()+interval '7 days',now()+interval '8 days',
@@ -41,9 +41,9 @@ begin
         '+24107000991','+24106000991','Test uniquement'
     ) into v_event;
     v_event_id := (v_event->>'id')::uuid;
-
-    select public.oria_commerce_ticketing_marketplace_event_mark_v1(v_owner,v_event_id)
-      into v_order;
+    if v_event->>'marketplace_enabled' <> 'true' then
+        raise exception 'Marketplace event creation did not atomically mark the event';
+    end if;
 
     select public.oria_commerce_ticket_type_create_v1(
         v_owner,v_event_id,'Standard C21',null,3500,10
