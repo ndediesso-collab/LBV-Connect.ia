@@ -220,7 +220,7 @@ export default function OrganiserEventManagePage() {
             <div className="panel-heading"><div><p className="eyebrow">Configuration</p><h2>Vos catégories de billets</h2></div></div>
             {types.length === 0 ? <p className="muted-copy">Ajoutez au moins une catégorie pour pouvoir publier la vente.</p> : (
               <div className="ticket-type-list">
-                {types.map((item) => <div className="ticket-type-row" key={item.id}><span className="portal-event-icon"><Ticket size={17} /></span><span><strong>{item.name}</strong><small>{Math.max(0, item.quantity_total - item.sold)} disponible(s) / {item.quantity_total} au total</small></span><b>{money(item.unit_price, currency)}</b></div>)}
+                {types.map((item) => <div className="ticket-type-row" key={item.id}><span className="portal-event-icon"><Ticket size={17} /></span><span><strong>{item.name}</strong><small>{item.sold} vendu(s) / {item.quantity_total} au total</small></span><b>{money(item.unit_price, currency)}</b></div>)}
               </div>
             )}
             <form className="type-form" onSubmit={createType}>
