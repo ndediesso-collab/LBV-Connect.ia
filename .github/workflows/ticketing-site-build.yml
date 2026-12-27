@@ -1,0 +1,45 @@
+name: Standalone Ticketing Site
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "TicketingSite/**"
+      - ".github/workflows/ticketing-site-build.yml"
+  push:
+    branches: [main]
+    paths:
+      - "TicketingSite/**"
+      - ".github/workflows/ticketing-site-build.yml"
+
+jobs:
+  build:
+    name: TypeScript check and Next.js build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: TicketingSite
+    env:
+      NEXT_PUBLIC_API_URL: https://example.invalid
+      NEXT_PUBLIC_SITE_URL: http://localhost:3000
+      NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: build-only-placeholder
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: TicketingSite/package-lock.json
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Check TypeScript
+        run: npx tsc --noEmit
+
+      - name: Build Next.js app
+        run: npm run build
