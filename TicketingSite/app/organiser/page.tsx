@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { CalendarDays, LoaderCircle, LogOut, MapPin, Plus, Ticket, Users } from "lucide-react";
 import { organiserApi } from "@/lib/organiser-api";
