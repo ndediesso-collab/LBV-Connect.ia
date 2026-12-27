@@ -41,6 +41,8 @@ Le nouveau domaine et le nom de marque restent des valeurs à remplacer avant la
 - Création de catégories de billets et publication d'un événement.
 - Liste des commandes et validation manuelle des paiements.
 - Contrôle des billets par QR code via caméra ou saisie manuelle.
+- Espace portefeuille organisateur : solde disponible, ventes brutes, commissions, revenus nets, frais prestataire et historique des mouvements.
+- Demandes de reversement Airtel Money / Moov Money avec réservation atomique du montant et annulation sécurisée tant que la demande n'est pas prise en charge.
 - Réutilisation des PDF, QR codes, réservations et règles de stock du backend existant.
 
 ## API utilisée
@@ -60,10 +62,18 @@ Le nouveau domaine et le nom de marque restent des valeurs à remplacer avant la
 
 Le parcours de paiement eBilling n'est pas encore connecté. Le parcours manuel existant est conservé temporairement pour les tests et la compatibilité avec Oria Commerce. La future intégration PAYIN/USSD Push sera réalisée exclusivement côté backend : création de facture, callback signé et vérifié, puis émission automatique des billets après confirmation définitive.
 
-Règle commerciale validée : la plateforme prélève 250 XAF par billet payé, quel que soit son prix. Cette commission est déduite du montant de la vente ; le solde net est attribué à l'organisateur. Les frais eBilling sont suivis séparément. Le modèle de portefeuille et de reversement PAYOUT reste à implémenter et à faire valider contractuellement par Digitech Africa.
+Règle commerciale validée : la plateforme prélève 250 XAF par billet payé, quel que soit son prix. Cette commission est déduite du montant de la vente ; le solde net est attribué à l'organisateur. Les billets gratuits n'entraînent pas de commission. Le journal C21 enregistre chaque commande une seule fois et inverse la ventilation en cas de remboursement. Les frais eBilling sont suivis dans un champ séparé, sans être confondus avec la commission.
+
+Les demandes de reversement sont créées avec réservation transactionnelle du solde. L'organisateur peut annuler une demande qui attend encore la vérification. Une demande ne déclenche pas de transfert réel : le circuit PAYOUT eBilling n'est pas raccordé et les demandes doivent rester en vérification manuelle jusqu'à l'autorisation contractuelle et technique du prestataire.
 
 ## Limites du lot
 
-Les pages de gestion avancée (édition complète d'événement, bannières, remboursements et outils de reporting) restent à compléter. Les tests de build et tests d'intégration en environnement réel n'ont pas encore été exécutés.
+Le tableau de bord de rapprochement global plateforme et le traitement administratif des demandes PAYOUT (confirmation, échec définitif et cas ambigus) restent à compléter. L'intégration eBilling PAYIN/PAYOUT, les frais réels et les tests d'intégration en environnement réel ne sont pas encore activés.
 
 Le frontend et l'identité de la billetterie sont indépendants. Le backend FastAPI, Oria Commerce, le projet Supabase et l'authentification restent partagés avec Oria. Les nouvelles fonctions de billetterie doivent étendre les services existants sans dupliquer ni casser les parcours Oria.
+
+## Migration du portefeuille
+
+Après C20, exécuter une seule fois `Backend/oria_commerce_ticketing_wallet_c21.sql` sur le projet Supabase partagé. Cette migration crée le journal, les ventilations de commandes, les demandes de reversement et les RPC privées du portefeuille. Elle reprend aussi une fois les anciennes commandes déjà payées ou remboursées.
+
+La CI applique C20 puis C21 sur PostgreSQL jetable et vérifie la commission, l'idempotence, les remboursements et la réservation/libération de fonds. La migration n'est pas appliquée automatiquement en production.
