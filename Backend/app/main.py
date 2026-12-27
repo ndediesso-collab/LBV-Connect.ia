@@ -44,7 +44,7 @@ from app.route.oria_code import router as oria_code_router
 from app.route.oria_code_agent import router as oria_code_agent_router
 from app.route.oria_code_wallet_payments import router as oria_code_wallet_payments_router
 from app.route.oria_code_snapshots import router as oria_code_snapshots_router
-
+
 from app.route.oria_code_workspace import router as oria_code_workspace_router
 from app.route.oria_code_runtime import router as oria_code_runtime_router
 from app.route.oria_code_runtime_events import router as oria_code_runtime_events_router
@@ -115,6 +115,13 @@ ORIA_PRODUCTION_ORIGINS = [
     "https://www.myoriaai.com",
 ]
 
+# Additional exact origins for the independent ticketing frontend.
+TICKETING_SITE_ORIGINS = [
+    origin.strip().rstrip("/")
+    for origin in os.getenv("TICKETING_SITE_ORIGINS", "").split(",")
+    if origin.strip()
+]
+
 
 # Previews Vercel du projet
 VERCEL_ORIGIN_REGEX = (
@@ -140,6 +147,7 @@ app.add_middleware(
     allow_origins=[
         VERCEL_PRODUCTION_ORIGIN,
         *ORIA_PRODUCTION_ORIGINS,
+        *TICKETING_SITE_ORIGINS,
     ],
 
     # Previews Vercel et développement local
@@ -208,7 +216,7 @@ app.include_router(oria_plugins_router)
 app.include_router(oria_code_router)
 app.include_router(oria_code_agent_router)
 app.include_router(oria_code_wallet_payments_router)
-app.include_router(oria_code_snapshots_router)
+app.include_router(oria_code_snapshots_router)
 app.include_router(oria_code_workspace_router)
 app.include_router(oria_code_runtime_router)
 app.include_router(oria_code_runtime_events_router)
