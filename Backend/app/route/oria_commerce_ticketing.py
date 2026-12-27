@@ -461,6 +461,11 @@ def checkin_ticket(
     return _run(ticketing_service.checkin, user_id, str(event_id), str(body.qr_token))
 
 
+@public_router.get("/events")
+def list_public_events(limit: int = 12):
+    return {"events": _run(ticketing_service.list_public_events, limit)}
+
+
 @public_router.get("/events/{slug}")
 def get_public_event(slug: str):
     return {"event": _run(ticketing_service.get_public_event, slug)}
