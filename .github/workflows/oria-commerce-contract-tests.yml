@@ -379,3 +379,18 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_commerce_c19_editable_ticketing_smoke_test.sql
+
+      - name: Apply ORIA Commerce checkout and organizer payment compatibility C20
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_commerce_c20_ticketing_checkout_operations_fix.sql
+
+      - name: Apply ticketing marketplace wallet and payout reservation C21
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_commerce_ticketing_wallet_c21.sql
+
+      - name: Run ticketing wallet commission, refund and payout reservation C21 smoke test
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_commerce_ticketing_wallet_c21_smoke_test.sql
