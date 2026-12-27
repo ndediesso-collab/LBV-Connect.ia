@@ -543,6 +543,36 @@ class OriaCommerceTicketingService:
             "p_reason": cleaned,
         })
 
+    def get_ticketing_admin_overview(self) -> dict[str, Any]:
+        return self._object("oria_commerce_ticketing_admin_overview_v1", {})
+
+    def update_ticketing_payout_admin(
+        self,
+        payout_request_id: str,
+        status: str,
+        provider_reference: str | None = None,
+        admin_note: str | None = None,
+    ) -> dict[str, Any]:
+        allowed = {"processing", "ambiguous", "completed", "failed"}
+        if status not in allowed:
+            raise CommerceError(422, "Statut de reversement invalide.")
+        reference = str(provider_reference or "").strip() or None
+        note = str(admin_note or "").strip() or None
+        if reference and not 3 <= len(reference) <= 160:
+            raise CommerceError(422, "La référence de paiement doit contenir entre 3 et 160 caractères.")
+        if note and len(note) > 1000:
+            raise CommerceError(422, "La note administrative est trop longue.")
+        if status == "completed" and not reference:
+            raise CommerceError(422, "La référence du transfert confirmé est obligatoire.")
+        if status in {"ambiguous", "failed"} and not note:
+            raise CommerceError(422, "Une explication est obligatoire pour ce statut.")
+        return self._object("oria_commerce_ticketing_payout_admin_update_v1", {
+            "p_payout_request_id": _uuid(payout_request_id, "demande de reversement"),
+            "p_status": status,
+            "p_provider_reference": reference,
+            "p_admin_note": note,
+        })
+
     def get_ticketing_wallet(self, user_id: str, business_id: str) -> dict[str, Any]:
         return self._object("oria_commerce_ticketing_wallet_get_v1", {
             "p_user_id": _uuid(user_id, "utilisateur"),
