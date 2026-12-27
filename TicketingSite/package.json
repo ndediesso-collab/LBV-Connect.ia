@@ -13,7 +13,8 @@
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "@supabase/ssr": "^0.12.4",
-    "@supabase/supabase-js": "^2.112.3"
+    "@supabase/supabase-js": "^2.112.3",
+    "jsqr": "^1.4.0"
   },
   "devDependencies": {
     "@types/node": "^20",
