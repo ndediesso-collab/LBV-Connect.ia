@@ -153,6 +153,11 @@ export default function OrganiserEventManagePage() {
 
   async function createType(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
+    const unitPrice = Number(form.unit_price);
+    if (!Number.isSafeInteger(unitPrice) || unitPrice < 0 || (unitPrice > 0 && unitPrice < 250)) {
+      setError("Un billet payant doit coûter au moins 250 FCFA. Indiquez 0 pour un billet gratuit.");
+      return;
+    }
     setSaving(true);
     setError("");
     setNotice("");
