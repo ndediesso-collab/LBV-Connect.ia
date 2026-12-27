@@ -4,17 +4,18 @@ import { EventSummary, formatDate, publicApi } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 
-async function loadEvents(): Promise<EventSummary[]> {
+async function loadEvents(): Promise<{ events: EventSummary[]; unavailable: boolean }> {
   try {
     const payload = await publicApi<{ events: EventSummary[] }>("/public/commerce/events?limit=24");
-    return payload.events || [];
+    return { events: payload.events || [], unavailable: false };
   } catch {
-    return [];
+    return { events: [], unavailable: true };
   }
 }
 
 export default async function HomePage() {
-  const events = await loadEvents();
+  const catalogue = await loadEvents();
+  const events = catalogue.events;
 
   return (
     <main className="site-shell">
@@ -98,8 +99,10 @@ export default async function HomePage() {
         ) : (
           <div className="empty-state">
             <span className="empty-icon"><CalendarDays size={24} /></span>
-            <h3>Les prochains événements arrivent.</h3>
-            <p>Les événements publiés apparaîtront ici. Revenez bientôt pour découvrir les prochaines sorties.</p>
+            <h3>{catalogue.unavailable ? "Le catalogue est momentanément indisponible." : "Les prochains événements arrivent."}</h3>
+            <p>{catalogue.unavailable
+              ? "Le service de billetterie rencontre un problème temporaire. Réessayez dans quelques instants."
+              : "Les événements publiés apparaîtront ici. Revenez bientôt pour découvrir les prochaines sorties."}</p>
           </div>
         )}
       </section>
