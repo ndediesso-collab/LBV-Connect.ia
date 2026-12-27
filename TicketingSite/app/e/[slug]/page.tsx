@@ -7,6 +7,17 @@ import type { FormEvent } from "react";
 import { ArrowLeft, ArrowUpRight, CalendarDays, CheckCircle2, Clock3, Download, LoaderCircle, MapPin, ShieldCheck, Ticket, Wallet } from "lucide-react";
 import { API_URL, formatDate, formatMoney, PublicEvent, publicApi } from "@/lib/api";
 
+type PaymentInstructions = {
+  adapter: string;
+  mode: "manual_transfer";
+  provider: "airtel_money" | "moov_money";
+  status: string;
+  recipient_number: string;
+  instructions: string;
+  automatic_confirmation: boolean;
+  issues_tickets: boolean;
+};
+
 type OrderData = {
   order: {
     reference: string;
@@ -56,6 +67,7 @@ export default function EventCheckoutPage() {
   const [paymentMethod, setPaymentMethod] = useState<"airtel_money" | "moov_money">("airtel_money");
   const [accessToken, setAccessToken] = useState("");
   const [order, setOrder] = useState<OrderData | null>(null);
+  const [paymentInstructions, setPaymentInstructions] = useState<PaymentInstructions | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -93,7 +105,36 @@ export default function EventCheckoutPage() {
         if (savedToken && savedToken.length >= 32 && savedToken.length <= 256) {
           setAccessToken(savedToken);
           const savedOrder = await publicApi<OrderData>("/public/commerce/orders/" + encodeURIComponent(savedToken));
-          if (active) setOrder(savedOrder);
+          if (active) {
+            setOrder(savedOrder);
+            const savedPayment = window.sessionStorage.getItem("ticket-payment:" + slug);
+            if (savedPayment) {
+              try {
+                const parsed = JSON.parse(savedPayment) as PaymentInstructions;
+                if (parsed?.mode === "manual_transfer" && parsed.recipient_number) setPaymentInstructions(parsed);
+              } catch {
+                window.sessionStorage.removeItem("ticket-payment:" + slug);
+              }
+            }
+            if (!window.sessionStorage.getItem("ticket-payment:" + slug)) {
+              const restoredMethod = savedOrder.order.payment_method as "airtel_money" | "moov_money";
+              const restoredNumber = restoredMethod === "airtel_money"
+                ? payload.event.airtel_money_number
+                : payload.event.moov_money_number;
+              if (restoredNumber) {
+                setPaymentInstructions({
+                  adapter: "manual_mobile_money",
+                  mode: "manual_transfer",
+                  provider: restoredMethod,
+                  status: "awaiting_customer_transfer",
+                  recipient_number: restoredNumber,
+                  instructions: payload.event.payment_instructions || "Effectuez le transfert Mobile Money puis déclarez le paiement.",
+                  automatic_confirmation: false,
+                  issues_tickets: false
+                });
+              }
+            }
+          }
         }
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : "Événement indisponible.");
@@ -116,7 +157,7 @@ export default function EventCheckoutPage() {
     setError("");
     setNotice("");
     try {
-      const payload = await publicApi<{ access_token: string }>("/public/commerce/events/" + encodeURIComponent(slug) + "/orders", {
+      const payload = await publicApi<{ access_token: string; payment: PaymentInstructions }>("/public/commerce/events/" + encodeURIComponent(slug) + "/orders", {
         method: "POST",
         body: JSON.stringify({
           ticket_type_id: selectedType,
@@ -130,7 +171,9 @@ export default function EventCheckoutPage() {
         })
       });
       setAccessToken(payload.access_token);
+      setPaymentInstructions(payload.payment);
       window.sessionStorage.setItem("ticket-order:" + slug, payload.access_token);
+      window.sessionStorage.setItem("ticket-payment:" + slug, JSON.stringify(payload.payment));
       await loadOrder(payload.access_token);
       setNotice("Votre réservation est créée. Effectuez le paiement sur le numéro indiqué, puis confirmez-le ci-dessous.");
     } catch (err) {
@@ -175,7 +218,9 @@ export default function EventCheckoutPage() {
 
   function newOrder() {
     window.sessionStorage.removeItem("ticket-order:" + slug);
+    window.sessionStorage.removeItem("ticket-payment:" + slug);
     setAccessToken("");
+    setPaymentInstructions(null);
     setOrder(null);
     setNotice("");
     setError("");
@@ -289,9 +334,9 @@ export default function EventCheckoutPage() {
               {!isPaid && (
                 <div className="payment-instructions">
                   <div className="instruction-title"><Wallet size={18} /><strong>Instructions de paiement</strong></div>
-                  <p>Effectuez le transfert via {order.order.payment_method === "airtel_money" ? "Airtel Money" : "Moov Money"} sur le numéro de l'organisateur :</p>
-                  <strong className="payment-number">{order.order.payment_method === "airtel_money" ? event.airtel_money_number : event.moov_money_number || "Numéro non renseigné"}</strong>
-                  {event.payment_instructions && <p className="instruction-note">{event.payment_instructions}</p>}
+                  <p>Effectuez le transfert via {order.order.payment_method === "airtel_money" ? "Airtel Money" : "Moov Money"} vers le numéro de collecte indiqué :</p>
+                  <strong className="payment-number">{paymentInstructions?.recipient_number || (order.order.payment_method === "airtel_money" ? event.airtel_money_number : event.moov_money_number) || "Numéro non renseigné"}</strong>
+                  {(paymentInstructions?.instructions || event.payment_instructions) && <p className="instruction-note">{paymentInstructions?.instructions || event.payment_instructions}</p>}
                   {order.order.payment_status === "pending_payment" && <button type="button" className="button button-dark full-button" onClick={submitPayment} disabled={saving}>{saving ? <LoaderCircle className="spin" size={18} /> : <CheckCircle2 size={18} />} J'ai effectué le paiement</button>}
                   <button type="button" className="button button-light full-button" onClick={refreshOrder} disabled={saving}><Clock3 size={17} /> Actualiser le statut</button>
                 </div>
