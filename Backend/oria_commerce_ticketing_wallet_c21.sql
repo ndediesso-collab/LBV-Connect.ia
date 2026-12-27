@@ -91,6 +91,9 @@ create index if not exists oria_commerce_ticketing_allocations_business_idx
     on public.oria_commerce_ticketing_allocations (business_id, created_at desc);
 create index if not exists oria_commerce_ticketing_payouts_business_idx
     on public.oria_commerce_ticketing_payout_requests (business_id, created_at desc);
+create unique index if not exists oria_commerce_ticketing_payout_provider_reference_uidx
+    on public.oria_commerce_ticketing_payout_requests (provider_reference)
+    where provider_reference is not null;
 
 alter table public.oria_commerce_ticketing_wallet_guards enable row level security;
 alter table public.oria_commerce_ticketing_marketplace_events enable row level security;
@@ -149,6 +152,33 @@ begin
         'business_id',v_event.business_id,
         'marketplace_enabled',true
     );
+end;
+$function$;
+
+create or replace function public.oria_commerce_ticketing_marketplace_event_create_v1(
+    p_user_id uuid, p_business_id uuid, p_slug text, p_title text, p_description text,
+    p_venue text, p_starts_at timestamptz, p_ends_at timestamptz,
+    p_sales_open_at timestamptz, p_sales_close_at timestamptz,
+    p_airtel_money_number text, p_moov_money_number text, p_payment_instructions text
+) returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+    v_event jsonb;
+begin
+    -- Calling both C3 event creation and marketplace registration in the same
+    -- transaction prevents an orphan draft if the marketplace mark fails.
+    v_event := public.oria_commerce_event_create_v1(
+        p_user_id,p_business_id,p_slug,p_title,p_description,p_venue,
+        p_starts_at,p_ends_at,p_sales_open_at,p_sales_close_at,
+        p_airtel_money_number,p_moov_money_number,p_payment_instructions
+    );
+    perform public.oria_commerce_ticketing_marketplace_event_mark_v1(
+        p_user_id,(v_event->>'id')::uuid
+    );
+    return v_event || jsonb_build_object('marketplace_enabled',true);
 end;
 $function$;
 
@@ -607,7 +637,7 @@ declare
     v_reference text := nullif(btrim(coalesce(p_provider_reference,'')),'');
     v_note text := nullif(btrim(coalesce(p_admin_note,'')),'');
 begin
-    if p_status not in ('processing','ambiguous','completed','failed') then
+    if p_status is null or p_status not in ('processing','ambiguous','completed','failed') then
         raise exception 'Unsupported payout status transition' using errcode='22023';
     end if;
     if v_reference is not null and char_length(v_reference) not between 3 and 160 then
@@ -702,6 +732,7 @@ end;
 $function$;
 
 revoke all on function public.oria_commerce_ticketing_marketplace_event_mark_v1(uuid,uuid) from public,anon,authenticated;
+revoke all on function public.oria_commerce_ticketing_marketplace_event_create_v1(uuid,uuid,text,text,text,text,timestamptz,timestamptz,timestamptz,timestamptz,text,text,text) from public,anon,authenticated;
 revoke all on function public.oria_commerce_ticketing_post_order_v1(uuid) from public,anon,authenticated;
 revoke all on function public.oria_commerce_ticketing_order_ledger_trigger_v1() from public,anon,authenticated;
 revoke all on function public.oria_commerce_ticketing_wallet_get_v1(uuid,uuid) from public,anon,authenticated;
@@ -712,6 +743,7 @@ revoke all on function public.oria_commerce_ticketing_payout_admin_update_v1(uui
 revoke all on function public.oria_commerce_ticketing_provider_fee_set_v1(uuid,bigint) from public,anon,authenticated;
 
 grant execute on function public.oria_commerce_ticketing_marketplace_event_mark_v1(uuid,uuid) to service_role;
+grant execute on function public.oria_commerce_ticketing_marketplace_event_create_v1(uuid,uuid,text,text,text,text,timestamptz,timestamptz,timestamptz,timestamptz,text,text,text) to service_role;
 grant execute on function public.oria_commerce_ticketing_wallet_get_v1(uuid,uuid) to service_role;
 grant execute on function public.oria_commerce_ticketing_payout_request_create_v1(uuid,uuid,bigint,text,text) to service_role;
 grant execute on function public.oria_commerce_ticketing_payout_cancel_v1(uuid,uuid) to service_role;
