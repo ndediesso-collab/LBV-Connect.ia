@@ -164,7 +164,8 @@ export default function OrganiserDashboardPage() {
           sales_close_at: toIso(eventForm.sales_close_at),
           airtel_money_number: eventForm.airtel_money_number.trim() || null,
           moov_money_number: eventForm.moov_money_number.trim() || null,
-          payment_instructions: eventForm.payment_instructions.trim() || null
+          payment_instructions: eventForm.payment_instructions.trim() || null,
+          marketplace_mode: true
         })
       });
       router.push("/organiser/evenement/" + payload.event.id);
