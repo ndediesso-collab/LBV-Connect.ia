@@ -448,3 +448,25 @@ button, a { -webkit-tap-highlight-color: transparent; }
   .admin-payout-actions { grid-template-columns: 1fr; }
   .admin-payout-actions .button { width: 100%; }
 }
+
+
+/* QR poster export sizes and print canvas */
+.poster-panel { display: grid; gap: 18px; }
+.poster-toolbar { display: flex; align-items: end; justify-content: space-between; gap: 15px; }
+.poster-toolbar label { display: grid; gap: 7px; color: #77716a; font-size: 10px; font-weight: 800; }
+.poster-toolbar select { min-height: 42px; min-width: 255px; padding: 0 12px; border: 1px solid var(--line); border-radius: 9px; background: #fff; color: var(--ink); font-size: 11px; }
+.poster-toolbar > span { color: #928b83; font-size: 9px; font-variant-numeric: tabular-nums; }
+.poster-preview { width: min(100%,560px); margin: 0 auto; overflow: hidden; border-radius: 12px; background: #eeeae5; box-shadow: 0 12px 32px rgba(0,0,0,.1); }
+.poster-canvas { display: block; width: 100%; height: auto; border-radius: 12px; }
+@media (max-width: 560px) {
+  .poster-toolbar { align-items: stretch; flex-direction: column; }
+  .poster-toolbar select { width: 100%; min-width: 0; }
+}
+@media print {
+  @page { margin: 0; }
+  body { background: #fff !important; }
+  .poster-shell, .poster-shell * { visibility: hidden !important; }
+  .poster-preview, .poster-preview * { visibility: visible !important; }
+  .poster-preview { position: absolute !important; inset: 0 !important; display: flex !important; align-items: center !important; justify-content: center !important; width: 100vw !important; height: 100vh !important; margin: 0 !important; overflow: visible !important; border-radius: 0 !important; background: #fff !important; box-shadow: none !important; }
+  .poster-canvas { width: auto !important; height: 98vh !important; max-width: 100vw !important; max-height: 98vh !important; border-radius: 0 !important; }
+}
