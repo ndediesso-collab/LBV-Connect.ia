@@ -143,6 +143,10 @@ export default function OrganiserDashboardPage() {
   async function createEvent(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!businessId) return;
+    if (!eventForm.airtel_money_number.trim() && !eventForm.moov_money_number.trim()) {
+      setError("Renseignez au moins un numéro Airtel Money ou Moov Money pour recevoir les paiements dans le parcours actuel.");
+      return;
+    }
     setSaving(true);
     setError("");
     setNotice("");
@@ -264,7 +268,7 @@ export default function OrganiserDashboardPage() {
               <label>Numéro Moov Money<input maxLength={24} value={eventForm.moov_money_number} onChange={(event) => setEventForm((old) => ({ ...old, moov_money_number: event.target.value }))} placeholder="+241…" /></label>
               <label className="wide">Consignes de paiement<textarea rows={2} maxLength={2000} value={eventForm.payment_instructions} onChange={(event) => setEventForm((old) => ({ ...old, payment_instructions: event.target.value }))} /></label>
             </div>
-            <div className="modal-actions"><button type="button" className="button button-light" onClick={() => setShowEventForm(false)}>Annuler</button><button type="submit" className="button button-dark" disabled={saving || !eventForm.title.trim() || !eventForm.venue.trim() || !eventForm.starts_at}>{saving ? <LoaderCircle className="spin" size={16} /> : <Plus size={16} />} Créer l'événement</button></div>
+            <div className="modal-actions"><button type="button" className="button button-light" onClick={() => setShowEventForm(false)}>Annuler</button><button type="submit" className="button button-dark" disabled={saving || !eventForm.title.trim() || !eventForm.venue.trim() || !eventForm.starts_at || (!eventForm.airtel_money_number.trim() && !eventForm.moov_money_number.trim())}>{saving ? <LoaderCircle className="spin" size={16} /> : <Plus size={16} />} Créer l'événement</button></div>
           </form>
         </div>
       )}
