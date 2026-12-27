@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { CalendarDays, LoaderCircle, LogOut, MapPin, Plus, Ticket, Users } from "lucide-react";
+import { CalendarDays, LoaderCircle, LogOut, MapPin, Plus, Ticket, Users, Wallet } from "lucide-react";
 import { organiserApi } from "@/lib/organiser-api";
 import { createClient } from "@/lib/supabase";
 
@@ -196,7 +196,12 @@ export default function OrganiserDashboardPage() {
             <h1>Vos événements.</h1>
             <p>Créez vos événements, configurez vos billets et suivez vos ventes depuis un seul espace.</p>
           </div>
-          {businesses.length > 0 && <button type="button" className="button button-dark" onClick={() => { setShowEventForm(true); setError(""); }}><Plus size={17} /> Créer un événement</button>}
+          {businesses.length > 0 && (
+            <div className="portal-heading-actions">
+              <Link href={"/organiser/solde/" + businessId} className="button button-light"><Wallet size={17} /> Mon solde</Link>
+              <button type="button" className="button button-dark" onClick={() => { setShowEventForm(true); setError(""); }}><Plus size={17} /> Créer un événement</button>
+            </div>
+          )}
         </div>
 
         {error && <div className="feedback error" role="alert">{error}</div>}
