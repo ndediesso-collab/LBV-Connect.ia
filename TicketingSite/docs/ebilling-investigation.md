@@ -59,3 +59,17 @@ Contacts affichés par Digitech Africa :
 - Présentation des solutions Digitech Africa : https://www.digitech-africa.com/produits-et-services/
 
 Cette note est une synthèse documentaire et non une confirmation contractuelle. Les tarifs, pays/opérateurs activés, reversements et conditions de compte doivent être validés directement auprès du prestataire.
+## Précisions ajoutées après vérification de la documentation en ligne
+
+- L'espace développeur confirme que l'authentification actuelle est Cognito OAuth2 / Bearer. Les dates de fin de Basic Auth sont passées : LAB depuis le 30 juin 2026 et Production depuis le 31 août 2026.
+- Jeton LAB : `https://lab.billing-easy.net/oauth/token`. La documentation Cognito donne le jeton Production à `https://stg.billing-easy.com/oauth/token`. L'URL de base API Production doit être confirmée dans les informations de compte marchand avant mise en production.
+- Un token est annoncé valable 3600 secondes. Il faut le mettre en cache côté serveur, demander uniquement les scopes activés sur le compte et ne jamais journaliser le token.
+- Le guide SIMU confirme que la réponse `PENDING` après USSD Push est un accusé de réception et non un paiement final. Les scénarios réussite, échec, expiration, ambigu et introuvable doivent être réconciliés ; utiliser des références externes uniques à chaque tentative.
+- Le site public d'eBilling présente des transferts PAYOUT en masse et des remboursements automatiques. Le guide Shap précise que les clés/callbacks API PAYOUT sont distincts des identifiants PAYIN Cognito. Cela prouve l'existence de capacités de décaissement groupé, mais pas un split settlement atomique au moment de la vente pour plusieurs organisateurs.
+- Le guide Shap permet de suivre le montant et les frais par transaction ainsi que les soldes payin/payout. Il ne donne toujours pas de grille publique précise des frais appliqués à un marchand donné.
+
+Sources complémentaires vérifiées le 27 décembre 2026 :
+- https://ebilling-pay.com/developer/cognito
+- https://ebilling-pay.com/developer/simu
+- https://ebilling-pay.com/developer/shap
+- https://ebilling-pay.com/
