@@ -166,3 +166,24 @@ Configurer ensuite `ORIA_WHATSAPP_TICKET_TEMPLATE_NAME=oria_ticket_delivery` et 
 
 - `Backend/tests/test_oria_whatsapp_cloud.py` teste la vérification HMAC, la normalisation du numéro, l'envoi Graph API simulé et la vérification du challenge webhook.
 - Le workflow CI compile les nouveaux modules Assistant / WhatsApp et exécute ces tests hors ligne.
+
+
+## Portefeuille organisateur et commission — C21
+
+C21 ajoute une comptabilité propre à la billetterie, en réutilisant les commandes, événements et billets C3 existants.
+
+- Chaque commande qui passe en état `paid` est ventilée une seule fois, au niveau base de données : montant brut encaissé, commission plateforme de 250 XAF par billet payé, puis montant net attribué à l'organisateur.
+- Une commande gratuite n'entraîne aucune commission. Les billets payants doivent avoir un prix unitaire suffisant pour couvrir la commission.
+- Les écritures sont append-only et protégées par une clé d'idempotence unique par vente, remboursement ou réservation de reversement.
+- Un remboursement génère les écritures inverses de l'affectation initiale. Les frais de prestataire restent séparés de la commission plateforme.
+- Chaque organisation ne peut consulter que son propre portefeuille. L'accès est réservé aux propriétaires et administrateurs de l'organisation.
+- La demande de reversement réserve le solde disponible sous verrou transactionnel, ce qui bloque les demandes concurrentes qui dépasseraient le montant disponible. Une annulation est possible tant que la demande est en attente de vérification et libère la réservation.
+- Les états `processing` et `ambiguous` gardent le montant réservé. Le transfert réel, sa confirmation, l'échec définitif et la réconciliation PAYOUT doivent être activés dans une étape administrative dédiée après validation contractuelle du fournisseur.
+
+### RPC et routes ajoutées
+
+- `GET /commerce/businesses/{business_id}/wallet`
+- `POST /commerce/businesses/{business_id}/payout-requests`
+- `POST /commerce/payout-requests/{payout_request_id}/cancel`
+
+La migration `Backend/oria_commerce_ticketing_wallet_c21.sql` doit être exécutée après C20. Elle n'est pas lancée automatiquement au démarrage du backend. Le test SQL `Backend/tests/sql/oria_commerce_ticketing_wallet_c21_smoke_test.sql` couvre le split 7 000 = 500 de commission + 6 500 de net organisateur, la non-duplication des écritures, le suivi séparé des frais, la réservation/libération et l'inversion au remboursement.
