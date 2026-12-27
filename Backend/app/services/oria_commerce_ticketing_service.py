@@ -16,6 +16,7 @@ from urllib.parse import quote
 from uuid import UUID
 
 from app.services.oria_commerce_service import CommerceError
+from app.services.oria_commerce_ticketing_payments import get_ticketing_payment_adapter
 
 
 PAYMENT_METHODS = {"airtel_money", "moov_money", "cash", "other"}
@@ -279,6 +280,7 @@ class OriaCommerceTicketingService:
         return events
 
     def create_public_order(self, slug: str, fields: Mapping[str, Any]) -> dict[str, Any]:
+        adapter = get_ticketing_payment_adapter()
         method = fields.get("payment_method")
         if method not in ONLINE_PAYMENT_METHODS:
             raise CommerceError(422, "Choisis Airtel Money ou Moov Money.")
@@ -301,11 +303,16 @@ class OriaCommerceTicketingService:
             "p_payment_method": method,
             "p_access_token_sha256": token_hash,
         })
-        return {"order": order, "access_token": raw_token}
+        return {
+            "order": order,
+            "access_token": raw_token,
+            "payment": adapter.prepare_checkout(order),
+        }
 
     def submit_public_payment(
         self, access_token: str, payer_name: str | None = None, payer_phone: str | None = None,
     ) -> dict[str, Any]:
+        get_ticketing_payment_adapter()  # fail closed if the manual adapter is disabled
         # Compatibility for clients with an older pending reservation. New reservations
         # persist these fields before checkout and only confirm the transfer here.
         name = str(payer_name or "").strip()
