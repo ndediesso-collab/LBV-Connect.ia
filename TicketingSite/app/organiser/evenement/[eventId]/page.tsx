@@ -27,6 +27,19 @@ type TicketType = {
   sold: number;
   is_active: boolean;
 };
+type EventAnalytics = {
+  event_id: string;
+  event_title: string;
+  views: number;
+  checkout_starts: number;
+  paid_orders: number;
+  paid_tickets: number;
+  checked_in_tickets: number;
+  checkout_conversion_rate: number;
+  purchase_conversion_rate: number;
+  checkin_rate: number;
+};
+
 type Order = {
   id: string;
   reference: string;
@@ -63,6 +76,7 @@ export default function OrganiserEventManagePage() {
   const [event, setEvent] = useState<EventRecord | null>(null);
   const [types, setTypes] = useState<TicketType[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [analytics, setAnalytics] = useState<EventAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -72,14 +86,16 @@ export default function OrganiserEventManagePage() {
   const [paymentReference, setPaymentReference] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
-    const [eventPayload, typePayload, orderPayload] = await Promise.all([
+    const [eventPayload, typePayload, orderPayload, analyticsPayload] = await Promise.all([
       organiserApi<{ event: EventRecord }>("/commerce/events/" + eventId),
       organiserApi<{ ticket_types: TicketType[] }>("/commerce/events/" + eventId + "/ticket-types"),
-      organiserApi<{ orders: Order[] }>("/commerce/events/" + eventId + "/orders")
+      organiserApi<{ orders: Order[] }>("/commerce/events/" + eventId + "/orders"),
+      organiserApi<{ analytics: EventAnalytics }>("/commerce/events/" + eventId + "/analytics").catch(() => null)
     ]);
     setEvent(eventPayload.event);
     setTypes(typePayload.ticket_types || []);
     setOrders(orderPayload.orders || []);
+    setAnalytics(analyticsPayload?.analytics || null);
   }, [eventId]);
 
   useEffect(() => {
@@ -214,6 +230,26 @@ export default function OrganiserEventManagePage() {
           <div><span>Commandes payées</span><strong>{paidOrders.length}</strong></div>
           <div><span>Recettes confirmées</span><strong>{money(revenue, orders[0]?.currency || "XAF")}</strong></div>
         </div>
+
+        {analytics && (
+          <section className="portal-panel analytics-panel">
+            <div className="panel-heading">
+              <div><p className="eyebrow">Performance du lien</p><h2>Audience et conversion.</h2></div>
+              <span className="event-count">MESURES AUTOMATIQUES</span>
+            </div>
+            <div className="portal-stats analytics-stats">
+              <div><span>Vues uniques</span><strong>{analytics.views}</strong></div>
+              <div><span>Réservations commencées</span><strong>{analytics.checkout_starts}</strong></div>
+              <div><span>Commandes payées</span><strong>{analytics.paid_orders}</strong></div>
+              <div><span>Billets payés</span><strong>{analytics.paid_tickets}</strong></div>
+              <div><span>Entrées validées</span><strong>{analytics.checked_in_tickets}</strong></div>
+              <div><span>Conversion visite → achat</span><strong>{analytics.purchase_conversion_rate.toFixed(1)} %</strong></div>
+              <div><span>Conversion visite → réservation</span><strong>{analytics.checkout_conversion_rate.toFixed(1)} %</strong></div>
+              <div><span>Taux de contrôle</span><strong>{analytics.checkin_rate.toFixed(1)} %</strong></div>
+            </div>
+            <p className="muted-copy">Une visite est comptée une fois par navigateur et par journée UTC. Les identifiants visiteurs sont hachés côté serveur ; aucune adresse IP n'est enregistrée pour ces statistiques.</p>
+          </section>
+        )}
 
         <div className="manage-grid">
           <section className="portal-panel">
