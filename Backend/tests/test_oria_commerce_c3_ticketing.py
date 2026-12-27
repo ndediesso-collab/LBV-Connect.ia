@@ -68,6 +68,50 @@ class TicketingServiceTests(unittest.TestCase):
         self.client = FakeSupabaseClient()
         self.service = OriaCommerceTicketingService(self.client)
 
+    def test_ticketing_wallet_uses_owner_scoped_rpc(self):
+        self.client.responses["oria_commerce_ticketing_wallet_get_v1"] = {
+            "business_id": BUSINESS_ID, "available_balance": 2750,
+        }
+        result = self.service.get_ticketing_wallet(USER_ID, BUSINESS_ID)
+        name, params = self.client.calls[-1]
+        self.assertEqual(name, "oria_commerce_ticketing_wallet_get_v1")
+        self.assertEqual(params, {"p_user_id": USER_ID, "p_business_id": BUSINESS_ID})
+        self.assertEqual(result["available_balance"], 2750)
+
+    def test_payout_request_validates_mobile_number_and_uses_atomic_rpc(self):
+        self.client.responses["oria_commerce_ticketing_payout_request_create_v1"] = {
+            "request": {"id": ORDER_ID, "status": "pending_review"},
+            "available_balance": 1750,
+        }
+        result = self.service.create_ticketing_payout_request(
+            USER_ID, BUSINESS_ID, 1000, "airtel_money", "+24106000000",
+        )
+        name, params = self.client.calls[-1]
+        self.assertEqual(name, "oria_commerce_ticketing_payout_request_create_v1")
+        self.assertEqual(params["p_amount"], 1000)
+        self.assertEqual(params["p_payout_operator"], "airtel_money")
+        self.assertEqual(params["p_payout_phone"], "+24106000000")
+        self.assertEqual(result["available_balance"], 1750)
+
+        with self.assertRaises(CommerceError):
+            self.service.create_ticketing_payout_request(
+                USER_ID, BUSINESS_ID, 1000, "airtel_money", "060000000",
+            )
+        with self.assertRaises(CommerceError):
+            self.service.create_ticketing_payout_request(
+                USER_ID, BUSINESS_ID, 0, "airtel_money", "+24106000000",
+            )
+
+    def test_payout_cancellation_uses_request_scoped_rpc(self):
+        self.client.responses["oria_commerce_ticketing_payout_cancel_v1"] = {
+            "id": ORDER_ID, "status": "cancelled",
+        }
+        result = self.service.cancel_ticketing_payout_request(USER_ID, ORDER_ID)
+        name, params = self.client.calls[-1]
+        self.assertEqual(name, "oria_commerce_ticketing_payout_cancel_v1")
+        self.assertEqual(params, {"p_user_id": USER_ID, "p_payout_request_id": ORDER_ID})
+        self.assertEqual(result["status"], "cancelled")
+
     def test_create_event_generates_slug_and_uses_business_scoped_rpc(self):
         self.client.responses["oria_commerce_event_create_v1"] = {
             "id": EVENT_ID, "business_id": BUSINESS_ID, "title": "After School Party",
@@ -405,6 +449,18 @@ class FakeTicketingService:
             "tickets": [{"ticket_code": "TKT-TEST", "qr_token": "00000000-0000-4000-8000-000000000001", "holder_name": "Jean Mba"}],
         }
 
+    def get_ticketing_wallet(self, user_id, business_id):
+        self.calls.append(("get_ticketing_wallet", user_id, business_id))
+        return {"business_id": business_id, "available_balance": 2750, "currency": "XAF"}
+
+    def create_ticketing_payout_request(self, user_id, business_id, amount, operator, phone):
+        self.calls.append(("create_ticketing_payout_request", user_id, business_id, amount, operator, phone))
+        return {"request": {"id": ORDER_ID, "status": "pending_review"}, "available_balance": 1750}
+
+    def cancel_ticketing_payout_request(self, user_id, payout_request_id):
+        self.calls.append(("cancel_ticketing_payout_request", user_id, payout_request_id))
+        return {"id": payout_request_id, "status": "cancelled"}
+
     def checkin(self, user_id, event_id, qr_token):
         self.calls.append(("checkin", user_id, event_id, qr_token))
         return {"result": "accepted"}
@@ -426,6 +482,40 @@ class TicketingRouteTests(unittest.TestCase):
 
     def tearDown(self):
         self.http.close()
+
+    def test_organizer_wallet_and_payout_routes_require_authentication(self):
+        unauthenticated = self.http.get(f"/commerce/businesses/{BUSINESS_ID}/wallet")
+        self.assertEqual(unauthenticated.status_code, 401)
+
+        wallet = self.http.get(
+            f"/commerce/businesses/{BUSINESS_ID}/wallet", headers=self.auth,
+        )
+        self.assertEqual(wallet.status_code, 200)
+        self.assertEqual(wallet.json()["wallet"]["available_balance"], 2750)
+        self.assertEqual(self.service.calls[-1], ("get_ticketing_wallet", USER_ID, BUSINESS_ID))
+
+        invalid = self.http.post(
+            f"/commerce/businesses/{BUSINESS_ID}/payout-requests",
+            headers=self.auth,
+            json={"amount": 1000, "payout_operator": "airtel_money", "payout_phone": "060000000"},
+        )
+        self.assertEqual(invalid.status_code, 422)
+
+        created = self.http.post(
+            f"/commerce/businesses/{BUSINESS_ID}/payout-requests",
+            headers=self.auth,
+            json={"amount": 1000, "payout_operator": "airtel_money", "payout_phone": "+24106000000"},
+        )
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(created.json()["payout_request"]["request"]["status"], "pending_review")
+        self.assertEqual(self.service.calls[-1][0], "create_ticketing_payout_request")
+
+        cancelled = self.http.post(
+            f"/commerce/payout-requests/{ORDER_ID}/cancel", headers=self.auth,
+        )
+        self.assertEqual(cancelled.status_code, 200)
+        self.assertEqual(cancelled.json()["payout_request"]["status"], "cancelled")
+        self.assertEqual(self.service.calls[-1], ("cancel_ticketing_payout_request", USER_ID, ORDER_ID))
 
     def test_private_event_creation_requires_bearer_and_timezone(self):
         base = f"/commerce/businesses/{BUSINESS_ID}/events"
