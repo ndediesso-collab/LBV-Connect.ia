@@ -57,6 +57,7 @@ class MarzPayClient:
         *,
         params: Mapping[str, Any] | None = None,
         json_body: Mapping[str, Any] | None = None,
+        form_body: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         auth = self._auth()
         try:
@@ -66,7 +67,8 @@ class MarzPayClient:
                 timeout=self.timeout,
                 transport=self.transport,
             ) as client:
-                response = client.request(method, path, params=params, json=json_body)
+                files = [(key, (None, str(value))) for key, value in form_body.items()] if form_body else None
+                response = client.request(method, path, params=params, json=json_body, files=files)
                 try:
                     payload = response.json()
                 except ValueError as exc:
@@ -189,10 +191,12 @@ class MarzPayClient:
             "callback_url": str(callback_url).strip(),
         }
         if metadata:
+            import json
+
             if len(metadata) > 10:
                 raise MarzPayError("MarzPay accepte au maximum 10 champs de métadonnées.")
-            body["metadata"] = metadata
-        data = self._request("POST", "/send-money", json_body=body)
+            body["metadata"] = json.dumps(metadata, separators=(",", ":"))
+        data = self._request("POST", "/send-money", form_body=body)
         withdrawal = data.get("withdrawal") if isinstance(data.get("withdrawal"), dict) else {}
         echoed_reference = str(withdrawal.get("reference") or "")
         if echoed_reference and echoed_reference != unique_reference:
