@@ -24,7 +24,16 @@ type PublicOrder = {
     payment_reference: string | null;
     payer_name?: string | null;
     payer_phone?: string | null;
+    payment_provider?: string | null;
+    provider_status?: string | null;
   };
+  payment_attempt?: {
+    status: string;
+    provider_reference: string;
+    provider_transaction_uuid: string | null;
+    provider_mode?: "sandbox" | "live" | null;
+    provider_network?: string | null;
+  } | null;
   event: { title: string; venue: string; starts_at: string; timezone: string };
   ticket_type: { name: string };
   tickets: Array<{ id: string; ticket_code: string; holder_name: string; status: string }>;
@@ -46,6 +55,17 @@ const paymentStatus: Record<string, string> = {
   rejected: "Paiement refusé — vérifie les coordonnées du compte payeur",
   expired: "Délai de paiement expiré",
   cancelled: "Commande annulée",
+};
+const marzPayStatusLabels: Record<string, string> = {
+  initiating: "Initialisation du paiement",
+  pending: "Paiement en attente",
+  processing: "Demande Airtel envoyée",
+  completed: "Paiement confirmé",
+  failed: "Paiement refusé",
+  cancelled: "Paiement annulé",
+  sandbox: "Mode test — aucun débit réel",
+  initiation_unknown: "Vérification de la demande",
+  review_required: "Vérification complémentaire nécessaire",
 };
 
 export default function PublicEventPurchasePage() {
@@ -89,7 +109,7 @@ export default function PublicEventPurchasePage() {
         if (!active) return;
         setEvent(payload.event);
         setSelectedType(payload.event.ticket_types?.find(item => item.available > 0)?.id || payload.event.ticket_types?.[0]?.id || "");
-        if (!payload.event.airtel_money_number && payload.event.moov_money_number) {
+        if (payload.event.currency !== "XAF" && !payload.event.airtel_money_number && payload.event.moov_money_number) {
           setPaymentMethod("moov_money");
         }
       })
@@ -118,9 +138,11 @@ export default function PublicEventPurchasePage() {
 
   const chosenType = event?.ticket_types.find(item => item.id === selectedType) || null;
   const total = (chosenType?.unit_price || 0) * quantity;
+  const usesMarzPay = paymentMethod === "airtel_money" && event?.currency === "XAF";
   const paymentNumber = paymentMethod === "airtel_money"
     ? event?.airtel_money_number
     : event?.moov_money_number;
+  const needsManualRecipient = !usesMarzPay;
   const maxQuantity = Math.min(8, chosenType?.available || 0);
   const orderPaymentNumber = order
     ? (order.order.payment_method === "airtel_money" ? event?.airtel_money_number : event?.moov_money_number)
@@ -129,8 +151,12 @@ export default function PublicEventPurchasePage() {
   async function createOrder(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
     if (!event || !selectedType) return;
-    if (!paymentNumber) {
+    if (needsManualRecipient && !paymentNumber) {
       setError("Aucun numéro de paiement n'est configuré pour cet événement.");
+      return;
+    }
+    if (usesMarzPay && !/^\\+241[0-9]{8}$/.test(payerPhone.trim())) {
+      setError("Pour Airtel Money au Gabon, saisis le numéro du compte payeur au format +241XXXXXXXX.");
       return;
     }
     setSaving(true); setError(""); setNotice("");
@@ -156,7 +182,22 @@ export default function PublicEventPurchasePage() {
       await loadOrder(payload.access_token);
       setPayerName(payerName.trim());
       setPayerPhone(payerPhone.trim());
-      setNotice("Commande créée. Les coordonnées du compte payeur sont déjà enregistrées. Effectue le transfert sur le numéro indiqué, puis confirme simplement le paiement.");
+
+      if (usesMarzPay) {
+        try {
+          const payment = await api<{ status: string; message?: string }>(
+            "/public/commerce/orders/marzpay/collect",
+            { method: "POST", body: JSON.stringify({ access_token: payload.access_token }) },
+          );
+          await loadOrder(payload.access_token);
+          setNotice(payment.message || "Demande Airtel Money envoyée. Valide le paiement sur ton téléphone.");
+        } catch (paymentError) {
+          setError(paymentError instanceof Error ? paymentError.message : "Impossible d'initialiser le paiement MarzPay.");
+          setNotice("Ta réservation est enregistrée. Tu peux vérifier le statut ou réessayer le paiement.");
+        }
+      } else {
+        setNotice("Commande créée. Effectue le transfert vers le numéro indiqué, puis confirme le paiement.");
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossible de créer la commande.");
     } finally { setSaving(false); }
@@ -184,10 +225,29 @@ export default function PublicEventPurchasePage() {
     if (!accessToken) { setError("Lien de réservation introuvable. Rouvre le lien de ta commande."); return; }
     setSaving(true); setError("");
     try {
-      await loadOrder(accessToken);
+      const current = await loadOrder(accessToken);
+      if (current.order.payment_provider === "marzpay") {
+        await api(`/public/commerce/orders/${encodeURIComponent(accessToken)}/marzpay-status`);
+        await loadOrder(accessToken);
+      }
       setNotice("Statut actualisé.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossible d'actualiser la commande.");
+    } finally { setSaving(false); }
+  }
+
+  async function retryMarzPayPayment() {
+    if (!accessToken) return;
+    setSaving(true); setError(""); setNotice("");
+    try {
+      const result = await api<{ status: string; message?: string }>(
+        "/public/commerce/orders/marzpay/collect",
+        { method: "POST", body: JSON.stringify({ access_token: accessToken }) },
+      );
+      await loadOrder(accessToken);
+      setNotice(result.message || "Demande de paiement transmise à Airtel Money.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de relancer le paiement.");
     } finally { setSaving(false); }
   }
 
