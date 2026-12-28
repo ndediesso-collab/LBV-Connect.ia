@@ -9,13 +9,18 @@ import { API_URL, formatDate, formatMoney, PublicEvent, publicApi } from "@/lib/
 
 type PaymentInstructions = {
   adapter: string;
-  mode: "manual_transfer";
+  mode: "manual_transfer" | "ussd_push";
   provider: "airtel_money" | "moov_money";
   status: string;
-  recipient_number: string;
+  recipient_number?: string;
   instructions: string;
   automatic_confirmation: boolean;
   issues_tickets: boolean;
+  ticket_amount?: number;
+  customer_fee_amount?: number;
+  checkout_amount?: number;
+  provider_reference?: string;
+};
 };
 
 type OrderData = {
@@ -25,6 +30,8 @@ type OrderData = {
     buyer_phone: string;
     quantity: number;
     total_amount: number;
+    checkout_amount?: number;
+    checkout_fee_amount?: number;
     currency: string;
     payment_method: string;
     payment_status: string;
@@ -33,6 +40,16 @@ type OrderData = {
   event: { title: string; venue: string; starts_at: string; timezone: string };
   ticket_type: { name: string };
   tickets: Array<{ id: string; ticket_code: string; holder_name: string; status: string }>;
+};
+
+type CheckoutQuote = {
+  ticket_amount: number;
+  customer_fee_amount: number;
+  checkout_amount: number;
+  currency: string;
+  provider: string;
+  payment_method: string;
+  key: string;
 };
 
 const statusLabels: Record<string, string> = {
@@ -68,6 +85,7 @@ export default function EventCheckoutPage() {
   const [accessToken, setAccessToken] = useState("");
   const [order, setOrder] = useState<OrderData | null>(null);
   const [paymentInstructions, setPaymentInstructions] = useState<PaymentInstructions | null>(null);
+  const [checkoutQuote, setCheckoutQuote] = useState<CheckoutQuote | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -80,6 +98,17 @@ export default function EventCheckoutPage() {
   const paymentNumber = paymentMethod === "airtel_money"
     ? event?.airtel_money_number
     : event?.moov_money_number;
+  const availablePaymentMethods = event?.payment_methods || [
+    ...(event?.airtel_money_number ? ["airtel_money" as const] : []),
+    ...(event?.moov_money_number ? ["moov_money" as const] : [])
+  ];
+  const checkoutQuoteKey = [
+    selectedType,
+    quantity,
+    phoneForApi(payerPhone),
+    paymentMethod
+  ].join("|");
+  const visibleCheckoutQuote = checkoutQuote?.key === checkoutQuoteKey ? checkoutQuote : null;
 
   async function loadOrder(token: string) {
     const payload = await publicApi<OrderData>("/public/commerce/orders/" + encodeURIComponent(token));
@@ -153,7 +182,11 @@ export default function EventCheckoutPage() {
         }
         const firstAvailable = payload.event.ticket_types?.find((item) => item.available > 0);
         setSelectedType(firstAvailable?.id || payload.event.ticket_types?.[0]?.id || "");
-        if (!payload.event.airtel_money_number && payload.event.moov_money_number) setPaymentMethod("moov_money");
+        const available = payload.event.payment_methods || [
+          ...(payload.event.airtel_money_number ? ["airtel_money" as const] : []),
+          ...(payload.event.moov_money_number ? ["moov_money" as const] : [])
+        ];
+        if (available.length && !available.includes(paymentMethod)) setPaymentMethod(available[0]);
 
         const savedToken = typeof window !== "undefined"
           ? window.sessionStorage.getItem("ticket-order:" + slug)
@@ -167,7 +200,10 @@ export default function EventCheckoutPage() {
             if (savedPayment) {
               try {
                 const parsed = JSON.parse(savedPayment) as PaymentInstructions;
-                if (parsed?.mode === "manual_transfer" && parsed.recipient_number) setPaymentInstructions(parsed);
+                if (
+                  parsed?.mode === "ussd_push" ||
+                  (parsed?.mode === "manual_transfer" && parsed.recipient_number)
+                ) setPaymentInstructions(parsed);
               } catch {
                 window.sessionStorage.removeItem("ticket-payment:" + slug);
               }
@@ -205,14 +241,27 @@ export default function EventCheckoutPage() {
   async function createOrder(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
     if (!event || !chosenType) return;
-    if (!paymentNumber) {
-      setError("Aucun numéro de paiement n'est configuré pour cet événement.");
-      return;
-    }
     setSaving(true);
     setError("");
     setNotice("");
     try {
+      if (!visibleCheckoutQuote) {
+        const quote = await publicApi<Omit<CheckoutQuote, "key">>(
+          "/public/commerce/events/" + encodeURIComponent(slug) + "/checkout-quote",
+          {
+            method: "POST",
+            body: JSON.stringify({
+              ticket_type_id: selectedType,
+              quantity,
+              payer_phone: phoneForApi(payerPhone),
+              payment_method: paymentMethod
+            })
+          }
+        );
+        setCheckoutQuote({ ...quote, key: checkoutQuoteKey });
+        setNotice("Voici le détail des frais avant paiement. Vérifiez le total puis confirmez pour recevoir la demande USSD.");
+        return;
+      }
       const payload = await publicApi<{ access_token: string; payment: PaymentInstructions }>("/public/commerce/events/" + encodeURIComponent(slug) + "/orders", {
         method: "POST",
         body: JSON.stringify({
@@ -228,10 +277,15 @@ export default function EventCheckoutPage() {
       });
       setAccessToken(payload.access_token);
       setPaymentInstructions(payload.payment);
+      setCheckoutQuote(null);
       window.sessionStorage.setItem("ticket-order:" + slug, payload.access_token);
       window.sessionStorage.setItem("ticket-payment:" + slug, JSON.stringify(payload.payment));
       await loadOrder(payload.access_token);
-      setNotice("Votre réservation est créée. Effectuez le paiement sur le numéro indiqué, puis confirmez-le ci-dessous.");
+      setNotice(
+        payload.payment.mode === "ussd_push"
+          ? "Votre demande de paiement a été envoyée. Validez-la sur votre téléphone Airtel Money."
+          : "Votre réservation est créée. Effectuez le transfert sur le numéro indiqué, puis confirmez-le ci-dessous."
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossible de créer la réservation.");
     } finally {
@@ -277,6 +331,7 @@ export default function EventCheckoutPage() {
     window.sessionStorage.removeItem("ticket-payment:" + slug);
     setAccessToken("");
     setPaymentInstructions(null);
+    setCheckoutQuote(null);
     setOrder(null);
     setNotice("");
     setError("");
@@ -331,7 +386,7 @@ export default function EventCheckoutPage() {
                 <label className="field-label">Catégorie de billet</label>
                 <div className="ticket-options">
                   {event.ticket_types.map((item) => (
-                    <button type="button" key={item.id} disabled={item.available < 1} onClick={() => { setSelectedType(item.id); setQuantity(1); }} className={"ticket-option" + (selectedType === item.id ? " selected" : "")}>
+                    <button type="button" key={item.id} disabled={item.available < 1} onClick={() => { setSelectedType(item.id); setQuantity(1); setCheckoutQuote(null); }} className={"ticket-option" + (selectedType === item.id ? " selected" : "")}>
                       <span><strong>{item.name}</strong><small>{item.available > 0 ? item.available + " place(s) disponible(s)" : "Épuisé"}</small></span>
                       <b>{formatMoney(item.unit_price, event.currency)}</b>
                     </button>
@@ -342,9 +397,9 @@ export default function EventCheckoutPage() {
               <div className="form-section">
                 <label className="field-label" htmlFor="ticket-quantity">Nombre de billets</label>
                 <div className="quantity-control">
-                  <button type="button" aria-label="Retirer un billet" disabled={quantity <= 1} onClick={() => setQuantity((value) => Math.max(1, value - 1))}>−</button>
+                  <button type="button" aria-label="Retirer un billet" disabled={quantity <= 1} onClick={() => { setQuantity((value) => Math.max(1, value - 1)); setCheckoutQuote(null); }}>−</button>
                   <strong>{quantity}</strong>
-                  <button type="button" aria-label="Ajouter un billet" disabled={quantity >= maxQuantity} onClick={() => setQuantity((value) => Math.min(maxQuantity, value + 1))}>+</button>
+                  <button type="button" aria-label="Ajouter un billet" disabled={quantity >= maxQuantity} onClick={() => { setQuantity((value) => Math.min(maxQuantity, value + 1)); setCheckoutQuote(null); }}>+</button>
                 </div>
               </div>
 
@@ -359,19 +414,29 @@ export default function EventCheckoutPage() {
 
               <div className="form-section">
                 <label className="field-label" htmlFor="payment-method">Moyen de paiement</label>
-                <select id="payment-method" value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value as "airtel_money" | "moov_money")}>
-                  <option value="airtel_money" disabled={!event.airtel_money_number}>Airtel Money</option>
-                  <option value="moov_money" disabled={!event.moov_money_number}>Moov Money</option>
+                <select id="payment-method" value={paymentMethod} onChange={(e) => { setPaymentMethod(e.target.value as "airtel_money" | "moov_money"); setCheckoutQuote(null); }}>
+                  <option value="airtel_money" disabled={!availablePaymentMethods.includes("airtel_money")}>Airtel Money</option>
+                  <option value="moov_money" disabled={!availablePaymentMethods.includes("moov_money")}>Moov Money</option>
                 </select>
                 <div className="form-fields payer-fields">
                   <input required maxLength={160} value={payerName} onChange={(e) => setPayerName(e.target.value)} placeholder="Nom du titulaire du compte payeur" />
-                  <input required inputMode="tel" value={payerPhone} onChange={(e) => setPayerPhone(e.target.value)} placeholder="Numéro utilisé pour payer" />
+                  <input required inputMode="tel" value={payerPhone} onChange={(e) => { setPayerPhone(e.target.value); setCheckoutQuote(null); }} placeholder="Numéro utilisé pour payer" />
                 </div>
               </div>
 
-              <div className="total-row"><span>Total à régler</span><strong>{formatMoney(total, event.currency)}</strong></div>
+              {visibleCheckoutQuote && (
+                <div className="order-summary">
+                  <div><span>Prix des billets</span><strong>{formatMoney(visibleCheckoutQuote.ticket_amount, visibleCheckoutQuote.currency)}</strong></div>
+                  <div><span>Frais d'encaissement</span><strong>{formatMoney(visibleCheckoutQuote.customer_fee_amount, visibleCheckoutQuote.currency)}</strong></div>
+                </div>
+              )}
+              <div className="total-row">
+                <span>{visibleCheckoutQuote ? "Total à payer" : "Sous-total billets"}</span>
+                <strong>{formatMoney(visibleCheckoutQuote?.checkout_amount ?? total, visibleCheckoutQuote?.currency || event.currency)}</strong>
+              </div>
               <button className="button button-dark full-button" type="submit" disabled={saving || !chosenType || !buyerName.trim() || !buyerPhone.trim() || !payerName.trim() || !payerPhone.trim()}>
-                {saving ? <LoaderCircle className="spin" size={18} /> : <Ticket size={18} />} Réserver mes billets
+                {saving ? <LoaderCircle className="spin" size={18} /> : <Ticket size={18} />}
+                {visibleCheckoutQuote ? "Confirmer et lancer le paiement" : "Voir les frais et continuer"}
               </button>
               <p className="form-legal">La réservation ne vaut pas confirmation de paiement. Le billet sera délivré après confirmation effective de l'encaissement.</p>
             </form>
@@ -391,10 +456,20 @@ export default function EventCheckoutPage() {
               {!isPaid && (
                 <div className="payment-instructions">
                   <div className="instruction-title"><Wallet size={18} /><strong>Instructions de paiement</strong></div>
-                  <p>Effectuez le transfert via {order.order.payment_method === "airtel_money" ? "Airtel Money" : "Moov Money"} vers le numéro de collecte indiqué :</p>
-                  <strong className="payment-number">{paymentInstructions?.recipient_number || (order.order.payment_method === "airtel_money" ? event.airtel_money_number : event.moov_money_number) || "Numéro non renseigné"}</strong>
-                  {(paymentInstructions?.instructions || event.payment_instructions) && <p className="instruction-note">{paymentInstructions?.instructions || event.payment_instructions}</p>}
-                  {order.order.payment_status === "pending_payment" && <button type="button" className="button button-dark full-button" onClick={submitPayment} disabled={saving}>{saving ? <LoaderCircle className="spin" size={18} /> : <CheckCircle2 size={18} />} J'ai effectué le paiement</button>}
+                  {paymentInstructions?.mode === "ussd_push" ? (
+                    <>
+                      <p>Une demande de paiement Airtel Money a été envoyée au numéro renseigné. Confirmez-la sur votre téléphone.</p>
+                      <strong className="payment-number">{formatMoney(order.order.checkout_amount ?? order.order.total_amount, order.order.currency)}</strong>
+                      <p className="instruction-note">Ne relancez pas une deuxième demande. Le statut sera actualisé automatiquement après confirmation du prestataire.</p>
+                    </>
+                  ) : (
+                    <>
+                      <p>Effectuez le transfert via {order.order.payment_method === "airtel_money" ? "Airtel Money" : "Moov Money"} vers le numéro de collecte indiqué :</p>
+                      <strong className="payment-number">{paymentInstructions?.recipient_number || (order.order.payment_method === "airtel_money" ? event.airtel_money_number : event.moov_money_number) || "Numéro non renseigné"}</strong>
+                      {(paymentInstructions?.instructions || event.payment_instructions) && <p className="instruction-note">{paymentInstructions?.instructions || event.payment_instructions}</p>}
+                      {order.order.payment_status === "pending_payment" && <button type="button" className="button button-dark full-button" onClick={submitPayment} disabled={saving}>{saving ? <LoaderCircle className="spin" size={18} /> : <CheckCircle2 size={18} />} J'ai effectué le paiement</button>}
+                    </>
+                  )}
                   <button type="button" className="button button-light full-button" onClick={refreshOrder} disabled={saving}><Clock3 size={17} /> Actualiser le statut</button>
                 </div>
               )}
