@@ -240,7 +240,7 @@ begin
     end if;
 
     update public.oria_commerce_ticketing_payout_requests
-       set status='failed',
+       set status=p_failure_status,
            admin_note=left(coalesce(nullif(btrim(p_failure_note),''),'Échec du reversement MarzPay'),1000),
            updated_at=now()
      where id=v_request.id returning * into v_request;
@@ -255,7 +255,7 @@ begin
     ) on conflict (entry_key) do nothing;
 
     return jsonb_build_object(
-        'status','failed','payout_request_id',v_request.id,
+        'status',p_failure_status,'payout_request_id',v_request.id,
         'released_amount',v_request.total_debit_amount
     );
 end;
