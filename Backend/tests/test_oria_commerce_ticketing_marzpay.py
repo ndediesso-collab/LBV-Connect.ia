@@ -46,6 +46,23 @@ class MarzPayClientTests(unittest.TestCase):
         data = client.quote_collection_charge(3000, "+24107000000")
         self.assertEqual(data["charge"]["raw"], 90)
 
+    def test_collection_total_for_net_uses_provider_quote_until_net_matches_ticket_total(self):
+        calls = []
+        def handler(request):
+            amount = int(request.url.params["amount"])
+            calls.append(amount)
+            fee = 93 if amount >= 3093 else 90
+            return httpx.Response(200, json={
+                "status": "success",
+                "data": {"amount": {"raw": amount}, "charge": {"raw": fee}},
+            })
+        client = self.make_client(handler)
+        quote = client.collection_total_for_net(3000, "+24107000000")
+        self.assertEqual(quote["checkout_amount"], 3093)
+        self.assertEqual(quote["customer_fee_amount"], 93)
+        self.assertEqual(quote["provider_fee_quote"], 93)
+        self.assertEqual(calls[-1] - quote["provider_fee_quote"], 3000)
+
     def test_collection_request_is_idempotent_and_contains_marketplace_metadata(self):
         reference = str(uuid4())
         def handler(request):
@@ -105,7 +122,10 @@ class MarzPayClientTests(unittest.TestCase):
                 self.assertIn(expected, body)
             return httpx.Response(201, json={
                 "status": "success",
-                "data": {"withdrawal": {"uuid": str(uuid4()), "reference": reference, "status": "processing"}},
+                "data": {
+                    "transaction": {"uuid": str(uuid4()), "reference": reference, "status": "processing"},
+                    "disbursement": {"amount": {"raw": 2750}, "phone_number": "+24107000000", "provider": "airtel"},
+                },
             })
         client = self.make_client(handler, payout_enabled=True)
         result = client.send_money(
@@ -115,7 +135,7 @@ class MarzPayClientTests(unittest.TestCase):
             description="Reversement organisateur",
             callback_url="https://tickets.example.test/webhook",
         )
-        self.assertIn("withdrawal", result)
+        self.assertIn("transaction", result)
 
     def test_webhook_signature_uses_timestamp_dot_raw_body_and_constant_time_comparison(self):
         raw = b'{"event_type":"collection.completed","transaction":{"status":"completed"}}'
