@@ -13,7 +13,7 @@ import unicodedata
 from datetime import datetime
 from typing import Any, Mapping
 from urllib.parse import quote
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from app.services.oria_commerce_service import CommerceError
 
