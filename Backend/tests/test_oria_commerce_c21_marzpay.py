@@ -121,6 +121,11 @@ class MarzPayClientTests(unittest.TestCase):
         self.assertTrue(self.client.verify_webhook(
             raw_body=body, timestamp=timestamp, signature=signature,
         ))
+        # The dashboard sends a composite signature header with both t= and v1=.
+        composite_signature = f"t=1735387200,v1={digest}"
+        self.assertTrue(self.client.verify_webhook(
+            raw_body=body, timestamp=timestamp, signature=composite_signature,
+        ))
         self.assertFalse(self.client.verify_webhook(
             raw_body=body + b" ", timestamp=timestamp, signature=signature,
         ))
