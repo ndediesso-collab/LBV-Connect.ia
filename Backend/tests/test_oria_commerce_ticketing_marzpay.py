@@ -122,6 +122,7 @@ class MarzPayClientTests(unittest.TestCase):
             self.assertEqual(body["phone_number"], "+24107000000")
             self.assertEqual(body["country"], "GA")
             self.assertEqual(body["reference"], reference)
+            self.assertEqual(body["metadata"], [{"payout_request_id": "payout-123"}])
             return httpx.Response(201, json={
                 "status": "success",
                 "data": {
@@ -136,6 +137,7 @@ class MarzPayClientTests(unittest.TestCase):
             reference=reference,
             description="Reversement organisateur",
             callback_url="https://tickets.example.test/webhook",
+            metadata=[{"payout_request_id": "payout-123"}],
         )
         self.assertIn("transaction", result)
 
