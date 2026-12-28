@@ -24,6 +24,8 @@ type LedgerEntry = {
 type PayoutRequest = {
   id: string;
   amount: number;
+  provider_fee_amount?: number;
+  total_debit_amount?: number;
   currency: string;
   payout_operator: "airtel_money" | "moov_money";
   payout_phone: string;
@@ -46,6 +48,20 @@ type WalletData = {
   reserved_payout_total: number;
   recent_entries: LedgerEntry[];
   payout_requests: PayoutRequest[];
+  payout_provider?: "marzpay" | "manual";
+  payout_automatic?: boolean;
+  payout_operators?: Array<"airtel_money" | "moov_money">;
+};
+
+type PayoutQuote = {
+  provider: string;
+  amount: number;
+  provider_fee_amount: number;
+  total_debit_amount: number;
+  currency: string;
+  payout_operator: "airtel_money" | "moov_money";
+  payout_phone: string;
+  key: string;
 };
 
 const payoutLabels: Record<PayoutRequest["status"], string> = {
@@ -94,6 +110,7 @@ export default function OrganizerWalletPage() {
   const [amount, setAmount] = useState("");
   const [operator, setOperator] = useState<"airtel_money" | "moov_money">("airtel_money");
   const [phone, setPhone] = useState("");
+  const [payoutQuote, setPayoutQuote] = useState<PayoutQuote | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -140,6 +157,11 @@ export default function OrganizerWalletPage() {
     }
   }
 
+  const payoutQuoteKey = [amount, operator, phoneForApi(phone)].join("|");
+  const visiblePayoutQuote = payoutQuote?.key === payoutQuoteKey ? payoutQuote : null;
+  const allowedPayoutOperators = wallet?.payout_operators || ["airtel_money", "moov_money"];
+  const payoutAutomatic = Boolean(wallet?.payout_automatic);
+
   async function requestPayout(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
     if (!wallet) return;
@@ -148,7 +170,24 @@ export default function OrganizerWalletPage() {
     setNotice("");
     try {
       const normalizedPhone = phoneForApi(phone);
-      const result = await organiserApi<{ payout_request: { request: PayoutRequest } }>(
+      if (!visiblePayoutQuote) {
+        const quoted = await organiserApi<{ quote: Omit<PayoutQuote, "key"> }>(
+          "/commerce/businesses/" + encodeURIComponent(businessId) + "/payout-requests/quote",
+          {
+            method: "POST",
+            body: JSON.stringify({
+              amount: Number(amount),
+              payout_operator: operator,
+              payout_phone: normalizedPhone
+            })
+          }
+        );
+        setPayoutQuote({ ...quoted.quote, key: payoutQuoteKey });
+        setNotice("Vérifiez le montant à recevoir et les frais de retrait avant de confirmer.");
+        return;
+      }
+
+      const result = await organiserApi<{ payout_request: { request: PayoutRequest; status?: string; detail?: string; provider?: string } }>(
         "/commerce/businesses/" + encodeURIComponent(businessId) + "/payout-requests",
         {
           method: "POST",
@@ -159,12 +198,22 @@ export default function OrganizerWalletPage() {
           })
         }
       );
+      const request = result.payout_request?.request;
       setAmount("");
       setPhone("");
-      setNotice("Votre demande de reversement a été enregistrée. Elle est en attente de vérification.");
+      setPayoutQuote(null);
+      if (request?.status === "completed") {
+        setNotice("Votre retrait a été confirmé par le prestataire.");
+      } else if (request?.status === "failed" || result.payout_request?.status === "failed") {
+        setError(result.payout_request?.detail || "Le prestataire a refusé le retrait. Le solde réservé a été libéré.");
+      } else if (payoutAutomatic) {
+        setNotice("Votre retrait a été transmis à MarzPay. Le solde reste réservé jusqu'à la confirmation du transfert.");
+      } else {
+        setNotice("Votre demande de reversement a été enregistrée. Elle est en attente de vérification.");
+      }
       await loadWallet();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Impossible d'enregistrer la demande.");
+      setError(err instanceof Error ? err.message : "Impossible d'enregistrer le retrait.");
     } finally {
       setSaving(false);
     }
@@ -250,38 +299,66 @@ export default function OrganizerWalletPage() {
                   <Banknote size={22} />
                 </div>
                 <p className="wallet-help">
-                  Indiquez le montant et le compte Mobile Money qui doit recevoir le reversement.
-                  La demande sera vérifiée avant tout paiement.
+                  Indiquez le montant que vous souhaitez recevoir et le numéro du bénéficiaire.
+                  {payoutAutomatic
+                    ? " Les frais de retrait sont à votre charge et seront affichés avant confirmation."
+                    : " Votre demande sera traitée selon le circuit de reversement actuellement activé."}
                 </p>
                 <form onSubmit={requestPayout} className="wallet-form">
-                  <label>Montant à retirer (FCFA)
+                  <label>Montant que vous souhaitez recevoir (FCFA)
                     <input
                       type="number" min="1" step="1" required
                       max={Math.max(wallet.available_balance, 0)}
-                      value={amount} onChange={(event) => setAmount(event.target.value)}
+                      value={amount}
+                      onChange={(event) => { setAmount(event.target.value); setPayoutQuote(null); }}
                       placeholder="Ex. 15000"
                     />
                   </label>
                   <label>Opérateur
-                    <select value={operator} onChange={(event) => setOperator(event.target.value as "airtel_money" | "moov_money")}>
-                      <option value="airtel_money">Airtel Money</option>
-                      <option value="moov_money">Moov Money</option>
+                    <select
+                      value={operator}
+                      onChange={(event) => { setOperator(event.target.value as "airtel_money" | "moov_money"); setPayoutQuote(null); }}
+                    >
+                      <option value="airtel_money" disabled={!allowedPayoutOperators.includes("airtel_money")}>Airtel Money</option>
+                      <option value="moov_money" disabled={!allowedPayoutOperators.includes("moov_money")}>Moov Money</option>
                     </select>
                   </label>
                   <label>Numéro du compte bénéficiaire
                     <input
                       required inputMode="tel" maxLength={20}
-                      value={phone} onChange={(event) => setPhone(event.target.value)}
+                      value={phone}
+                      onChange={(event) => { setPhone(event.target.value); setPayoutQuote(null); }}
                       placeholder="+241 07 00 00 00"
                     />
                   </label>
-                  <button className="button button-dark full-button" type="submit" disabled={saving || wallet.available_balance <= 0 || !amount || Number(amount) <= 0}>
-                    {saving ? <LoaderCircle className="spin" size={17} /> : <ArrowUpRight size={17} />} Envoyer ma demande
+                  {visiblePayoutQuote && (
+                    <div className="order-summary">
+                      <div><span>Montant envoyé à votre compte</span><strong>{money(visiblePayoutQuote.amount, visiblePayoutQuote.currency)}</strong></div>
+                      <div><span>Frais de retrait à votre charge</span><strong>{money(visiblePayoutQuote.provider_fee_amount, visiblePayoutQuote.currency)}</strong></div>
+                      <div><span>Total débité de votre portefeuille</span><strong>{money(visiblePayoutQuote.total_debit_amount, visiblePayoutQuote.currency)}</strong></div>
+                      {visiblePayoutQuote.total_debit_amount > wallet.available_balance && (
+                        <p className="feedback error">Votre solde ne couvre pas le montant du retrait et les frais.</p>
+                      )}
+                    </div>
+                  )}
+                  <button
+                    className="button button-dark full-button"
+                    type="submit"
+                    disabled={
+                      saving || wallet.available_balance <= 0 || !amount || Number(amount) <= 0 ||
+                      !allowedPayoutOperators.includes(operator) ||
+                      Boolean(visiblePayoutQuote && visiblePayoutQuote.total_debit_amount > wallet.available_balance)
+                    }
+                  >
+                    {saving ? <LoaderCircle className="spin" size={17} /> : <ArrowUpRight size={17} />}
+                    {visiblePayoutQuote ? "Confirmer mon retrait" : "Calculer les frais de retrait"}
                   </button>
                 </form>
-                <p className="wallet-disclaimer">
-                  Le paiement automatique des reversements n'est pas encore activé. Cette demande ne déclenche aucun transfert réel.
-                </p>
+                {!payoutAutomatic && (
+                  <p className="wallet-disclaimer">
+                    Le paiement automatique des reversements n'est pas activé sur ce compte. Cette demande ne déclenche aucun transfert Mobile Money réel.
+                  </p>
+                )}
               </section>
 
               <section className="portal-panel">
@@ -322,6 +399,9 @@ export default function OrganizerWalletPage() {
                       <div className="wallet-request-main">
                         <strong>{money(request.amount, request.currency)}</strong>
                         <small>{request.payout_operator === "airtel_money" ? "Airtel Money" : "Moov Money"} · {request.payout_phone}</small>
+                        {(request.provider_fee_amount || 0) > 0 && (
+                          <small>Frais : {money(request.provider_fee_amount || 0, request.currency)} · Débit total : {money(request.total_debit_amount || request.amount, request.currency)}</small>
+                        )}
                         <small>{dateLabel(request.created_at)}</small>
                       </div>
                       <div className="wallet-request-status">
