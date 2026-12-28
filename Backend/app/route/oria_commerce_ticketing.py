@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import json
 import logging
 import os
 from io import BytesIO
@@ -557,6 +558,43 @@ def checkin_ticket(
     user_id: str = Depends(authenticated_user),
 ):
     return _run(ticketing_service.checkin, user_id, str(event_id), str(body.qr_token))
+
+
+
+
+@public_router.post("/webhooks/marzpay")
+async def receive_marzpay_webhook(
+    request: Request,
+    x_marzpay_timestamp: str | None = Header(default=None, alias="X-MarzPay-Timestamp"),
+    x_marzpay_signature: str | None = Header(default=None, alias="X-MarzPay-Signature"),
+):
+    raw_body = await request.body()
+    if not ticketing_service.verify_marzpay_webhook(
+        raw_body, x_marzpay_timestamp, x_marzpay_signature,
+    ):
+        raise HTTPException(status_code=401, detail="Signature webhook MarzPay invalide.")
+
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="Corps webhook MarzPay invalide.") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Payload webhook MarzPay invalide.")
+
+    result = _run(ticketing_service.handle_marzpay_webhook, payload)
+    if result.get("status") == "completed" and not result.get("duplicate"):
+        try:
+            email_delivery = _run(
+                ticket_delivery_service.send_paid_order_email,
+                str(result["owner_user_id"]),
+                str(result["event_id"]),
+                str(result["order_id"]),
+            )
+            result["email_delivery"] = email_delivery
+        except Exception:
+            # A mail failure must not cause MarzPay to retry and replay payment fulfillment.
+            logger.exception("MarzPay webhook ticket email delivery failed (order_id=%s)", result.get("order_id"))
+    return {"received": True, "result": result}
 
 
 @public_router.get("/events")
