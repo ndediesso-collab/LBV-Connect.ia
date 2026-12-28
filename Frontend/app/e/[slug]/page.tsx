@@ -49,7 +49,7 @@ function money(value: number, currency: string) {
   return new Intl.NumberFormat("fr-GA").format(value) + " " + currency;
 }
 function normalizePhone(value: string) {
-  return value.trim().replace(/[\\s().-]/g, "");
+  return value.trim().replace(/[\s().-]/g, "");
 }
 const paymentStatus: Record<string, string> = {
   pending_payment: "En attente de paiement",
