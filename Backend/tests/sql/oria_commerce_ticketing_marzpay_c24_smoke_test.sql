@@ -17,6 +17,7 @@ declare
     v_request jsonb;
     v_request_id uuid;
     v_completed jsonb;
+    v_admin_result jsonb;
     v_reference uuid := '9c433dee-13e5-4cc9-bb6c-0c867a999001';
     v_transaction uuid := '9c433dee-13e5-4cc9-bb6c-0c867a999002';
     v_failed_reference uuid := '9c433dee-13e5-4cc9-bb6c-0c867a999003';
@@ -72,9 +73,19 @@ begin
     ) into v_request;
     v_request_id := (v_request->'request'->>'id')::uuid;
     if (v_request->>'available_balance')::bigint <> 190
-       or (v_request->'request'->>'total_debit_amount')::bigint <> 3060 then
+       or (v_request->'request'->>'total_debit_amount')::bigint <> 3060
+       or v_request->'request'->>'provider' <> 'marzpay' then
         raise exception 'C24 did not reserve withdrawal amount plus provider fee';
     end if;
+
+    begin
+        select public.oria_commerce_ticketing_payout_admin_update_v1(
+            v_request_id,'failed',null,'Manual failure must not override MarzPay'
+        ) into v_admin_result;
+        raise exception 'C24 allowed an administrator to override an automatic MarzPay payout';
+    exception when sqlstate '55000' then
+        null;
+    end;
 
     select public.oria_commerce_ticketing_marzpay_payout_started_v1(v_reference,v_transaction)
       into v_request;
