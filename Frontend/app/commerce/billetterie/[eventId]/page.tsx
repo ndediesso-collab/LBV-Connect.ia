@@ -28,6 +28,10 @@ type Order = {
   total_amount: number; currency: string; payment_method: string; payment_status: string;
   payment_reference: string | null; payer_name: string | null; payer_phone: string | null;
   payment_note: string | null; ticket_type_name: string;
+  payment_provider?: "manual" | "marzpay" | null;
+  provider_status?: string | null;
+  provider_reference?: string | null;
+  provider_transaction_uuid?: string | null;
   source: "web" | "assistant" | "manual";
   tickets: number; created_at: string;
 };
@@ -39,6 +43,17 @@ const statusLabels: Record<string, string> = {
   pending_payment: "En attente", payment_submitted: "Coordonnées payeur reçues",
   paid: "Payée", rejected: "Refusée", cancelled: "Annulée",
   refunded: "Remboursée", expired: "Expirée",
+};
+const marzPayStatusLabels: Record<string, string> = {
+  initiating: "Initialisation MarzPay",
+  pending: "En attente Airtel",
+  processing: "Demande Airtel envoyée",
+  completed: "Confirmé par MarzPay",
+  failed: "Échec MarzPay",
+  cancelled: "Annulé par le payeur",
+  sandbox: "Mode test — pas d'encaissement",
+  initiation_unknown: "Confirmation à vérifier",
+  review_required: "Contrôle support requis",
 };
 
 function formatDate(value: string) {
@@ -657,7 +672,7 @@ export default function TicketingEventPage() {
 
             <section className="mt-8">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-                <div><h2 className="text-lg font-semibold">Commandes</h2><p className="text-xs text-muted">Vérifie le nom et le numéro du compte payeur dans ton compte Airtel Money ou Moov Money.</p></div>
+                <div><h2 className="text-lg font-semibold">Commandes</h2><p className="text-xs text-muted">Les paiements Airtel via MarzPay sont confirmés automatiquement ; les transferts Moov restent vérifiés manuellement.</p></div>
                 <button onClick={() => { const activeTypes = types.filter(type => type.is_active); setSaleForm(v => ({ ...v, ticket_type_id: activeTypes[0]?.id || "" })); setShowManualForm(true); }} disabled={!types.some(type => type.is_active) || !!event.archived_at || ["cancelled", "completed"].includes(event.status)} className="inline-flex items-center gap-2 rounded-xl bg-foreground px-3 py-2.5 text-xs font-semibold text-background disabled:opacity-40"><Plus size={14} /> Vente manuelle</button>
               </div>
               {orders.length === 0 ? (
@@ -683,12 +698,16 @@ export default function TicketingEventPage() {
                               {order.payer_name && <p className="mt-1 text-muted">Titulaire : {order.payer_name}</p>}
                               {order.payer_phone && <p className="mt-0.5 text-muted">Compte payeur : {order.payer_phone}</p>}
                               {order.payment_reference && <p className="mt-1 text-muted">Ancienne référence : {order.payment_reference}</p>}
+                              {order.payment_provider === "marzpay" && <p className="mt-1 font-semibold text-sky-700">MarzPay · {marzPayStatusLabels[order.provider_status || ""] || "Suivi automatique"}</p>}
+                              {order.payment_provider === "marzpay" && order.provider_reference && <p className="mt-0.5 text-muted">Référence MarzPay : {order.provider_reference}</p>}
                               {order.payment_note && <p className="mt-1 text-muted">{order.payment_note}</p>}
                             </td>
-                            <td data-label="Statut" className="px-4 py-3"><span className={`rounded-full px-2 py-1 ${order.payment_status === "paid" ? "bg-emerald-50 text-emerald-800" : order.payment_status === "payment_submitted" ? "bg-amber-50 text-amber-800" : "bg-surface-secondary text-muted"}`}>{statusLabels[order.payment_status] || order.payment_status}</span></td>
+                            <td data-label="Statut" className="px-4 py-3"><span className={`rounded-full px-2 py-1 ${order.payment_status === "paid" ? "bg-emerald-50 text-emerald-800" : order.payment_status === "payment_submitted" ? "bg-amber-50 text-amber-800" : "bg-surface-secondary text-muted"}`}>{order.payment_provider === "marzpay" && order.payment_status !== "paid"
+                                ? (marzPayStatusLabels[order.provider_status || ""] || "Suivi MarzPay")
+                                : (statusLabels[order.payment_status] || order.payment_status)}</span></td>
                             <td data-label="Actions" className="px-4 py-3">
                               <div className="flex flex-wrap gap-2">
-                                {(order.payment_status === "payment_submitted" || (order.source === "manual" && order.payment_status === "pending_payment")) && (
+                                {order.payment_provider !== "marzpay" && (order.payment_status === "payment_submitted" || (order.source === "manual" && order.payment_status === "pending_payment")) && (
                                   <>
                                     <button disabled={busy} onClick={() => void validatePayment(order)} className="inline-flex items-center gap-1 rounded-lg bg-foreground px-2.5 py-2 font-semibold text-background disabled:opacity-40"><Check size={13} /> Valider</button>
                                     <button disabled={busy} onClick={() => void rejectPayment(order.id)} className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-2 disabled:opacity-40"><XCircle size={13} /> Refuser</button>
