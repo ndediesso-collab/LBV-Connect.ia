@@ -11,6 +11,7 @@ on:
       - "chantier/oria-assistant-identity-recovery-c7"
       - "chantier/oria-assistant-identity-email-recovery-c8"
       - "main"
+      - "feature/marzpay-ticketing"
       - "work/oria-commerce-phases-8-10-final"
   pull_request:
     branches:
@@ -21,6 +22,7 @@ on:
       - "chantier/oria-assistant-crm-inbox-c6"
       - "chantier/oria-assistant-identity-recovery-c7"
       - "main"
+      - "feature/marzpay-ticketing"
 
 permissions:
   contents: read
