@@ -580,7 +580,9 @@ class OriaCommerceTicketingService:
         except (TypeError, ValueError, AttributeError) as exc:
             raise CommerceError(422, "Référence de transaction MarzPay invalide.") from exc
 
-        amount_data = transaction.get("amount")
+        collection = envelope.get("collection")
+        collection = collection if isinstance(collection, Mapping) else {}
+        amount_data = transaction.get("amount") or collection.get("amount")
         amount = None
         currency = None
         if isinstance(amount_data, Mapping):
@@ -604,7 +606,7 @@ class OriaCommerceTicketingService:
         stable_key = event_key or hashlib.sha256(
             f"marzpay|{reference}|{transaction_uuid}|{event_type}|{status}".encode("utf-8")
         ).hexdigest()
-        phone_number = str(transaction.get("phone_number") or "").strip() or None
+        phone_number = str(transaction.get("phone_number") or collection.get("phone_number") or "").strip() or None
 
         return self._object("oria_commerce_ticket_marzpay_process_event_v1", {
             "p_event_key": stable_key,
