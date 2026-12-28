@@ -3,6 +3,10 @@
 -- continues. The final "I paid" action only changes the payment state; no second form.
 begin;
 
+-- The C3 order table originally stored payer_phone only; C11 also persists the payer's display name.
+alter table public.oria_commerce_ticket_orders
+    add column if not exists payer_name text;
+
 create or replace function public.oria_commerce_public_order_create_v2(
     p_slug text,
     p_ticket_type_id uuid,
