@@ -172,6 +172,12 @@ class PayoutRequestBody(BaseModel):
     payout_operator: Literal["airtel_money", "moov_money"]
     payout_phone: str = Field(min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
 
+class PayoutQuoteBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    amount: int = Field(gt=0, le=100000000000)
+    payout_operator: Literal["airtel_money", "moov_money"]
+    payout_phone: str = Field(min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
+
 
 class PayoutAdminUpdateBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -257,6 +263,20 @@ def update_ticketing_marketplace_admin_payout(
         body.admin_note,
     )
     return {"payout_request": request}
+
+
+@router.post("/businesses/{business_id}/payout-requests/quote")
+def quote_ticketing_payout_request(
+    business_id: UUID,
+    body: PayoutQuoteBody,
+    user_id: str = Depends(authenticated_user),
+):
+    return {"quote": _run(
+        ticketing_service.quote_ticketing_payout,
+        body.amount,
+        body.payout_operator,
+        body.payout_phone,
+    )}
 
 
 @router.post("/businesses/{business_id}/payout-requests", status_code=201)
@@ -590,7 +610,7 @@ async def receive_marzpay_webhook(
         raise HTTPException(status_code=400, detail="Payload webhook MarzPay invalide.")
 
     result = _run(ticketing_service.handle_marzpay_webhook, payload)
-    if result.get("status") == "completed" and not result.get("duplicate"):
+    if result.get("status") == "completed" and not result.get("duplicate") and result.get("order_id"):
         try:
             email_delivery = _run(
                 ticket_delivery_service.send_paid_order_email,
