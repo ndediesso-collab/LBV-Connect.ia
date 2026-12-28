@@ -719,7 +719,11 @@ export default function TicketingEventPage() {
                                     {order.buyer_email && (
                                       <button disabled={busy} onClick={() => void retryEmailDelivery(order)} className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-2 disabled:opacity-40">Renvoyer e-mail</button>
                                     )}
-                                    <button disabled={busy} onClick={() => void refundOrder(order)} className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-2 disabled:opacity-40">Rembourser</button>
+                                    {order.payment_provider !== "marzpay" ? (
+                                      <button disabled={busy} onClick={() => void refundOrder(order)} className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-2 disabled:opacity-40">Rembourser</button>
+                                    ) : (
+                                      <span className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[10px] text-amber-900">Remboursement MarzPay à traiter hors plateforme</span>
+                                    )}
                                   </>
                                 )}
                               </div>
