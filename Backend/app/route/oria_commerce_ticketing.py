@@ -594,21 +594,29 @@ def start_public_marzpay_collection(body: StartMarzPayBody):
         )
     except MarzPayError as exc:
         uncertain = exc.code in {"MARZPAY_INITIATION_UNKNOWN", "DUPLICATE_REFERENCE"}
-        _run(
-            ticketing_service.update_marzpay_attempt,
-            str(attempt["provider_reference"]),
-            None,
-            "initiation_unknown" if uncertain else "failed",
-            failure_code=exc.code,
-            failure_message=str(exc),
-        )
+        reconciled = None
         if uncertain:
-            return {
-                "status": "initiation_unknown",
-                "provider_reference": attempt.get("provider_reference"),
-                "message": "La demande a peut-être été reçue par MarzPay. Vérifie ton téléphone ou actualise le statut avant toute nouvelle tentative.",
-            }
-        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+            try:
+                reconciled = marzpay_client.find_transaction_by_reference(str(attempt["provider_reference"]))
+            except MarzPayError:
+                reconciled = None
+        if reconciled is None:
+            _run(
+                ticketing_service.update_marzpay_attempt,
+                str(attempt["provider_reference"]),
+                None,
+                "initiation_unknown" if uncertain else "failed",
+                failure_code=exc.code,
+                failure_message=str(exc),
+            )
+            if uncertain:
+                return {
+                    "status": "initiation_unknown",
+                    "provider_reference": attempt.get("provider_reference"),
+                    "message": "La demande a peut-être été reçue par MarzPay. Vérifie ton téléphone ou actualise le statut avant toute nouvelle tentative.",
+                }
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        provider_result = reconciled
 
     transaction = provider_result["transaction"]
     collection = provider_result.get("collection") if isinstance(provider_result.get("collection"), dict) else {}
@@ -619,16 +627,17 @@ def start_public_marzpay_collection(body: StartMarzPayBody):
     if provider_status not in {"pending", "processing", "completed", "failed", "cancelled", "sandbox"}:
         provider_status = "initiation_unknown"
 
-    _run(
-        ticketing_service.update_marzpay_attempt,
-        str(attempt["provider_reference"]),
-        str(transaction.get("uuid") or "") or None,
-        provider_status,
-        provider_network=collection.get("provider"),
-        provider_mode=provider_result.get("mode"),
-        charge_amount=charge_data.get("raw"),
-        net_amount=net_data.get("raw"),
-    )
+    if provider_status != "completed":
+        _run(
+            ticketing_service.update_marzpay_attempt,
+            str(attempt["provider_reference"]),
+            str(transaction.get("uuid") or "") or None,
+            provider_status,
+            provider_network=collection.get("provider"),
+            provider_mode=provider_result.get("mode"),
+            charge_amount=charge_data.get("raw"),
+            net_amount=net_data.get("raw"),
+        )
 
     if provider_status == "completed":
         envelope = {**provider_result, "event_type": "collection.completed"}
