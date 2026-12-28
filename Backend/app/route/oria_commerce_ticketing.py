@@ -171,6 +171,8 @@ class PayoutRequestBody(BaseModel):
     amount: int = Field(gt=0, le=100000000000)
     payout_operator: Literal["airtel_money", "moov_money"]
     payout_phone: str = Field(min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
+    expected_provider_fee_amount: int | None = Field(default=None, ge=0)
+    expected_total_debit_amount: int | None = Field(default=None, gt=0)
 
 class PayoutQuoteBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
