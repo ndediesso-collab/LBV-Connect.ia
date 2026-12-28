@@ -343,7 +343,8 @@ begin
 
     return jsonb_build_object(
         'status','completed','duplicate',false,
-        'order_id',v_order.id,'validation',v_validation
+        'order_id',v_order.id,'event_id',v_order.event_id,
+        'owner_user_id',v_owner,'validation',v_validation
     );
 end;
 $function$;
