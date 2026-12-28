@@ -571,7 +571,9 @@ class OriaCommerceTicketingService:
         event_key: str | None = None,
     ) -> dict[str, Any]:
         """Pass a verified webhook or authenticated status result to one atomic SQL RPC."""
-        transaction = envelope.get("transaction")
+        data = envelope.get("data")
+        data = data if isinstance(data, Mapping) else {}
+        transaction = envelope.get("transaction") or data.get("transaction")
         if not isinstance(transaction, Mapping):
             raise CommerceError(422, "Notification MarzPay sans transaction.")
         try:
@@ -580,7 +582,7 @@ class OriaCommerceTicketingService:
         except (TypeError, ValueError, AttributeError) as exc:
             raise CommerceError(422, "Référence de transaction MarzPay invalide.") from exc
 
-        collection = envelope.get("collection")
+        collection = envelope.get("collection") or data.get("collection")
         collection = collection if isinstance(collection, Mapping) else {}
         amount_data = transaction.get("amount") or collection.get("amount")
         amount = None
@@ -594,7 +596,7 @@ class OriaCommerceTicketingService:
                 amount = None
             currency = str(amount_data.get("currency") or "").strip() or None
 
-        event_type = str(envelope.get("event_type") or "").strip()
+        event_type = str(envelope.get("event_type") or data.get("event_type") or "").strip()
         status = str(transaction.get("status") or "").strip().lower()
         if not event_type:
             event_type = {
