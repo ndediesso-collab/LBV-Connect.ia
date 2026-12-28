@@ -317,6 +317,62 @@ class OriaCommerceTicketingService:
         })
         return {"order": order, "access_token": raw_token, "payment": payment_preview}
 
+    def quote_public_checkout(
+        self, slug: str, fields: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        event = self.get_public_event(slug)
+        ticket_type_id = _uuid(fields.get("ticket_type_id"), "catégorie de billet")
+        ticket_type = next(
+            (item for item in event.get("ticket_types", []) if str(item.get("id")) == ticket_type_id),
+            None,
+        )
+        if not isinstance(ticket_type, dict):
+            raise CommerceError(404, "Catégorie de billet introuvable.")
+        quantity = int(fields.get("quantity", 0))
+        if quantity < 1 or quantity > 8:
+            raise CommerceError(422, "La quantité doit être comprise entre 1 et 8.")
+        if int(ticket_type.get("available") or 0) < quantity:
+            raise CommerceError(409, "Le nombre de billets demandé n'est plus disponible.")
+        ticket_amount = int(ticket_type.get("unit_price") or 0) * quantity
+        method = str(fields.get("payment_method") or "").strip()
+        payer_phone = str(fields.get("payer_phone") or "").strip()
+        mode = os.getenv("TICKETING_PAYMENT_ADAPTER", "manual").strip().lower()
+
+        if mode == "marzpay":
+            if method != "airtel_money":
+                raise CommerceError(422, "MarzPay prend actuellement en charge Airtel Money au Gabon.")
+            if not re.fullmatch(r"\+241[0-9]{8}", payer_phone):
+                raise CommerceError(422, "Saisis un numéro Airtel Money gabonais au format +241XXXXXXXX.")
+            try:
+                quote = MarzPayClient().collection_total_for_net(ticket_amount, payer_phone)
+            except MarzPayError as exc:
+                raise CommerceError(503, str(exc)) from exc
+            fee = int(quote["customer_fee_amount"])
+            total = int(quote["checkout_amount"])
+            provider = "marzpay"
+        else:
+            adapter = get_ticketing_payment_adapter()
+            if method not in ONLINE_PAYMENT_METHODS:
+                raise CommerceError(422, "Choisis Airtel Money ou Moov Money.")
+            adapter.prepare_checkout({
+                "payment_method": method,
+                "airtel_money_number": event.get("airtel_money_number"),
+                "moov_money_number": event.get("moov_money_number"),
+                "payment_instructions": event.get("payment_instructions"),
+            })
+            fee = 0
+            total = ticket_amount
+            provider = "manual_mobile_money"
+
+        return {
+            "ticket_amount": ticket_amount,
+            "customer_fee_amount": fee,
+            "checkout_amount": total,
+            "currency": event.get("currency") or "XAF",
+            "provider": provider,
+            "payment_method": method,
+        }
+
     def create_public_order_marzpay(
         self, slug: str, fields: Mapping[str, Any],
     ) -> dict[str, Any]:
