@@ -231,7 +231,9 @@ class MarzPayClient:
         if not timestamp or len(timestamp) > 100 or not signature:
             return False
 
-        match = re.fullmatch(r"v1=([a-fA-F0-9]{64})", signature)
+        # MarzPay sends a composite header such as "t=...,v1=<hex>".
+        # Accept both that documented form and the bare "v1=<hex>" form.
+        match = re.search(r"(?:^|,)\\s*v1=([a-fA-F0-9]{64})(?:\\s*,|$)", signature)
         if not match:
             return False
 
