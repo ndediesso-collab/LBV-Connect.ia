@@ -48,6 +48,9 @@ function dateLabel(value: string) {
 function money(value: number, currency: string) {
   return new Intl.NumberFormat("fr-GA").format(value) + " " + currency;
 }
+function normalizePhone(value: string) {
+  return value.trim().replace(/[\\s().-]/g, "");
+}
 const paymentStatus: Record<string, string> = {
   pending_payment: "En attente de paiement",
   payment_submitted: "Coordonnées du payeur envoyées — vérification en cours",
@@ -137,7 +140,14 @@ export default function PublicEventPurchasePage() {
   }, [api, loadOrder, slug]);
 
   useEffect(() => {
-    if (!accessToken || order?.order.payment_provider !== "marzpay" || order.order.payment_status === "paid") return;
+    const providerStatus = order?.payment_attempt?.status || order?.order.provider_status || "";
+    const terminalProviderStatuses = ["completed", "failed", "cancelled", "sandbox", "review_required"];
+    if (
+      !accessToken
+      || order?.order.payment_provider !== "marzpay"
+      || order.order.payment_status === "paid"
+      || terminalProviderStatuses.includes(providerStatus)
+    ) return;
     let active = true;
     const timer = window.setInterval(() => {
       void api(`/public/commerce/orders/${encodeURIComponent(accessToken)}/marzpay-status`)
@@ -145,7 +155,7 @@ export default function PublicEventPurchasePage() {
         .catch(() => undefined);
     }, 10000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [accessToken, api, loadOrder, order?.order.payment_provider, order?.order.payment_status]);
+  }, [accessToken, api, loadOrder, order?.order.payment_provider, order?.order.payment_status, order?.order.provider_status, order?.payment_attempt?.status]);
 
   const chosenType = event?.ticket_types.find(item => item.id === selectedType) || null;
   const total = (chosenType?.unit_price || 0) * quantity;
@@ -180,10 +190,10 @@ export default function PublicEventPurchasePage() {
             ticket_type_id: selectedType,
             quantity,
             buyer_name: buyer.name.trim(),
-            buyer_phone: buyer.phone.trim(),
+            buyer_phone: normalizePhone(buyer.phone),
             buyer_email: buyer.email.trim() || null,
             payer_name: payerName.trim(),
-            payer_phone: payerPhone.trim(),
+            payer_phone: normalizePhone(payerPhone),
             payment_method: paymentMethod,
           }),
         },
@@ -434,7 +444,7 @@ export default function PublicEventPurchasePage() {
                   <label className="grid gap-1.5 text-[11px] font-bold">
                     Téléphone
                     <input required type="tel" minLength={9} maxLength={16} autoComplete="tel" value={buyer.phone} onChange={e => {
-                      const value = e.target.value;
+                      const value = normalizePhone(e.target.value);
                       setBuyer(v => ({ ...v, phone: value }));
                       setPayerPhone(current => current.trim() ? current : value);
                     }} placeholder="+241 06 00 00 00" className="h-12 w-full rounded-xl border border-border bg-background px-3.5 text-sm font-normal outline-none transition placeholder:text-muted/65 focus:border-foreground focus:ring-2 focus:ring-foreground/10" />
@@ -489,7 +499,7 @@ export default function PublicEventPurchasePage() {
                   </label>
                   <label className="grid gap-1.5 text-[11px] font-bold">
                     Numéro du compte payeur
-                    <input required type="tel" minLength={9} maxLength={16} pattern="\+[1-9][0-9]{7,14}" autoComplete="tel" value={payerPhone} onChange={e => setPayerPhone(e.target.value)} placeholder="+241 06 00 00 00" className="h-12 w-full rounded-xl border border-border bg-background px-3.5 text-sm font-normal outline-none transition placeholder:text-muted/65 focus:border-foreground focus:ring-2 focus:ring-foreground/10" />
+                    <input required type="tel" minLength={9} maxLength={16} pattern="\+[1-9][0-9]{7,14}" autoComplete="tel" value={payerPhone} onChange={e => setPayerPhone(normalizePhone(e.target.value))} placeholder="+241 06 00 00 00" className="h-12 w-full rounded-xl border border-border bg-background px-3.5 text-sm font-normal outline-none transition placeholder:text-muted/65 focus:border-foreground focus:ring-2 focus:ring-foreground/10" />
                   </label>
                 </div>
                 <p className="mt-2 text-[10px] leading-4 text-muted">{usesMarzPay ? "Vérifie le numéro : c'est ce compte qui recevra la demande de paiement." : "Tu n'auras pas à ressaisir ces informations après le transfert."}</p>
