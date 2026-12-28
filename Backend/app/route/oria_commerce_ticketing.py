@@ -358,7 +358,13 @@ def validate_order_payment(
 ):
     # Read the previous state so a repeated validation request never sends a second ticket.
     previous = _run(ticketing_service.get_order_for_manager, user_id, str(event_id), str(order_id))
-    was_paid = (previous.get("order") or {}).get("payment_status") == "paid"
+    previous_order = previous.get("order") or {}
+    if previous_order.get("payment_provider") == "marzpay" and previous_order.get("payment_status") != "paid":
+        raise HTTPException(
+            status_code=409,
+            detail="Cette commande est encaissée par MarzPay. Attends la confirmation automatique du prestataire.",
+        )
+    was_paid = previous_order.get("payment_status") == "paid"
     order = _run(
         ticketing_service.validate_payment,
         user_id, str(event_id), str(order_id),
@@ -419,6 +425,13 @@ def reject_order_payment(
     body: ValidatePaymentBody,
     user_id: str = Depends(authenticated_user),
 ):
+    previous = _run(ticketing_service.get_order_for_manager, user_id, str(event_id), str(order_id))
+    previous_order = previous.get("order") or {}
+    if previous_order.get("payment_provider") == "marzpay":
+        raise HTTPException(
+            status_code=409,
+            detail="Le statut d'une collecte MarzPay est géré automatiquement par le prestataire.",
+        )
     return {"order": _run(
         ticketing_service.reject_payment, user_id, str(event_id), str(order_id), body.note
     )}
