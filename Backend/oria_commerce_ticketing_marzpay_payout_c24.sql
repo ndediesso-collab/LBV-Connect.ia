@@ -4,9 +4,16 @@
 begin;
 
 alter table public.oria_commerce_ticketing_payout_requests
+    add column if not exists provider text not null default 'manual',
     add column if not exists provider_fee_amount bigint not null default 0,
     add column if not exists total_debit_amount bigint not null default 0,
     add column if not exists provider_transaction_uuid uuid;
+
+alter table public.oria_commerce_ticketing_payout_requests
+    drop constraint if exists oria_commerce_ticketing_payout_provider_valid;
+alter table public.oria_commerce_ticketing_payout_requests
+    add constraint oria_commerce_ticketing_payout_provider_valid
+    check (provider in ('manual','marzpay'));
 
 update public.oria_commerce_ticketing_payout_requests
    set total_debit_amount=amount
@@ -75,10 +82,10 @@ begin
     end if;
 
     insert into public.oria_commerce_ticketing_payout_requests (
-        business_id,amount,currency,payout_operator,payout_phone,status,
+        business_id,provider,amount,currency,payout_operator,payout_phone,status,
         requested_by_user_id,provider_reference,provider_fee_amount,total_debit_amount
     ) values (
-        p_business_id,p_amount,'XAF','airtel_money',p_payout_phone,'processing',
+        p_business_id,'marzpay',p_amount,'XAF','airtel_money',p_payout_phone,'processing',
         p_user_id,p_provider_reference::text,p_provider_fee_amount,p_total_debit_amount
     ) returning * into v_request;
 
@@ -319,7 +326,7 @@ begin
     select coalesce(jsonb_agg(to_jsonb(x) order by x.created_at desc),'[]'::jsonb)
       into v_requests
       from (
-        select r.id,r.amount,r.provider_fee_amount,r.total_debit_amount,r.currency,
+        select r.id,r.provider,r.amount,r.provider_fee_amount,r.total_debit_amount,r.currency,
                r.payout_operator,r.payout_phone,r.status,r.provider_reference,
                r.provider_transaction_uuid,r.admin_note,r.created_at,r.updated_at
           from public.oria_commerce_ticketing_payout_requests r
@@ -334,6 +341,88 @@ begin
         'provider_fee_total',v_provider_fees,'reserved_payout_total',v_reserved,
         'recent_entries',v_entries,'payout_requests',v_requests
     );
+end;
+$function$;
+
+-- Automatic MarzPay payouts must be settled only by signed provider callbacks.
+-- Keep the legacy admin state machine exclusively for manual requests.
+create or replace function public.oria_commerce_ticketing_payout_admin_update_v1(
+    p_payout_request_id uuid,
+    p_status text,
+    p_provider_reference text,
+    p_admin_note text
+) returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+    v_request public.oria_commerce_ticketing_payout_requests%rowtype;
+    v_reference text := nullif(btrim(coalesce(p_provider_reference,'')),'');
+    v_note text := nullif(btrim(coalesce(p_admin_note,'')),'');
+begin
+    select * into v_request
+      from public.oria_commerce_ticketing_payout_requests r
+     where r.id=p_payout_request_id for update;
+    if not found then raise exception 'Payout request not found' using errcode='P0002'; end if;
+    if v_request.provider='marzpay' then
+        raise exception 'MarzPay payouts are finalized only by signed provider callbacks' using errcode='55000';
+    end if;
+    if p_status is null or p_status not in ('processing','ambiguous','completed','failed') then
+        raise exception 'Unsupported payout status transition' using errcode='22023';
+    end if;
+    if v_reference is not null and char_length(v_reference) not between 3 and 160 then
+        raise exception 'Invalid payout provider reference' using errcode='22023';
+    end if;
+    if v_note is not null and char_length(v_note)>1000 then
+        raise exception 'Payout admin note is too long' using errcode='22023';
+    end if;
+    if v_request.status=p_status then return to_jsonb(v_request); end if;
+    if (v_request.status='pending_review' and p_status not in ('processing','failed'))
+       or (v_request.status='processing' and p_status not in ('ambiguous','completed','failed'))
+       or (v_request.status='ambiguous' and p_status not in ('processing','completed','failed'))
+       or v_request.status in ('completed','failed','cancelled') then
+        raise exception 'Invalid payout request state transition' using errcode='55000';
+    end if;
+    if p_status='completed' and v_reference is null then
+        raise exception 'A provider reference is required to complete a payout' using errcode='22023';
+    end if;
+    if p_status in ('ambiguous','failed') and v_note is null then
+        raise exception 'A note is required for ambiguous or failed payouts' using errcode='22023';
+    end if;
+
+    insert into public.oria_commerce_ticketing_wallet_guards (business_id)
+    values (v_request.business_id) on conflict (business_id) do nothing;
+    perform 1 from public.oria_commerce_ticketing_wallet_guards g
+     where g.business_id=v_request.business_id for update;
+
+    update public.oria_commerce_ticketing_payout_requests
+       set status=p_status,
+           provider_reference=coalesce(v_reference,provider_reference),
+           admin_note=coalesce(v_note,admin_note),
+           updated_at=now()
+     where id=v_request.id returning * into v_request;
+
+    if p_status='failed' then
+        insert into public.oria_commerce_ticketing_ledger_entries (
+            entry_key,account_type,entry_type,business_id,payout_request_id,
+            amount,currency,description
+        ) values (
+            'payout:'||v_request.id::text||':released','organizer','payout_released',
+            v_request.business_id,v_request.id,v_request.total_debit_amount,'XAF',
+            'Libération après échec définitif du reversement manuel'
+        ) on conflict (entry_key) do nothing;
+    elsif p_status='completed' then
+        insert into public.oria_commerce_ticketing_ledger_entries (
+            entry_key,account_type,entry_type,payout_request_id,
+            amount,currency,description
+        ) values (
+            'payout:'||v_request.id::text||':clearing','clearing','payout_clearing',
+            v_request.id,v_request.total_debit_amount,'XAF',
+            'Reversement manuel confirmé'
+        ) on conflict (entry_key) do nothing;
+    end if;
+    return to_jsonb(v_request);
 end;
 $function$;
 
@@ -404,7 +493,7 @@ begin
     select coalesce(jsonb_agg(to_jsonb(x) order by x.created_at desc),'[]'::jsonb)
       into v_payouts
       from (
-        select r.id,r.business_id,b.name as business_name,r.amount,r.provider_fee_amount,
+        select r.id,r.business_id,b.name as business_name,r.provider,r.amount,r.provider_fee_amount,
                r.total_debit_amount,r.currency,r.payout_operator,r.payout_phone,r.status,
                r.provider_reference,r.provider_transaction_uuid,r.admin_note,r.created_at,r.updated_at
           from public.oria_commerce_ticketing_payout_requests r
