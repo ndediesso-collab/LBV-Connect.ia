@@ -225,11 +225,9 @@ class MarzPayClient:
             "callback_url": str(callback_url).strip(),
         }
         if metadata:
-            import json
-
             if len(metadata) > 10:
                 raise MarzPayError("MarzPay accepte au maximum 10 champs de métadonnées.")
-            body["metadata"] = json.dumps(metadata, separators=(",", ":"))
+            body["metadata"] = metadata
         data = self._request("POST", "/send-money", json_body=body)
         transaction = data.get("transaction") if isinstance(data.get("transaction"), dict) else {}
         echoed_reference = str(transaction.get("reference") or "")
