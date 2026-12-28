@@ -1084,6 +1084,25 @@ class OriaCommerceTicketingService:
                     "status": "ambiguous",
                     "detail": "Le résultat du transfert est incertain. Le montant reste réservé pendant la vérification.",
                 }
+        except CommerceError as exc:
+            # The API may have accepted Send Money even though the transaction UUID
+            # could not be persisted. Keep the prepare reservation and reconcile by
+            # the provider reference from the eventual signed webhook.
+            try:
+                request = self._object("oria_commerce_ticketing_marzpay_payout_ambiguous_v1", {
+                    "p_provider_reference": reference,
+                    "p_admin_note": str(exc)[:1000],
+                })
+            except CommerceError:
+                pass
+            return {
+                "request": request,
+                "available_balance": prepared.get("available_balance"),
+                "provider": "marzpay",
+                "automatic": True,
+                "status": "ambiguous",
+                "detail": "Le résultat du transfert est incertain. Le montant reste réservé pendant la vérification.",
+            }
 
     def create_ticketing_payout_request(
         self,
