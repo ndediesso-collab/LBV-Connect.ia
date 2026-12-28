@@ -62,11 +62,11 @@ Le nouveau domaine et le nom de marque restent des valeurs à remplacer avant la
 
 ## Paiement et commission
 
-Le backend utilise une frontière d'adaptateur (`Backend/app/services/oria_commerce_ticketing_payments.py`). Le mode `manual` reste le seul mode de checkout activé tant que le compte marchand, les clés et les callbacks ne sont pas validés. Un premier client API MarzPay est préparé dans `Backend/app/services/marzpay_client.py` : authentification HTTP Basic, aperçu des frais PAYIN/PAYOUT, création de collecte, demande de décaissement et vérification HMAC des webhooks. Ce client n'est pas encore raccordé au cycle de commande C21/C3 : il ne faut donc pas activer un mode de paiement MarzPay ni envoyer de vrais décaissements à ce stade. La documentation MarzPay consultée liste uniquement Airtel Money au Gabon ; Moov Money n'est pas annoncé pour ce marché. Les routes de décaissement exigent une IP serveur autorisée et une souscription Send Money active.
+Le backend utilise une frontière d'adaptateur (`Backend/app/services/oria_commerce_ticketing_payments.py`). Le mode `manual` reste le mode par défaut. Un parcours MarzPay est raccordé dans cette branche derrière `TICKETING_PAYMENT_ADAPTER=marzpay` : devis PAYIN avant paiement, USSD Push Airtel, référence unique, suivi de tentative, webhook HMAC signé et émission des billets uniquement après confirmation finale et rapprochement exact du montant net. Les frais PAYIN sont ajoutés au prix des billets et annoncés avant le lancement USSD ; le supplément reste distinct du total de vente utilisé par C21 pour calculer la commission de 250 XAF et le solde organisateur. La documentation officielle actuellement consultée répertorie Airtel Money pour le Gabon, pas Moov Money. Les demandes Moov sont donc désactivées en mode MarzPay.
 
 Règle commerciale validée : seuls les événements explicitement marqués comme événements du nouveau site de billetterie sont concernés. Les événements Oria classiques, qui partagent le même moteur, restent hors de cette commission. Pour chaque billet payé sur le marketplace, la plateforme prélève 250 XAF, déduits du montant de la vente ; le solde net est attribué à l'organisateur. Les billets gratuits n'entraînent pas de commission. Le journal C21 enregistre chaque commande une seule fois et inverse la ventilation en cas de remboursement. Les frais du prestataire sont suivis séparément de la commission de 250 XAF ; leur affichage au client et leur règlement exacts seront raccordés après validation du barème MarzPay.
 
-À la création, le backend inscrit l'événement dans le périmètre marketplace via une RPC propriétaire ; cette marque explicite protège les ventes Oria existantes contre toute commission non prévue. Les demandes de reversement sont créées avec réservation transactionnelle du solde. L'organisateur peut annuler une demande qui attend encore la vérification. Une demande ne déclenche pas de transfert réel : le circuit PAYOUT eBilling n'est pas raccordé et les demandes doivent rester en vérification manuelle jusqu'à l'autorisation contractuelle et technique du prestataire.
+À la création, le backend inscrit l'événement dans le périmètre marketplace via une RPC propriétaire ; cette marque explicite protège les ventes Oria existantes contre toute commission non prévue. En mode MarzPay, le portefeuille C21 demeure la source de vérité : chaque organisateur demande le montant qu'il souhaite recevoir, saisit le numéro Airtel du bénéficiaire au moment du retrait, et le serveur interroge le devis de frais MarzPay. C24 réserve atomiquement le montant à recevoir plus les frais. Le transfert est exécuté avec Send Money puis confirmé par `disbursement.completed` ; `disbursement.failed/cancelled` libère la réservation. Les résultats ambigus restent réservés pour rapprochement et ne déclenchent jamais de second transfert automatique.
 
 ## Administration financière et sécurité
 
@@ -74,7 +74,7 @@ La page `/administration/finances` présente les totaux, les soldes par organisa
 
 L'administration peut marquer un reversement en cours, ambigu, terminé ou en échec définitif. Une confirmation exige la référence du transfert ; un résultat ambigu ou un échec exige une note. Les montants restent réservés dans les états en cours/ambigus ; seul un échec définitif libère la réservation. Le statut terminé inscrit aussi le mouvement de décaissement dans le compte de compensation.
 
-L'orchestration MarzPay PAYIN/PAYOUT, la confirmation des commandes par webhook, la ventilation des frais et les tests d'intégration avec le compte marchand restent à terminer. La console admin n'effectue donc aucun transfert Mobile Money réel : les demandes de retrait restent dans le circuit existant jusqu'à la mise en service contrôlée du prestataire.
+Les appels API et les migrations C23/C24 sont préparés et couverts par des tests hors ligne et des smoke tests SQL dans la CI. Aucun compte marchand MarzPay n'est connecté dans l'environnement d'hébergement et aucun paiement ou retrait réel n'a encore été testé. Les transferts PAYOUT restent verrouillés tant que `MARZPAY_PAYOUT_ENABLED=false` ; ils ne doivent être activés qu'après activation Send Money, abonnement produit et autorisation de l'IP publique du backend par MarzPay.
 
 Le frontend et l'identité de la billetterie sont indépendants. Le backend FastAPI, Oria Commerce, le projet Supabase et l'authentification restent partagés avec Oria. Les nouvelles fonctions de billetterie doivent étendre les services existants sans dupliquer ni casser les parcours Oria.
 
@@ -92,4 +92,18 @@ Configuration serveur supplémentaire : `TICKETING_PAYMENT_ADAPTER=manual` pour 
 
 La page de gestion d'un événement affiche les vues uniques, débuts de commande, commandes payées, billets payés, entrées contrôlées et taux de conversion. Un identifiant aléatoire local est envoyé au backend, où il est haché avant stockage. La visite est comptée une fois par navigateur et par jour UTC ; aucune adresse IP n'est enregistrée par cette mesure. Les réservations, paiements confirmés et check-ins sont inscrits par des triggers idempotents, uniquement pour les événements inscrits dans le périmètre marketplace.
 
-Après C21, exécuter une fois `Backend/oria_commerce_ticketing_analytics_c22.sql` sur la base partagée. Le smoke test `Backend/tests/sql/oria_commerce_ticketing_analytics_c22_smoke_test.sql` est exécuté par la CI sur PostgreSQL isolé. Ne pas appliquer en production avant revue et fenêtre de migration planifiée.
+Après C21, exécuter une fois `Backend/oria_commerce_ticketing_analytics_c22.sql` sur la base partagée. Le smoke test `Backend/tests/sql/oria_commerce_ticketing_analytics_c22_smoke_test.sql` est exécuté par la CI sur PostgreSQL isolé.\n\nAprès validation du parcours MarzPay, appliquer dans l'ordre `Backend/oria_commerce_ticketing_marzpay_c23.sql`, puis `Backend/oria_commerce_ticketing_marzpay_payout_c24.sql`. Leurs tests sont `Backend/tests/sql/oria_commerce_ticketing_marzpay_c23_smoke_test.sql` et `Backend/tests/sql/oria_commerce_ticketing_marzpay_c24_smoke_test.sql`. La CI les applique uniquement sur PostgreSQL jetable. Aucune migration n'est appliquée automatiquement en production.
+
+
+## Configuration serveur MarzPay
+
+Configurer uniquement côté backend (jamais en `NEXT_PUBLIC_*`) :
+
+- `TICKETING_PAYMENT_ADAPTER=marzpay` pour activer le parcours PAYIN après les tests sandbox ; conserver `manual` tant que les clés ne sont pas prêtes.
+- `MARZPAY_API_KEY` et `MARZPAY_API_SECRET` : identifiants marchands.
+- `MARZPAY_WEBHOOK_SECRET` : secret HMAC du webhook MarzPay.
+- `MARZPAY_WEBHOOK_URL` : URL HTTPS publique de `/public/commerce/webhooks/marzpay`.
+- `MARZPAY_API_BASE_URL` : optionnel, par défaut `https://wallet.wearemarz.com/api/v1`.
+- `MARZPAY_PAYOUT_ENABLED=true` uniquement lorsque Send Money est activé sur le compte, que l'IP publique du backend est autorisée et que les essais de retrait ont été validés ; valeur par défaut `false`.
+
+La documentation MarzPay actuelle indique Airtel Money pour le Gabon. Moov Money n'est pas documenté sur ce marché. Les retraits utilisent le devis serveur `GET /send-money/charges` et l'appel `POST /send-money`. Ne pas saisir de secrets API dans les issues, commits ou conversations.
