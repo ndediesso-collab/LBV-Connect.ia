@@ -51,7 +51,7 @@ class MarzPayClientTests(unittest.TestCase):
         def handler(request):
             amount = int(request.url.params["amount"])
             calls.append(amount)
-            fee = 93 if amount >= 3093 else 90
+            fee = 93 if amount >= 3090 else 90
             return httpx.Response(200, json={
                 "status": "success",
                 "data": {"amount": {"raw": amount}, "charge": {"raw": fee}},
@@ -88,16 +88,15 @@ class MarzPayClientTests(unittest.TestCase):
         )
         self.assertEqual(result["transaction"]["status"], "processing")
 
-    def test_moov_and_invalid_phone_are_rejected_for_gabon_market(self):
-        client = self.make_client(lambda request: httpx.Response(200, json={"status": "success", "data": {}}))
-        with self.assertRaises(MarzPayError):
-            client.start_collection(
-                amount=3000,
-                phone_number="+24106000000",
-                reference=str(uuid4()),
-                description="Billet",
-                callback_url="https://tickets.example.test/webhook",
-            )
+    def test_moov_checkout_method_is_rejected_before_provider_call(self):
+        from app.services.oria_commerce_service import CommerceError
+        from app.services.oria_commerce_ticketing_service import OriaCommerceTicketingService
+
+        service = OriaCommerceTicketingService(None)
+        with self.assertRaises(CommerceError):
+            service.create_public_order_marzpay("event-test", {"payment_method": "moov_money"})
+
+        client = self.make_client(lambda request: self.fail("Invalid phone must be rejected locally"))
         with self.assertRaises(MarzPayError):
             client.quote_collection_charge(3000, "06000000")
 
