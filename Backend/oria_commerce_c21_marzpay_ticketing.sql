@@ -636,7 +636,10 @@ begin
        or p_payment_method not in ('airtel_money', 'moov_money')
        or (p_payment_method = 'airtel_money' and v_event.currency <> 'XAF' and v_event.airtel_money_number is null)
        or (p_payment_method = 'moov_money' and v_event.moov_money_number is null)
-       or p_access_token_sha256 is null or p_access_token_sha256 !~ '^[0-9a-f]{64} 'Invalid ticket reservation or Mobile Money payer details' using errcode = '22023';
+       or p_access_token_sha256 is null
+       or char_length(p_access_token_sha256) <> 64
+       or translate(p_access_token_sha256, '0123456789abcdef', '') <> '' then
+        raise exception 'Invalid ticket reservation or Mobile Money payer details' using errcode = '22023';
     end if;
 
     if (v_type.sales_open_at is not null and now() < v_type.sales_open_at)
