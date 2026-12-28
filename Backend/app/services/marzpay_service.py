@@ -233,7 +233,7 @@ class MarzPayClient:
 
         # MarzPay sends a composite header such as "t=...,v1=<hex>".
         # Accept both that documented form and the bare "v1=<hex>" form.
-        match = re.search(r"(?:^|,)\\s*v1=([a-fA-F0-9]{64})(?:\\s*,|$)", signature)
+        match = re.search(r"(?:^|,)\s*v1=([a-fA-F0-9]{64})(?:\s*,|$)", signature)
         if not match:
             return False
 
