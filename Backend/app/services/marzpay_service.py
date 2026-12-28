@@ -242,3 +242,44 @@ class MarzPayClient:
             hashlib.sha256,
         ).hexdigest()
         return hmac.compare_digest(expected.lower(), match.group(1).lower())
+
+
+    def find_transaction_by_reference(self, reference: str) -> dict[str, Any] | None:
+        """Reconcile an uncertain POST using MarzPay's reference filter."""
+        try:
+            normalized_reference = str(UUID(reference))
+        except (TypeError, ValueError, AttributeError) as exc:
+            raise MarzPayError(
+                "Référence de transaction MarzPay invalide.",
+                code="MARZPAY_INVALID_REFERENCE",
+                status_code=422,
+            ) from exc
+        try:
+            response = requests.get(
+                f"{MARZPAY_BASE_URL}/transactions",
+                headers=self._headers(),
+                params={"reference": normalized_reference, "type": "collection", "per_page": 10, "page": 1},
+                timeout=self.timeout_seconds,
+            )
+        except MarzPayError:
+            raise
+        except requests.RequestException as exc:
+            raise MarzPayError(
+                "Impossible de rechercher la transaction MarzPay.",
+                code="MARZPAY_RECONCILIATION_UNAVAILABLE",
+                status_code=502,
+            ) from exc
+        payload = self._decode_response(response)
+        data = payload.get("data")
+        rows: list[Any] = []
+        if isinstance(data, list):
+            rows = data
+        elif isinstance(data, dict):
+            for key in ("data", "transactions", "items"):
+                if isinstance(data.get(key), list):
+                    rows = data[key]
+                    break
+        for row in rows:
+            if isinstance(row, dict) and str(row.get("reference") or "") == normalized_reference:
+                return self._transaction_envelope({"transaction": row, "collection": row.get("collection")})
+        return None
