@@ -226,8 +226,8 @@ class MarzPayClient:
                 raise MarzPayError("MarzPay accepte au maximum 10 champs de métadonnées.")
             body["metadata"] = json.dumps(metadata, separators=(",", ":"))
         data = self._request("POST", "/send-money", form_body=body)
-        withdrawal = data.get("withdrawal") if isinstance(data.get("withdrawal"), dict) else {}
-        echoed_reference = str(withdrawal.get("reference") or "")
+        transaction = data.get("transaction") if isinstance(data.get("transaction"), dict) else {}
+        echoed_reference = str(transaction.get("reference") or "")
         if echoed_reference and echoed_reference != unique_reference:
             raise MarzPayError("La référence du décaissement renvoyée par MarzPay ne correspond pas à la demande.")
         return data
