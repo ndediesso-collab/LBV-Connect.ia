@@ -143,7 +143,7 @@ begin
      where r.provider_reference=p_provider_reference::text
      for update;
     if not found then raise exception 'MarzPay payout request not found' using errcode='P0002'; end if;
-    if v_request.status not in ('completed','failed') then
+    if v_request.status not in ('completed','failed','cancelled') then
         update public.oria_commerce_ticketing_payout_requests
            set status='ambiguous',
                admin_note=left(coalesce(nullif(btrim(p_admin_note),''),'Réponse MarzPay incertaine ; rapprochement nécessaire.'),1000),
@@ -175,8 +175,8 @@ begin
     if v_request.status='completed' then
         return jsonb_build_object('status','completed','duplicate',true,'payout_request_id',v_request.id);
     end if;
-    if v_request.status='failed' then
-        raise exception 'MarzPay payout already failed' using errcode='55000';
+    if v_request.status in ('failed','cancelled') then
+        return jsonb_build_object('status',v_request.status,'ignored',true,'payout_request_id',v_request.id);
     end if;
     if p_transferred_amount is distinct from v_request.amount then
         update public.oria_commerce_ticketing_payout_requests
@@ -235,8 +235,8 @@ begin
     if v_request.status='completed' then
         return jsonb_build_object('status','completed','ignored',true,'payout_request_id',v_request.id);
     end if;
-    if v_request.status='failed' then
-        return jsonb_build_object('status','failed','duplicate',true,'payout_request_id',v_request.id);
+    if v_request.status in ('failed','cancelled') then
+        return jsonb_build_object('status',v_request.status,'duplicate',true,'payout_request_id',v_request.id);
     end if;
 
     update public.oria_commerce_ticketing_payout_requests
