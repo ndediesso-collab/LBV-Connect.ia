@@ -195,7 +195,9 @@ export default function OrganizerWalletPage() {
           body: JSON.stringify({
             amount: Number(amount),
             payout_operator: operator,
-            payout_phone: normalizedPhone
+            payout_phone: normalizedPhone,
+            expected_provider_fee_amount: visiblePayoutQuote.provider_fee_amount,
+            expected_total_debit_amount: visiblePayoutQuote.total_debit_amount
           })
         }
       );
