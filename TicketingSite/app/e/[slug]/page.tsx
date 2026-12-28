@@ -283,7 +283,9 @@ export default function EventCheckoutPage() {
           buyer_email: buyerEmail.trim() || null,
           payer_name: payerName.trim(),
           payer_phone: phoneForApi(payerPhone),
-          payment_method: paymentMethod
+          payment_method: paymentMethod,
+          expected_checkout_amount: visibleCheckoutQuote?.checkout_amount,
+          expected_checkout_fee_amount: visibleCheckoutQuote?.customer_fee_amount
         })
       });
       setAccessToken(payload.access_token);
