@@ -685,17 +685,28 @@ def refresh_public_marzpay_status(access_token: str):
     attempt = payload.get("payment_attempt") or {}
     transaction_uuid = attempt.get("provider_transaction_uuid") or order.get("provider_transaction_uuid")
     attempt_status = str(attempt.get("status") or order.get("provider_status") or "initiating")
-    if not transaction_uuid:
-        return {
-            "status": attempt_status,
-            "order": order,
-            "message": "La référence est enregistrée. Le statut sera actualisé dès que MarzPay aura fourni son identifiant de transaction.",
-        }
-
-    try:
-        envelope = marzpay_client.get_transaction(str(transaction_uuid))
-    except MarzPayError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    provider_reference = attempt.get("provider_reference") or order.get("provider_reference")
+    if not transaction_uuid and provider_reference:
+        try:
+            reconciled = marzpay_client.find_transaction_by_reference(str(provider_reference))
+        except MarzPayError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        if reconciled:
+            envelope = reconciled
+            transaction_uuid = (envelope.get("transaction") or {}).get("uuid")
+        else:
+            return {
+                "status": attempt_status,
+                "order": order,
+                "message": "La demande est enregistrée. MarzPay n'a pas encore publié de transaction associée ; réessaie l'actualisation dans quelques instants.",
+            }
+    else:
+        if not transaction_uuid:
+            return {"status": attempt_status, "order": order}
+        try:
+            envelope = marzpay_client.get_transaction(str(transaction_uuid))
+        except MarzPayError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
     transaction = envelope["transaction"]
     provider_status = str(transaction.get("status") or "processing").lower()
