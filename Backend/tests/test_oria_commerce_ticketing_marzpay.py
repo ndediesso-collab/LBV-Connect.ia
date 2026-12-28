@@ -101,6 +101,29 @@ class MarzPayClientTests(unittest.TestCase):
         with self.assertRaises(MarzPayError):
             client.quote_collection_charge(3000, "06000000")
 
+    def test_payout_charge_quote_returns_amount_fee_and_total_deduction(self):
+        def handler(request):
+            self.assertEqual(request.method, "GET")
+            self.assertEqual(request.url.path, "/api/v1/send-money/charges")
+            self.assertEqual(request.url.params["amount"], "1000")
+            self.assertEqual(request.url.params["country"], "GA")
+            self.assertEqual(request.url.params["phone_number"], "+24107000000")
+            return httpx.Response(200, json={
+                "status": "success",
+                "data": {
+                    "amount": {"raw": 1000},
+                    "charge": {"raw": 20},
+                    "total_deduction": {"raw": 1020},
+                    "country": "GA",
+                    "provider": "Airtel",
+                },
+            })
+        client = self.make_client(handler, payout_enabled=True)
+        quote = client.quote_send_money_charge(1000, "+24107000000")
+        self.assertEqual(quote["amount"]["raw"], 1000)
+        self.assertEqual(quote["charge"]["raw"], 20)
+        self.assertEqual(quote["total_deduction"]["raw"], 1020)
+
     def test_payout_is_locked_until_explicitly_enabled(self):
         client = self.make_client(lambda request: self.fail("No provider request should be made"), payout_enabled=False)
         with self.assertRaises(MarzPayError):
