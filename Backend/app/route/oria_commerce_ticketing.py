@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from datetime import datetime
+import hashlib
+import json
 import logging
 from io import BytesIO
 from typing import Literal
@@ -26,6 +28,7 @@ from app.services.oria_commerce_ticket_delivery_service import OriaCommerceTicke
 from app.services.oria_assistant_banner_service import MAX_BANNER_BYTES, AssistantBannerError
 from app.services.oria_commerce_ticket_banner_service import OriaCommerceTicketBannerService
 from app.services.oria_commerce_operations_service import OriaCommerceOperationsService
+from app.services.marzpay_service import MarzPayClient, MarzPayError
 
 
 logger = logging.getLogger("oria.commerce.ticketing")
@@ -39,6 +42,7 @@ operations_service = OriaCommerceOperationsService(supabase)
 ticket_delivery_service = OriaCommerceTicketDeliveryService(
     supabase, ticketing_service, operations_service
 )
+marzpay_client = MarzPayClient()
 
 
 def authenticated_user(
@@ -538,3 +542,218 @@ def download_public_tickets(access_token: str, inline: bool = False):
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+class StartMarzPayBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    access_token: str = Field(min_length=32, max_length=256)
+
+
+def _deliver_marzpay_order_if_needed(result: dict) -> dict | None:
+    if result.get("status") != "paid":
+        return None
+    owner_user_id = result.get("owner_user_id")
+    event_id = result.get("event_id")
+    order_id = result.get("order_id")
+    if not owner_user_id or not event_id or not order_id:
+        return None
+    try:
+        return ticket_delivery_service.send_paid_order_email(
+            str(owner_user_id), str(event_id), str(order_id)
+        )
+    except Exception:
+        logger.exception("MarzPay ticket email delivery failed (order_id=%s)", order_id)
+        return {"status": "failed", "detail": "Les billets sont confirmés ; la livraison e-mail pourra être relancée."}
+
+
+@public_router.post("/orders/marzpay/collect")
+def start_public_marzpay_collection(body: StartMarzPayBody):
+    """Start (or safely resume) the MarzPay collection attached to a public order."""
+    attempt = _run(ticketing_service.create_marzpay_attempt, body.access_token)
+    attempt_status = str(attempt.get("status") or "")
+    if attempt_status == "already_paid":
+        return {"status": "paid", "order": attempt}
+
+    existing_transaction = attempt.get("provider_transaction_uuid")
+    if existing_transaction and attempt_status in {"pending", "processing", "completed", "sandbox"}:
+        return {
+            "status": attempt_status,
+            "provider_reference": attempt.get("provider_reference"),
+            "provider_transaction_uuid": existing_transaction,
+            "message": "Une demande de paiement existe déjà pour cette commande.",
+        }
+
+    try:
+        provider_result = marzpay_client.collect_money(
+            amount=int(attempt["amount"]),
+            phone_number=str(attempt["payer_phone"]),
+            reference=str(attempt["provider_reference"]),
+            order_id=str(attempt["order_id"]),
+            order_reference=str(attempt["order_reference"]),
+            event_title=str(attempt.get("event_title") or "Événement ORIA"),
+        )
+    except MarzPayError as exc:
+        uncertain = exc.code in {"MARZPAY_INITIATION_UNKNOWN", "DUPLICATE_REFERENCE"}
+        _run(
+            ticketing_service.update_marzpay_attempt,
+            str(attempt["provider_reference"]),
+            None,
+            "initiation_unknown" if uncertain else "failed",
+            failure_code=exc.code,
+            failure_message=str(exc),
+        )
+        if uncertain:
+            return {
+                "status": "initiation_unknown",
+                "provider_reference": attempt.get("provider_reference"),
+                "message": "La demande a peut-être été reçue par MarzPay. Vérifie ton téléphone ou actualise le statut avant toute nouvelle tentative.",
+            }
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    transaction = provider_result["transaction"]
+    collection = provider_result.get("collection") if isinstance(provider_result.get("collection"), dict) else {}
+    amount_data = collection.get("amount") if isinstance(collection.get("amount"), dict) else {}
+    charge_data = collection.get("charge") if isinstance(collection.get("charge"), dict) else {}
+    net_data = collection.get("net_amount") if isinstance(collection.get("net_amount"), dict) else {}
+    provider_status = str(transaction.get("status") or "processing").lower()
+    if provider_status not in {"pending", "processing", "completed", "failed", "cancelled", "sandbox"}:
+        provider_status = "initiation_unknown"
+
+    _run(
+        ticketing_service.update_marzpay_attempt,
+        str(attempt["provider_reference"]),
+        str(transaction.get("uuid") or "") or None,
+        provider_status,
+        provider_network=collection.get("provider"),
+        provider_mode=provider_result.get("mode"),
+        charge_amount=charge_data.get("raw"),
+        net_amount=net_data.get("raw"),
+    )
+
+    if provider_status == "completed":
+        envelope = {**provider_result, "event_type": "collection.completed"}
+        payload_hash = hashlib.sha256(
+            json.dumps(envelope, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        processed = _run(ticketing_service.process_marzpay_event, envelope, payload_hash)
+        delivery = _deliver_marzpay_order_if_needed(processed)
+        return {"status": processed.get("status"), "payment": transaction, "email_delivery": delivery}
+
+    if provider_status in {"failed", "cancelled"}:
+        envelope = {**provider_result, "event_type": f"collection.{provider_status}"}
+        payload_hash = hashlib.sha256(
+            json.dumps(envelope, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        processed = _run(ticketing_service.process_marzpay_event, envelope, payload_hash)
+        return {"status": processed.get("status"), "payment": transaction}
+
+    return {
+        "status": provider_status,
+        "provider_reference": attempt.get("provider_reference"),
+        "provider_transaction_uuid": transaction.get("uuid"),
+        "provider_mode": provider_result.get("mode"),
+        "message": (
+            "Une demande Airtel Money a été envoyée sur ton téléphone. Valide-la dans ton application."
+            if provider_status in {"pending", "processing"}
+            else "MarzPay est en mode test. Aucun paiement réel ni billet définitif n'a été émis."
+            if provider_status == "sandbox"
+            else "Le statut du paiement doit être vérifié avant de continuer."
+        ),
+    }
+
+
+@public_router.get("/orders/{access_token}/marzpay-status")
+def refresh_public_marzpay_status(access_token: str):
+    """Refresh a pending public collection against MarzPay's transaction endpoint."""
+    payload = _run(ticketing_service.get_public_order, access_token)
+    order = payload.get("order") or {}
+    if order.get("payment_status") == "paid":
+        return {"status": "paid", "order": order, "tickets": payload.get("tickets") or []}
+
+    if order.get("payment_provider") != "marzpay":
+        raise HTTPException(status_code=409, detail="Cette commande n'utilise pas MarzPay.")
+
+    attempt = payload.get("payment_attempt") or {}
+    transaction_uuid = attempt.get("provider_transaction_uuid") or order.get("provider_transaction_uuid")
+    attempt_status = str(attempt.get("status") or order.get("provider_status") or "initiating")
+    if not transaction_uuid:
+        return {
+            "status": attempt_status,
+            "order": order,
+            "message": "La référence est enregistrée. Le statut sera actualisé dès que MarzPay aura fourni son identifiant de transaction.",
+        }
+
+    try:
+        envelope = marzpay_client.get_transaction(str(transaction_uuid))
+    except MarzPayError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    transaction = envelope["transaction"]
+    provider_status = str(transaction.get("status") or "processing").lower()
+    if provider_status in {"pending", "processing", "sandbox"}:
+        _run(
+            ticketing_service.update_marzpay_attempt,
+            str(attempt.get("provider_reference") or order.get("provider_reference")),
+            str(transaction_uuid),
+            provider_status,
+            provider_network=(envelope.get("collection") or {}).get("provider")
+                if isinstance(envelope.get("collection"), dict) else None,
+            provider_mode=(envelope.get("collection") or {}).get("mode")
+                if isinstance(envelope.get("collection"), dict) else None,
+        )
+        return {"status": provider_status, "order": order, "payment": transaction}
+
+    event_type = {
+        "completed": "collection.completed",
+        "failed": "collection.failed",
+        "cancelled": "collection.cancelled",
+    }.get(provider_status)
+    if not event_type:
+        return {"status": provider_status, "order": order, "payment": transaction}
+
+    envelope["event_type"] = event_type
+    payload_hash = hashlib.sha256(
+        json.dumps(envelope, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    processed = _run(ticketing_service.process_marzpay_event, envelope, payload_hash)
+    delivery = _deliver_marzpay_order_if_needed(processed)
+    refreshed = _run(ticketing_service.get_public_order, access_token)
+    return {
+        "status": processed.get("status"),
+        "order": refreshed.get("order"),
+        "tickets": refreshed.get("tickets") or [],
+        "email_delivery": delivery,
+    }
+
+
+@public_router.post("/marzpay/webhook")
+async def receive_marzpay_webhook(
+    request: Request,
+    x_marzpay_timestamp: str | None = Header(default=None, alias="X-MarzPay-Timestamp"),
+    x_marzpay_signature: str | None = Header(default=None, alias="X-MarzPay-Signature"),
+):
+    """Receive only signed MarzPay collection outcomes; no buyer-supplied paid flag is trusted."""
+    raw_body = await request.body()
+    try:
+        valid_signature = marzpay_client.verify_webhook(
+            raw_body=raw_body,
+            timestamp=x_marzpay_timestamp or "",
+            signature=x_marzpay_signature or "",
+        )
+    except MarzPayError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    if not valid_signature:
+        raise HTTPException(status_code=401, detail="Signature du webhook MarzPay invalide.")
+
+    try:
+        envelope = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="Corps du webhook MarzPay invalide.") from exc
+    if not isinstance(envelope, dict):
+        raise HTTPException(status_code=400, detail="Format du webhook MarzPay invalide.")
+
+    payload_hash = hashlib.sha256(raw_body).hexdigest()
+    processed = _run(ticketing_service.process_marzpay_event, envelope, payload_hash)
+    delivery = _deliver_marzpay_order_if_needed(processed)
+    # Acknowledge only after the durable database operation has succeeded.
+    return {"received": True, "status": processed.get("status"), "email_delivery": delivery}
