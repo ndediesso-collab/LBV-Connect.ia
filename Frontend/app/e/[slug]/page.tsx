@@ -136,6 +136,17 @@ export default function PublicEventPurchasePage() {
     return () => { active = false; };
   }, [api, loadOrder, slug]);
 
+  useEffect(() => {
+    if (!accessToken || order?.order.payment_provider !== "marzpay" || order.order.payment_status === "paid") return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      void api(`/public/commerce/orders/${encodeURIComponent(accessToken)}/marzpay-status`)
+        .then(() => active ? loadOrder(accessToken) : undefined)
+        .catch(() => undefined);
+    }, 10000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [accessToken, api, loadOrder, order?.order.payment_provider, order?.order.payment_status]);
+
   const chosenType = event?.ticket_types.find(item => item.id === selectedType) || null;
   const total = (chosenType?.unit_price || 0) * quantity;
   const usesMarzPay = paymentMethod === "airtel_money" && event?.currency === "XAF";
@@ -438,10 +449,10 @@ export default function PublicEventPurchasePage() {
               <div className="mt-6 border-t border-border pt-5">
                 <h3 className="text-sm font-bold">4. Choisis ton moyen de paiement</h3>
                 <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                  {event.airtel_money_number && (
+                  {(event.currency === "XAF" || event.airtel_money_number) && (
                     <button type="button" onClick={() => setPaymentMethod("airtel_money")} aria-pressed={paymentMethod === "airtel_money"} className={`flex min-h-14 items-center gap-3 rounded-2xl border px-4 py-3 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 focus-visible:ring-offset-2 ${paymentMethod === "airtel_money" ? "border-neutral-950 bg-neutral-950 text-white shadow-md" : "border-border bg-background hover:border-foreground/40"}`}>
                       <span className={`grid size-9 place-items-center rounded-xl text-sm font-black ${paymentMethod === "airtel_money" ? "bg-white text-neutral-950" : "bg-red-50 text-red-700"}`}>A</span>
-                      <span><span className="block text-xs font-bold">Airtel Money</span><span className={`mt-0.5 block text-[9px] ${paymentMethod === "airtel_money" ? "text-white/60" : "text-muted"}`}>Paiement mobile</span></span>
+                      <span><span className="block text-xs font-bold">Airtel Money</span><span className={`mt-0.5 block text-[9px] ${paymentMethod === "airtel_money" ? "text-white/60" : "text-muted"}`}>{event.currency === "XAF" ? "Paiement automatique via MarzPay" : "Paiement mobile"}</span></span>
                       {paymentMethod === "airtel_money" && <CheckCircle2 size={17} className="ml-auto text-amber-300" />}
                     </button>
                   )}
@@ -453,7 +464,7 @@ export default function PublicEventPurchasePage() {
                     </button>
                   )}
                 </div>
-                {!event.airtel_money_number && !event.moov_money_number && (
+                {event.currency !== "XAF" && !event.airtel_money_number && !event.moov_money_number && (
                   <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">Le moyen de paiement de cet événement n&apos;est pas encore configuré. Contacte l&apos;organisateur.</p>
                 )}
               </div>
@@ -470,7 +481,7 @@ export default function PublicEventPurchasePage() {
 
               <div className="mt-5 rounded-2xl border border-border p-4">
                 <h3 className="flex items-center gap-2 text-xs font-bold"><Wallet size={15} /> Coordonnées du compte qui paiera</h3>
-                <p className="mt-1 text-[10px] leading-4 text-muted">Le titulaire et le numéro doivent correspondre au compte Airtel Money ou Moov Money qui effectuera réellement le transfert.</p>
+                <p className="mt-1 text-[10px] leading-4 text-muted">{usesMarzPay ? "La demande de paiement sera envoyée sur ce compte Airtel Money." : "Le titulaire et le numéro doivent correspondre au compte Mobile Money qui effectuera réellement le transfert."}</p>
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
                   <label className="grid gap-1.5 text-[11px] font-bold">
                     Nom exact du titulaire
@@ -481,14 +492,14 @@ export default function PublicEventPurchasePage() {
                     <input required type="tel" minLength={9} maxLength={16} pattern="\+[1-9][0-9]{7,14}" autoComplete="tel" value={payerPhone} onChange={e => setPayerPhone(e.target.value)} placeholder="+241 06 00 00 00" className="h-12 w-full rounded-xl border border-border bg-background px-3.5 text-sm font-normal outline-none transition placeholder:text-muted/65 focus:border-foreground focus:ring-2 focus:ring-foreground/10" />
                   </label>
                 </div>
-                <p className="mt-2 text-[10px] leading-4 text-muted">Tu n&apos;auras pas à ressaisir ces informations après le transfert.</p>
+                <p className="mt-2 text-[10px] leading-4 text-muted">{usesMarzPay ? "Vérifie le numéro : c'est ce compte qui recevra la demande de paiement." : "Tu n'auras pas à ressaisir ces informations après le transfert."}</p>
               </div>
 
               <button disabled={saving || !chosenType || chosenType.available < 1 || !paymentNumber || !buyer.name.trim() || !buyer.phone.trim() || payerName.trim().length < 2 || !/^\+[1-9][0-9]{7,14}$/.test(payerPhone.trim())} className="mt-5 inline-flex min-h-13 w-full items-center justify-center gap-2 rounded-2xl bg-neutral-950 px-5 py-4 text-sm font-bold text-white shadow-lg shadow-neutral-950/10 transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40">
                 {saving ? <LoaderCircle size={17} className="animate-spin" /> : <Ticket size={17} />}
                 {saving ? "Création de la réservation…" : "Réserver mes billets"}
               </button>
-              <p className="mt-3 flex items-center justify-center gap-1.5 text-center text-[10px] leading-4 text-muted"><ShieldCheck size={12} /> Le billet QR sera émis après vérification du paiement par l&apos;organisateur.</p>
+              <p className="mt-3 flex items-center justify-center gap-1.5 text-center text-[10px] leading-4 text-muted"><ShieldCheck size={12} /> {usesMarzPay ? "Le billet QR sera émis après confirmation automatique du paiement." : "Le billet QR sera émis après vérification du paiement par l'organisateur."}</p>
             </form>
           ) : (
             <div>
@@ -498,7 +509,9 @@ export default function PublicEventPurchasePage() {
                   <h2 className="mt-1 text-2xl font-black tracking-tight">Commande {order.order.reference}</h2>
                 </div>
                 <span className={`shrink-0 rounded-full px-3 py-1.5 text-[10px] font-bold ${paid ? "bg-emerald-100 text-emerald-800" : order.order.payment_status === "payment_submitted" ? "bg-amber-100 text-amber-900" : order.order.payment_status === "rejected" ? "bg-red-100 text-red-800" : "bg-surface-secondary text-muted"}`}>
-                  {paymentStatus[order.order.payment_status] || order.order.payment_status}
+                  {order.order.payment_provider === "marzpay" && !paid
+                    ? (marzPayStatusLabels[order.payment_attempt?.status || order.order.provider_status || ""] || "Paiement Airtel en cours")
+                    : (paymentStatus[order.order.payment_status] || order.order.payment_status)}
                 </span>
               </div>
 
@@ -510,6 +523,30 @@ export default function PublicEventPurchasePage() {
 
               {!paid && (
                 <>
+                  {order.order.payment_provider === "marzpay" ? (
+                    <div className="mt-5 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-950">
+                      <h3 className="flex items-center gap-2 text-sm font-bold"><Wallet size={17} /> Confirme la demande Airtel Money</h3>
+                      <p className="mt-2 text-xs leading-5">
+                        MarzPay a envoyé une demande de paiement de <strong>{money(order.order.total_amount, order.order.currency)}</strong> au compte <strong>{payerPhone || order.order.payer_phone}</strong>. Ouvre la notification Airtel Money sur ton téléphone et valide-la.
+                      </p>
+                      <div className="mt-3 rounded-xl border border-amber-200 bg-white p-3">
+                        <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-amber-800/70">Statut du paiement</p>
+                        <p className="mt-1 text-sm font-black">{marzPayStatusLabels[order.payment_attempt?.status || order.order.provider_status || ""] || "En attente de confirmation"}</p>
+                        {order.payment_attempt?.provider_mode === "sandbox" && <p className="mt-1 text-xs text-amber-800">Mode test : aucun débit réel et aucun billet définitif ne sera émis.</p>}
+                      </div>
+                      <p className="mt-3 text-[10px] leading-4">Ne relance pas le paiement tant que la demande est en cours. Le statut se vérifie automatiquement.</p>
+                      {["failed", "cancelled", "initiation_unknown"].includes(order.payment_attempt?.status || order.order.provider_status || "") && (
+                        <button type="button" disabled={saving} onClick={() => void retryMarzPayPayment()} className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-neutral-950 px-4 py-3 text-xs font-bold text-white disabled:opacity-40">
+                          {saving ? <LoaderCircle size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
+                          Réessayer le paiement
+                        </button>
+                      )}
+                      <button type="button" disabled={saving} onClick={() => void refreshStatus()} className="mt-3 w-full rounded-xl border border-amber-300 bg-white px-4 py-3 text-xs font-bold transition hover:bg-amber-100 disabled:opacity-40">
+                        {saving ? "Vérification…" : "Vérifier le statut"}
+                      </button>
+                    </div>
+                  ) : (
+                    <>
                   <div className="mt-5 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-950">
                     <h3 className="flex items-center gap-2 text-sm font-bold"><Wallet size={17} /> {order.order.payment_status === "payment_submitted" ? "Paiement à vérifier" : "Effectue ton transfert"}</h3>
                     <p className="mt-2 text-xs leading-5">
@@ -522,6 +559,10 @@ export default function PublicEventPurchasePage() {
                     {event.payment_instructions && <p className="mt-3 whitespace-pre-wrap text-xs leading-5">{event.payment_instructions}</p>}
                   </div>
 
+
+                    </>
+                  )}
+
                   {payerName.trim() && payerPhone.trim() && (
                     <div className="mt-4 rounded-2xl border border-border p-4">
                       <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-muted">Compte payeur déclaré</p>
@@ -530,20 +571,22 @@ export default function PublicEventPurchasePage() {
                     </div>
                   )}
 
-                  {order.order.payment_status !== "payment_submitted" && (
+                  {order.order.payment_provider !== "marzpay" && order.order.payment_status !== "payment_submitted" && (
                     <button type="button" disabled={saving || payerName.trim().length < 2 || !/^\+[1-9][0-9]{7,14}$/.test(payerPhone.trim())} onClick={() => void submitPayment()} className="mt-4 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-neutral-950 px-4 py-3 text-sm font-bold text-white transition hover:bg-neutral-800 disabled:opacity-40">
                       {saving ? <LoaderCircle size={16} className="animate-spin" /> : <CheckCircle2 size={17} />}
                       {saving ? "Transmission…" : "J'ai effectué le transfert"}
                     </button>
                   )}
 
+                  {order.order.payment_provider !== "marzpay" && (
                   <div className="mt-4 rounded-xl bg-surface-secondary p-3 text-[10px] leading-5 text-muted">
                     <p className="flex items-center gap-2 font-bold text-foreground"><Clock3 size={13} /> {order.order.payment_status === "payment_submitted" ? "Vérification par l'organisateur" : "Après ton transfert"}</p>
                     <p className="mt-1">{order.order.payment_status === "payment_submitted" ? "Ta déclaration a été transmise. L'organisateur doit vérifier l'encaissement réel avant d'émettre les billets." : "Une fois le transfert effectué, confirme-le ci-dessus. L'organisateur vérifiera son compte avant de valider tes billets."}</p>
                   </div>
-                  <button type="button" disabled={saving} onClick={() => void refreshStatus()} className="mt-3 w-full rounded-xl border border-border px-4 py-3 text-xs font-bold transition hover:bg-surface-secondary disabled:opacity-40">
+                  )}
+                  {order.order.payment_provider !== "marzpay" && <button type="button" disabled={saving} onClick={() => void refreshStatus()} className="mt-3 w-full rounded-xl border border-border px-4 py-3 text-xs font-bold transition hover:bg-surface-secondary disabled:opacity-40">
                     {saving ? "Actualisation…" : "Actualiser le statut"}
-                  </button>
+                  </button>}
                 </>
               )}
 
