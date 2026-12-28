@@ -166,7 +166,7 @@ export default function PublicEventPurchasePage() {
       setError("Aucun numéro de paiement n'est configuré pour cet événement.");
       return;
     }
-    if (usesMarzPay && !/^\\+241[0-9]{8}$/.test(payerPhone.trim())) {
+    if (usesMarzPay && !/^\+241[0-9]{8}$/.test(payerPhone.trim())) {
       setError("Pour Airtel Money au Gabon, saisis le numéro du compte payeur au format +241XXXXXXXX.");
       return;
     }
@@ -327,7 +327,7 @@ export default function PublicEventPurchasePage() {
             <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-white/10 pt-5 text-[11px] text-white/65">
               <span className="inline-flex items-center gap-1.5"><ShieldCheck size={14} className="text-amber-300" /> Réservation sans compte ORIA</span>
               <span className="hidden text-white/25 sm:inline">•</span>
-              <span>Billet QR après validation du paiement</span>
+              <span>Billet QR après confirmation du paiement</span>
             </div>
           </section>
 
@@ -345,7 +345,7 @@ export default function PublicEventPurchasePage() {
                 <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-surface-secondary text-xs font-black">02</span>
                 <div className="sm:mt-3">
                   <p className="text-xs font-bold">Effectue le transfert</p>
-                  <p className="mt-1 text-[11px] leading-5 text-muted">Paie avec Airtel Money ou Moov Money sur le numéro indiqué.</p>
+                  <p className="mt-1 text-[11px] leading-5 text-muted">{event.currency === "XAF" ? "Valide la demande Airtel Money reçue sur ton téléphone." : "Paie avec Airtel Money ou Moov Money sur le numéro indiqué."}</p>
                 </div>
               </div>
               <div className="flex gap-3 sm:block">
@@ -495,7 +495,7 @@ export default function PublicEventPurchasePage() {
                 <p className="mt-2 text-[10px] leading-4 text-muted">{usesMarzPay ? "Vérifie le numéro : c'est ce compte qui recevra la demande de paiement." : "Tu n'auras pas à ressaisir ces informations après le transfert."}</p>
               </div>
 
-              <button disabled={saving || !chosenType || chosenType.available < 1 || !paymentNumber || !buyer.name.trim() || !buyer.phone.trim() || payerName.trim().length < 2 || !/^\+[1-9][0-9]{7,14}$/.test(payerPhone.trim())} className="mt-5 inline-flex min-h-13 w-full items-center justify-center gap-2 rounded-2xl bg-neutral-950 px-5 py-4 text-sm font-bold text-white shadow-lg shadow-neutral-950/10 transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40">
+              <button disabled={saving || !chosenType || chosenType.available < 1 || (needsManualRecipient && !paymentNumber) || (usesMarzPay && !/^\+241[0-9]{8}$/.test(payerPhone.trim())) || !buyer.name.trim() || !buyer.phone.trim() || payerName.trim().length < 2 || !/^\+[1-9][0-9]{7,14}$/.test(payerPhone.trim())} className="mt-5 inline-flex min-h-13 w-full items-center justify-center gap-2 rounded-2xl bg-neutral-950 px-5 py-4 text-sm font-bold text-white shadow-lg shadow-neutral-950/10 transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40">
                 {saving ? <LoaderCircle size={17} className="animate-spin" /> : <Ticket size={17} />}
                 {saving ? "Création de la réservation…" : "Réserver mes billets"}
               </button>
