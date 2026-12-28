@@ -524,3 +524,96 @@ class OriaCommerceTicketingService:
             "Votre billet électronique est prêt."
         )
         return f"https://wa.me/{digits}?text={quote(message)}"
+
+
+    def create_marzpay_attempt(self, access_token: str) -> dict[str, Any]:
+        """Create or return the single active MarzPay attempt for a public ticket order."""
+        return self._object("oria_commerce_ticket_marzpay_attempt_create_v1", {
+            "p_access_token_sha256": _hash_token(access_token),
+            "p_provider_reference": str(uuid4()),
+        })
+
+    def update_marzpay_attempt(
+        self,
+        provider_reference: str,
+        provider_transaction_uuid: str | None,
+        status: str,
+        provider_network: str | None = None,
+        provider_mode: str | None = None,
+        charge_amount: int | None = None,
+        net_amount: int | None = None,
+        failure_code: str | None = None,
+        failure_message: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            normalized_reference = str(UUID(provider_reference))
+            normalized_transaction = (
+                str(UUID(provider_transaction_uuid)) if provider_transaction_uuid else None
+            )
+        except (TypeError, ValueError, AttributeError) as exc:
+            raise CommerceError(422, "Référence de tentative MarzPay invalide.") from exc
+        return self._object("oria_commerce_ticket_marzpay_attempt_update_v1", {
+            "p_provider_reference": normalized_reference,
+            "p_provider_transaction_uuid": normalized_transaction,
+            "p_status": status,
+            "p_provider_network": provider_network,
+            "p_provider_mode": provider_mode,
+            "p_charge_amount": charge_amount,
+            "p_net_amount": net_amount,
+            "p_failure_code": failure_code,
+            "p_failure_message": failure_message,
+        })
+
+    def process_marzpay_event(
+        self,
+        envelope: Mapping[str, Any],
+        payload_sha256: str,
+        event_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Pass a verified webhook or authenticated status result to one atomic SQL RPC."""
+        transaction = envelope.get("transaction")
+        if not isinstance(transaction, Mapping):
+            raise CommerceError(422, "Notification MarzPay sans transaction.")
+        try:
+            reference = str(UUID(str(transaction.get("reference") or "")))
+            transaction_uuid = str(UUID(str(transaction.get("uuid") or "")))
+        except (TypeError, ValueError, AttributeError) as exc:
+            raise CommerceError(422, "Référence de transaction MarzPay invalide.") from exc
+
+        amount_data = transaction.get("amount")
+        amount = None
+        currency = None
+        if isinstance(amount_data, Mapping):
+            raw_amount = amount_data.get("raw")
+            try:
+                if raw_amount is not None:
+                    amount = int(raw_amount)
+            except (TypeError, ValueError, OverflowError):
+                amount = None
+            currency = str(amount_data.get("currency") or "").strip() or None
+
+        event_type = str(envelope.get("event_type") or "").strip()
+        status = str(transaction.get("status") or "").strip().lower()
+        if not event_type:
+            event_type = {
+                "completed": "collection.completed",
+                "failed": "collection.failed",
+                "cancelled": "collection.cancelled",
+            }.get(status, "collection.unknown")
+
+        stable_key = event_key or hashlib.sha256(
+            f"marzpay|{reference}|{transaction_uuid}|{event_type}|{status}".encode("utf-8")
+        ).hexdigest()
+        phone_number = str(transaction.get("phone_number") or "").strip() or None
+
+        return self._object("oria_commerce_ticket_marzpay_process_event_v1", {
+            "p_event_key": stable_key,
+            "p_event_type": event_type,
+            "p_provider_reference": reference,
+            "p_provider_transaction_uuid": transaction_uuid,
+            "p_transaction_status": status,
+            "p_amount": amount,
+            "p_currency": currency,
+            "p_phone_number": phone_number,
+            "p_payload_sha256": payload_sha256,
+        })
