@@ -161,6 +161,7 @@ export default function OrganizerWalletPage() {
   const visiblePayoutQuote = payoutQuote?.key === payoutQuoteKey ? payoutQuote : null;
   const allowedPayoutOperators = wallet?.payout_operators || ["airtel_money", "moov_money"];
   const payoutAutomatic = Boolean(wallet?.payout_automatic);
+  const payoutBlockedByProvider = wallet?.payout_provider === "marzpay" && !payoutAutomatic;
 
   async function requestPayout(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
@@ -345,7 +346,7 @@ export default function OrganizerWalletPage() {
                     className="button button-dark full-button"
                     type="submit"
                     disabled={
-                      saving || wallet.available_balance <= 0 || !amount || Number(amount) <= 0 ||
+                      saving || payoutBlockedByProvider || wallet.available_balance <= 0 || !amount || Number(amount) <= 0 ||
                       !allowedPayoutOperators.includes(operator) ||
                       Boolean(visiblePayoutQuote && visiblePayoutQuote.total_debit_amount > wallet.available_balance)
                     }
@@ -354,7 +355,12 @@ export default function OrganizerWalletPage() {
                     {visiblePayoutQuote ? "Confirmer mon retrait" : "Calculer les frais de retrait"}
                   </button>
                 </form>
-                {!payoutAutomatic && (
+                {payoutBlockedByProvider && (
+                  <p className="wallet-disclaimer">
+                    Les retraits MarzPay ne sont pas encore activés sur le compte marchand. Send Money doit être activé par MarzPay et l'adresse IP du serveur autorisée avant de pouvoir retirer.
+                  </p>
+                )}
+                {!payoutAutomatic && !payoutBlockedByProvider && (
                   <p className="wallet-disclaimer">
                     Le paiement automatique des reversements n'est pas activé sur ce compte. Cette demande ne déclenche aucun transfert Mobile Money réel.
                   </p>
