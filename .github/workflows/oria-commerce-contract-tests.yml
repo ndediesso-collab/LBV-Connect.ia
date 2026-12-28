@@ -408,3 +408,13 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_commerce_ticketing_analytics_c22_smoke_test.sql
+
+      - name: Apply MarzPay central collection and signed-webhook C23
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/oria_commerce_ticketing_marzpay_c23.sql
+
+      - name: Run MarzPay central collection, idempotency and C21 ledger C23 smoke test
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d oria_commerce_ci -v ON_ERROR_STOP=1 -f Backend/tests/sql/oria_commerce_ticketing_marzpay_c23_smoke_test.sql
