@@ -216,7 +216,7 @@ class MarzPayClient:
         """Verify X-MarzPay-Signature over '<timestamp>.<raw body>' in constant time."""
         if not self.webhook_secret or not timestamp or not signature_header:
             return False
-        match = re.search(r"(?:^|,)\\s*v1=([0-9a-fA-F]{64})(?:,|$)", signature_header.strip())
+        match = re.search(r"(?:^|,)\s*v1=([0-9a-fA-F]{64})(?:,|$)", signature_header.strip())
         if not match:
             return False
         signed_payload = timestamp.encode("utf-8") + b"." + raw_body
