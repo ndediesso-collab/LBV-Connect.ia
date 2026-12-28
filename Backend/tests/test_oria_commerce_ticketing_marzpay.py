@@ -98,12 +98,11 @@ class MarzPayClientTests(unittest.TestCase):
     def test_payout_request_uses_new_recipient_phone_and_gabon_country(self):
         reference = str(uuid4())
         def handler(request):
-            body = json.loads(request.content)
             self.assertEqual(request.url.path, "/api/v1/send-money")
-            self.assertEqual(body["amount"], 2750)
-            self.assertEqual(body["phone_number"], "+24107000000")
-            self.assertEqual(body["country"], "GA")
-            self.assertEqual(body["reference"], reference)
+            self.assertTrue(request.headers["Content-Type"].startswith("multipart/form-data;"))
+            body = request.content.decode("utf-8")
+            for expected in ("2750", "+24107000000", "GA", reference):
+                self.assertIn(expected, body)
             return httpx.Response(201, json={
                 "status": "success",
                 "data": {"withdrawal": {"uuid": str(uuid4()), "reference": reference, "status": "processing"}},
