@@ -450,6 +450,20 @@ class OriaCommerceTicketingService:
             "checkout_amount": int(quote["checkout_amount"]),
             "provider_reference": provider_reference,
         }
+        def mark_collection_ambiguous(note: str) -> None:
+            try:
+                self._object("oria_commerce_ticketing_payment_attempt_ambiguous_v1", {
+                    "p_provider_reference": provider_reference,
+                    "p_failure_note": note[:1000],
+                })
+            except CommerceError:
+                pass
+            payment["status"] = "ambiguous"
+            payment["instructions"] = (
+                "La réponse du prestataire est incertaine. Ne relancez pas le paiement ; "
+                "votre commande reste réservée pendant la vérification."
+            )
+
         try:
             response = client.start_collection(
                 amount=int(quote["checkout_amount"]),
@@ -470,21 +484,25 @@ class OriaCommerceTicketingService:
             payment["provider_transaction_uuid"] = str(transaction_uuid)
             payment["provider_status"] = str(transaction.get("status") or "processing")
         except MarzPayError as exc:
-            # A timeout can happen after the provider has accepted the USSD request.
-            # Keep stock and order reserved; only the signed webhook or a status lookup
-            # can establish the final result, so never launch a duplicate collection here.
-            try:
-                self._object("oria_commerce_ticketing_payment_attempt_ambiguous_v1", {
-                    "p_provider_reference": provider_reference,
-                    "p_failure_note": str(exc)[:1000],
-                })
-            except CommerceError:
-                pass
-            payment["status"] = "ambiguous"
-            payment["instructions"] = (
-                "La réponse du prestataire est incertaine. Ne relancez pas le paiement ; "
-                "votre commande reste réservée pendant la vérification."
-            )
+            if exc.definitive:
+                try:
+                    self._object("oria_commerce_ticketing_marzpay_collection_failed_v1", {
+                        "p_provider_reference": provider_reference,
+                        "p_failed_status": "failed",
+                        "p_failure_note": str(exc)[:1000],
+                    })
+                    payment["status"] = "failed"
+                    payment["instructions"] = "Le prestataire a refusé le paiement. Aucun billet n'a été émis."
+                except CommerceError:
+                    mark_collection_ambiguous(str(exc))
+            else:
+                # A timeout or 5xx can occur after MarzPay has accepted the USSD request.
+                # Keep inventory reserved; never issue a second collection automatically.
+                mark_collection_ambiguous(str(exc))
+        except CommerceError as exc:
+            # The provider may have accepted the payment even if recording its create
+            # response failed. Keep the order reserved for webhook reconciliation.
+            mark_collection_ambiguous(str(exc))
         return {
             "order": order,
             "access_token": raw_token,
