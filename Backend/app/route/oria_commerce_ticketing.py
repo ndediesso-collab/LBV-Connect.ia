@@ -411,6 +411,13 @@ def refund_ticket_order(
     body: RefundOrderBody,
     user_id: str = Depends(authenticated_user),
 ):
+    previous = _run(ticketing_service.get_order_for_manager, user_id, str(event_id), str(order_id))
+    previous_order = previous.get("order") or {}
+    if previous_order.get("payment_provider") == "marzpay":
+        raise HTTPException(
+            status_code=409,
+            detail="Le remboursement automatique MarzPay n'est pas encore intégré. Ne marque pas cette commande comme remboursée avant le remboursement réel chez le prestataire.",
+        )
     order = _run(
         ticketing_service.refund_order,
         user_id, str(event_id), str(order_id), body.reason,
