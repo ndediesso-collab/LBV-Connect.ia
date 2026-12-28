@@ -411,6 +411,21 @@ class OriaCommerceTicketingService:
         except MarzPayError as exc:
             raise CommerceError(503, str(exc)) from exc
 
+        expected_checkout_amount = fields.get("expected_checkout_amount")
+        expected_checkout_fee = fields.get("expected_checkout_fee_amount")
+        if expected_checkout_amount is None or expected_checkout_fee is None:
+            raise CommerceError(422, "Le devis des frais doit être confirmé avant de lancer le paiement.")
+        try:
+            expected_checkout_amount = int(expected_checkout_amount)
+            expected_checkout_fee = int(expected_checkout_fee)
+        except (TypeError, ValueError) as exc:
+            raise CommerceError(422, "Le devis des frais confirmé est invalide.") from exc
+        if (
+            expected_checkout_amount != int(quote["checkout_amount"])
+            or expected_checkout_fee != int(quote["customer_fee_amount"])
+        ):
+            raise CommerceError(409, "Les frais de paiement ont changé. Actualisez le devis avant de confirmer.")
+
         provider_reference = str(uuid4())
         raw_token, token_hash = _token()
         try:
@@ -997,8 +1012,17 @@ class OriaCommerceTicketingService:
 
     def _create_marzpay_payout_request(
         self, user_id: str, business_id: str, amount: int, payout_phone: str,
+        expected_provider_fee_amount: int | None = None,
+        expected_total_debit_amount: int | None = None,
     ) -> dict[str, Any]:
         quote = self.quote_ticketing_payout(amount, "airtel_money", payout_phone)
+        if expected_provider_fee_amount is None or expected_total_debit_amount is None:
+            raise CommerceError(422, "Le devis des frais de retrait doit être confirmé avant le transfert.")
+        if (
+            int(expected_provider_fee_amount) != int(quote["provider_fee_amount"])
+            or int(expected_total_debit_amount) != int(quote["total_debit_amount"])
+        ):
+            raise CommerceError(409, "Les frais de retrait ont changé. Actualisez le devis avant de confirmer.")
         callback_url = os.getenv("MARZPAY_WEBHOOK_URL", "").strip()
         if not callback_url.startswith("https://"):
             raise CommerceError(503, "L'URL HTTPS du webhook MarzPay n'est pas configurée côté serveur.")
@@ -1111,6 +1135,8 @@ class OriaCommerceTicketingService:
         amount: int,
         payout_operator: str,
         payout_phone: str,
+        expected_provider_fee_amount: int | None = None,
+        expected_total_debit_amount: int | None = None,
     ) -> dict[str, Any]:
         try:
             requested_amount = int(amount)
@@ -1123,7 +1149,10 @@ class OriaCommerceTicketingService:
         if os.getenv("TICKETING_PAYMENT_ADAPTER", "manual").strip().lower() == "marzpay":
             if operator != "airtel_money":
                 raise CommerceError(422, "MarzPay ne documente actuellement que les retraits Airtel Money au Gabon.")
-            return self._create_marzpay_payout_request(user_id, business_id, requested_amount, phone)
+            return self._create_marzpay_payout_request(
+                user_id,business_id,requested_amount,phone,
+                expected_provider_fee_amount,expected_total_debit_amount,
+            )
         if operator not in {"airtel_money", "moov_money"}:
             raise CommerceError(422, "Choisis Airtel Money ou Moov Money pour le retrait.")
         if not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
