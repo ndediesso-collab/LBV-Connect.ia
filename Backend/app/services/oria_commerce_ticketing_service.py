@@ -859,10 +859,171 @@ class OriaCommerceTicketingService:
         })
 
     def get_ticketing_wallet(self, user_id: str, business_id: str) -> dict[str, Any]:
-        return self._object("oria_commerce_ticketing_wallet_get_v1", {
+        wallet = self._object("oria_commerce_ticketing_wallet_get_v1", {
             "p_user_id": _uuid(user_id, "utilisateur"),
             "p_business_id": _uuid(business_id, "entreprise"),
         })
+        if os.getenv("TICKETING_PAYMENT_ADAPTER", "manual").strip().lower() == "marzpay":
+            wallet["payout_provider"] = "marzpay"
+            wallet["payout_automatic"] = os.getenv("MARZPAY_PAYOUT_ENABLED", "false").strip().lower() == "true"
+            wallet["payout_operators"] = ["airtel_money"]
+        else:
+            wallet["payout_provider"] = "manual"
+            wallet["payout_automatic"] = False
+            wallet["payout_operators"] = ["airtel_money", "moov_money"]
+        return wallet
+
+    @staticmethod
+    def _marzpay_charge_raw(value: Any) -> int | None:
+        if isinstance(value, dict):
+            value = value.get("raw")
+        try:
+            return int(value) if value is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    def quote_ticketing_payout(
+        self, amount: int, payout_operator: str, payout_phone: str,
+    ) -> dict[str, Any]:
+        try:
+            requested_amount = int(amount)
+        except (TypeError, ValueError) as exc:
+            raise CommerceError(422, "Indique un montant de retrait valide.") from exc
+        if requested_amount <= 0 or requested_amount > 100_000_000_000:
+            raise CommerceError(422, "Le montant du retrait doit être supérieur à zéro.")
+
+        operator = str(payout_operator or "").strip()
+        phone = str(payout_phone or "").strip()
+        mode = os.getenv("TICKETING_PAYMENT_ADAPTER", "manual").strip().lower()
+        if mode == "marzpay":
+            if operator != "airtel_money":
+                raise CommerceError(422, "MarzPay ne documente actuellement que les retraits Airtel Money au Gabon.")
+            if not re.fullmatch(r"\+241[0-9]{8}", phone):
+                raise CommerceError(422, "Saisis un numéro Airtel Money gabonais au format +241XXXXXXXX.")
+            try:
+                quote = MarzPayClient().quote_send_money_charge(requested_amount, phone)
+            except MarzPayError as exc:
+                raise CommerceError(503, str(exc)) from exc
+            quoted_amount = self._marzpay_charge_raw(quote.get("amount"))
+            fee = self._marzpay_charge_raw(quote.get("charge"))
+            total_debit = self._marzpay_charge_raw(quote.get("total_deduction"))
+            if quoted_amount != requested_amount or fee is None or total_debit is None:
+                raise CommerceError(503, "Le devis PAYOUT MarzPay est incomplet ou ne correspond pas au montant demandé.")
+            if fee < 0 or total_debit != requested_amount + fee:
+                raise CommerceError(503, "Le détail des frais PAYOUT MarzPay est incohérent.")
+            return {
+                "provider": "marzpay",
+                "amount": requested_amount,
+                "provider_fee_amount": fee,
+                "total_debit_amount": total_debit,
+                "currency": "XAF",
+                "payout_operator": "airtel_money",
+                "payout_phone": phone,
+            }
+
+        if operator not in {"airtel_money", "moov_money"}:
+            raise CommerceError(422, "Choisis Airtel Money ou Moov Money pour le retrait.")
+        if not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
+            raise CommerceError(422, "Saisis un numéro Mobile Money au format international (+241…).")
+        return {
+            "provider": "manual",
+            "amount": requested_amount,
+            "provider_fee_amount": 0,
+            "total_debit_amount": requested_amount,
+            "currency": "XAF",
+            "payout_operator": operator,
+            "payout_phone": phone,
+        }
+
+    def _create_marzpay_payout_request(
+        self, user_id: str, business_id: str, amount: int, payout_phone: str,
+    ) -> dict[str, Any]:
+        quote = self.quote_ticketing_payout(amount, "airtel_money", payout_phone)
+        callback_url = os.getenv("MARZPAY_WEBHOOK_URL", "").strip()
+        if not callback_url.startswith("https://"):
+            raise CommerceError(503, "L'URL HTTPS du webhook MarzPay n'est pas configurée côté serveur.")
+        reference = str(uuid4())
+        prepared = self._object("oria_commerce_ticketing_marzpay_payout_prepare_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_business_id": _uuid(business_id, "entreprise"),
+            "p_amount": quote["amount"],
+            "p_provider_fee_amount": quote["provider_fee_amount"],
+            "p_total_debit_amount": quote["total_debit_amount"],
+            "p_payout_operator": "airtel_money",
+            "p_payout_phone": quote["payout_phone"],
+            "p_provider_reference": reference,
+        })
+        request = prepared.get("request") if isinstance(prepared.get("request"), dict) else {}
+        request_id = _uuid(request.get("id"), "demande de retrait")
+        client = MarzPayClient()
+        try:
+            response = client.send_money(
+                amount=quote["amount"],
+                phone_number=quote["payout_phone"],
+                reference=reference,
+                description="Reversement organisateur",
+                callback_url=callback_url,
+                metadata=[
+                    {"payout_request_id": request_id},
+                    {"business_id": _uuid(business_id, "entreprise")},
+                ],
+            )
+            transaction = response.get("transaction") if isinstance(response.get("transaction"), dict) else {}
+            transaction_uuid = transaction.get("uuid")
+            if not transaction_uuid:
+                raise MarzPayError("MarzPay n'a pas renvoyé l'identifiant du décaissement.")
+            started = self._object("oria_commerce_ticketing_marzpay_payout_started_v1", {
+                "p_provider_reference": reference,
+                "p_provider_transaction_uuid": str(transaction_uuid),
+            })
+            return {
+                "request": started,
+                "available_balance": prepared.get("available_balance"),
+                "provider": "marzpay",
+                "automatic": True,
+                "provider_fee_amount": quote["provider_fee_amount"],
+                "total_debit_amount": quote["total_debit_amount"],
+                "provider_status": str(transaction.get("status") or "processing"),
+            }
+        except MarzPayError as exc:
+            try:
+                if exc.definitive:
+                    failed = self._object("oria_commerce_ticketing_marzpay_payout_failed_v1", {
+                        "p_provider_reference": reference,
+                        "p_failure_status": "failed",
+                        "p_failure_note": str(exc)[:1000],
+                    })
+                    return {
+                        "request": failed,
+                        "available_balance": prepared.get("available_balance", 0) + quote["total_debit_amount"],
+                        "provider": "marzpay",
+                        "automatic": True,
+                        "status": "failed",
+                        "detail": str(exc),
+                    }
+                ambiguous = self._object("oria_commerce_ticketing_marzpay_payout_ambiguous_v1", {
+                    "p_provider_reference": reference,
+                    "p_admin_note": str(exc)[:1000],
+                })
+                return {
+                    "request": ambiguous,
+                    "available_balance": prepared.get("available_balance"),
+                    "provider": "marzpay",
+                    "automatic": True,
+                    "status": "ambiguous",
+                    "detail": "Le résultat du transfert est incertain. Le montant reste réservé pendant la vérification.",
+                }
+            except CommerceError:
+                # A provider request may have been accepted before a transport or database error.
+                # Never release funds or retry the send automatically in this state.
+                return {
+                    "request": request,
+                    "available_balance": prepared.get("available_balance"),
+                    "provider": "marzpay",
+                    "automatic": True,
+                    "status": "ambiguous",
+                    "detail": "Le résultat du transfert est incertain. Le montant reste réservé pendant la vérification.",
+                }
 
     def create_ticketing_payout_request(
         self,
@@ -879,9 +1040,13 @@ class OriaCommerceTicketingService:
         if requested_amount <= 0 or requested_amount > 100_000_000_000:
             raise CommerceError(422, "Le montant du reversement doit être supérieur à zéro.")
         operator = str(payout_operator or "").strip()
-        if operator not in {"airtel_money", "moov_money"}:
-            raise CommerceError(422, "Choisis Airtel Money ou Moov Money pour le reversement.")
         phone = str(payout_phone or "").strip()
+        if os.getenv("TICKETING_PAYMENT_ADAPTER", "manual").strip().lower() == "marzpay":
+            if operator != "airtel_money":
+                raise CommerceError(422, "MarzPay ne documente actuellement que les retraits Airtel Money au Gabon.")
+            return self._create_marzpay_payout_request(user_id, business_id, requested_amount, phone)
+        if operator not in {"airtel_money", "moov_money"}:
+            raise CommerceError(422, "Choisis Airtel Money ou Moov Money pour le retrait.")
         if not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
             raise CommerceError(422, "Saisis un numéro Mobile Money au format international (+241…).")
         return self._object("oria_commerce_ticketing_payout_request_create_v1", {
