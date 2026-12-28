@@ -433,6 +433,70 @@ begin
 end;
 $function$;
 
+-- Marketplace events collect through the single central provider account, so they
+-- must not require an organiser's personal receiving number. Classic Oria events
+-- retain the original Airtel/Moov destination validation.
+create or replace function public.oria_commerce_event_set_status_v1(
+    p_user_id uuid, p_event_id uuid, p_status text
+) returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+    v_event public.oria_commerce_events%rowtype;
+    v_role text;
+    v_marketplace boolean;
+begin
+    select * into v_event from public.oria_commerce_events e
+     where e.id=p_event_id for update;
+    if not found then raise exception 'Commerce event not found' using errcode='P0002'; end if;
+
+    select m.role into v_role from public.oria_commerce_members m
+     where m.business_id=v_event.business_id and m.user_id=p_user_id and m.status='active'
+     for update;
+    if not found or v_role not in ('owner','admin','operator') then
+        raise exception 'Commerce write membership required' using errcode='42501';
+    end if;
+    if p_status not in ('published','cancelled','completed','draft') then
+        raise exception 'Invalid event status' using errcode='22023';
+    end if;
+    if p_status='published' and not exists (
+        select 1 from public.oria_commerce_ticket_types t
+         where t.event_id=p_event_id and t.business_id=v_event.business_id
+           and t.is_active=true and t.quantity_total>0
+    ) then
+        raise exception 'At least one active ticket type is required' using errcode='22023';
+    end if;
+
+    select exists (
+        select 1 from public.oria_commerce_ticketing_marketplace_events m
+         where m.event_id=p_event_id and m.business_id=v_event.business_id
+    ) into v_marketplace;
+
+    if p_status='published' and not v_marketplace
+       and v_event.airtel_money_number is null
+       and v_event.moov_money_number is null then
+        raise exception 'Configure at least one Airtel Money or Moov Money number before publishing' using errcode='22023';
+    end if;
+    if v_event.status='cancelled' and p_status<>'cancelled' then
+        raise exception 'Cancelled event cannot be reopened in MVP' using errcode='55000';
+    end if;
+
+    update public.oria_commerce_events
+       set status=p_status,
+           published_at=case when p_status='published' then coalesce(published_at,now()) else published_at end,
+           updated_at=now()
+     where id=p_event_id returning * into v_event;
+    return to_jsonb(v_event);
+end;
+$function$;
+
+revoke all on function public.oria_commerce_event_set_status_v1(uuid,uuid,text)
+    from public,anon,authenticated;
+grant execute on function public.oria_commerce_event_set_status_v1(uuid,uuid,text)
+    to service_role;
+
 revoke all on function public.oria_commerce_public_order_create_v3(text,uuid,integer,text,text,text,text,text,text,text,bigint,bigint)
     from public,anon,authenticated;
 revoke all on function public.oria_commerce_ticketing_payment_attempt_create_v1(uuid,uuid,bigint,bigint)
