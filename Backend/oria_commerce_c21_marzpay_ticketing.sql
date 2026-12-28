@@ -339,7 +339,10 @@ begin
     end if;
 
     if p_event_type not in ('collection.completed', 'collection.failed', 'collection.cancelled')
-       or p_transaction_status not in ('completed', 'failed', 'cancelled', 'sandbox') then
+       or p_transaction_status not in ('completed', 'failed', 'cancelled', 'sandbox')
+       or (p_event_type = 'collection.completed' and p_transaction_status <> 'completed')
+       or (p_event_type = 'collection.failed' and p_transaction_status <> 'failed')
+       or (p_event_type = 'collection.cancelled' and p_transaction_status <> 'cancelled') then
         update public.oria_commerce_ticket_payment_webhook_events
            set processed_at = now(), processing_result = 'ignored'
          where id = v_event_id;
@@ -364,10 +367,15 @@ begin
      where o.id = v_attempt.order_id
      for update;
 
-    if p_amount is null or p_amount <> v_attempt.amount
-       or p_currency is distinct from v_attempt.currency
-       or (p_phone_number is not null and p_phone_number <> v_attempt.payer_phone)
-       or p_provider_transaction_uuid is null then
+    if p_provider_transaction_uuid is null
+       or (
+            p_transaction_status = 'completed'
+            and (
+                p_amount is null or p_amount <> v_attempt.amount
+                or p_currency is distinct from v_attempt.currency
+                or (p_phone_number is not null and p_phone_number <> v_attempt.payer_phone)
+            )
+       ) then
         update public.oria_commerce_ticket_payment_attempts
            set status = 'review_required',
                provider_transaction_uuid = coalesce(p_provider_transaction_uuid, provider_transaction_uuid),
@@ -626,8 +634,93 @@ begin
        or p_payer_phone is null or p_payer_phone !~ '^[+][1-9][0-9]{7,14}$'
        or (p_buyer_email is not null and char_length(p_buyer_email) > 320)
        or p_payment_method not in ('airtel_money', 'moov_money')
+       or (p_payment_method = 'airtel_money' and v_event.currency <> 'XAF' and v_event.airtel_money_number is null)
        or (p_payment_method = 'moov_money' and v_event.moov_money_number is null)
-       or p_access_token_sha256 is null or p_access_token_sha256 !~ '^[0-9a-f]{64}$' then
+       or p_access_token_sha256 is null or p_access_token_sha256 !~ '^[0-9a-f]{64}
+        raise exception 'Invalid ticket reservation or Mobile Money payer details' using errcode = '22023';
+    end if;
+
+    if (v_type.sales_open_at is not null and now() < v_type.sales_open_at)
+       or (v_type.sales_close_at is not null and now() > v_type.sales_close_at) then
+        raise exception 'Ticket type sales are closed' using errcode = '55000';
+    end if;
+
+    select coalesce(sum(o.quantity), 0) into v_reserved
+      from public.oria_commerce_ticket_orders o
+     where o.ticket_type_id = v_type.id
+       and o.payment_status in ('pending_payment', 'payment_submitted', 'paid')
+       and (o.payment_status = 'paid' or o.expires_at > now());
+    if v_reserved + p_quantity > v_type.quantity_total then
+        raise exception 'Not enough tickets available' using errcode = '22023';
+    end if;
+
+    select b.owner_user_id into v_owner
+      from public.oria_commerce_businesses b
+     where b.id = v_event.business_id;
+    if v_owner is null then
+        raise exception 'Commerce business owner unavailable' using errcode = 'P0002';
+    end if;
+
+    v_customer_id := public.oria_commerce_customer_resolve_identity_internal_v1(
+        v_event.business_id, null, 'web', 'phone',
+        btrim(p_buyer_phone), btrim(p_buyer_name), v_owner
+    );
+
+    v_reference := 'EVT-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
+    insert into public.oria_commerce_ticket_orders (
+        business_id, event_id, ticket_type_id, customer_id, reference,
+        access_token_sha256, buyer_name, buyer_phone, buyer_email,
+        payer_name, payer_phone, quantity, unit_price, total_amount, currency,
+        payment_method, payment_status, payment_provider, source, expires_at
+    ) values (
+        v_event.business_id, v_event.id, v_type.id, v_customer_id, v_reference,
+        p_access_token_sha256, btrim(p_buyer_name), btrim(p_buyer_phone),
+        nullif(lower(btrim(p_buyer_email)), ''),
+        btrim(p_payer_name), btrim(p_payer_phone), p_quantity, v_type.unit_price,
+        v_type.unit_price * p_quantity, v_event.currency, p_payment_method,
+        'pending_payment', 'manual', 'web', now() + interval '30 minutes'
+    ) returning * into v_order;
+
+    return jsonb_build_object(
+        'id',v_order.id,'reference',v_order.reference,
+        'buyer_name',v_order.buyer_name,'buyer_phone',v_order.buyer_phone,
+        'payer_name',v_order.payer_name,'payer_phone',v_order.payer_phone,
+        'quantity',v_order.quantity,'unit_price',v_order.unit_price,
+        'total_amount',v_order.total_amount,'currency',v_order.currency,
+        'payment_method',v_order.payment_method,'payment_status',v_order.payment_status,
+        'payment_provider',v_order.payment_provider,'expires_at',v_order.expires_at,
+        'event_title',v_event.title,'ticket_type_name',v_type.name,
+        'airtel_money_number',v_event.airtel_money_number,
+        'moov_money_number',v_event.moov_money_number,
+        'payment_instructions',v_event.payment_instructions
+    );
+end;
+$function$;
+
+revoke all on function public.oria_commerce_ticket_marzpay_attempt_create_v1(text,uuid)
+    from public, anon, authenticated;
+revoke all on function public.oria_commerce_ticket_marzpay_attempt_update_v1(uuid,uuid,text,text,text,bigint,bigint,text,text)
+    from public, anon, authenticated;
+revoke all on function public.oria_commerce_ticket_marzpay_process_event_v1(text,text,uuid,uuid,text,bigint,text,text,text)
+    from public, anon, authenticated;
+revoke all on function public.oria_commerce_public_order_get_v1(text)
+    from public, anon, authenticated;
+revoke all on function public.oria_commerce_public_order_create_v2(text,uuid,integer,text,text,text,text,text,text,text)
+    from public, anon, authenticated;
+
+grant execute on function public.oria_commerce_ticket_marzpay_attempt_create_v1(text,uuid)
+    to service_role;
+grant execute on function public.oria_commerce_ticket_marzpay_attempt_update_v1(uuid,uuid,text,text,text,bigint,bigint,text,text)
+    to service_role;
+grant execute on function public.oria_commerce_ticket_marzpay_process_event_v1(text,text,uuid,uuid,text,bigint,text,text,text)
+    to service_role;
+grant execute on function public.oria_commerce_public_order_get_v1(text)
+    to service_role;
+grant execute on function public.oria_commerce_public_order_create_v2(text,uuid,integer,text,text,text,text,text,text,text)
+    to service_role;
+
+commit;
+ then
         raise exception 'Invalid ticket reservation or Mobile Money payer details' using errcode = '22023';
     end if;
 
