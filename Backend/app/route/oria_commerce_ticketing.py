@@ -201,6 +201,8 @@ class PublicOrderBody(BaseModel):
     payer_name: str = Field(min_length=2, max_length=160)
     payer_phone: str = Field(min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
     payment_method: Literal["airtel_money", "moov_money"]
+    expected_checkout_amount: int | None = Field(default=None, gt=0)
+    expected_checkout_fee_amount: int | None = Field(default=None, ge=0)
 
 
 class PublicCheckoutQuoteBody(BaseModel):
@@ -291,6 +293,7 @@ def create_ticketing_payout_request(
     request = _run(
         ticketing_service.create_ticketing_payout_request,
         user_id, str(business_id), body.amount, body.payout_operator, body.payout_phone,
+        body.expected_provider_fee_amount, body.expected_total_debit_amount,
     )
     return {"payout_request": request}
 
