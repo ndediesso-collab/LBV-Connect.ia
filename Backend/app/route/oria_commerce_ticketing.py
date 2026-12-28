@@ -271,6 +271,9 @@ def quote_ticketing_payout_request(
     body: PayoutQuoteBody,
     user_id: str = Depends(authenticated_user),
 ):
+    # Apply the same business-owner authorization as the wallet page before
+    # exposing or requesting a provider quote for this organizer.
+    _run(ticketing_service.get_ticketing_wallet, user_id, str(business_id))
     return {"quote": _run(
         ticketing_service.quote_ticketing_payout,
         body.amount,
