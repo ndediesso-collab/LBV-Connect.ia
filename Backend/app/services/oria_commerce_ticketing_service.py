@@ -524,6 +524,48 @@ class OriaCommerceTicketingService:
         except (TypeError, ValueError, AttributeError) as exc:
             raise CommerceError(422, "Référence de webhook MarzPay invalide.") from exc
 
+        if event_type.startswith("disbursement."):
+            if event_type in {"disbursement.failed", "disbursement.cancelled"}:
+                return self._object("oria_commerce_ticketing_marzpay_payout_failed_v1", {
+                    "p_provider_reference": provider_reference,
+                    "p_failure_status": "cancelled" if event_type.endswith("cancelled") else "failed",
+                    "p_failure_note": event_type,
+                })
+            if event_type != "disbursement.completed" or transaction.get("status") != "completed":
+                return {"status": "ignored", "event_type": event_type}
+
+            disbursement = payload.get("disbursement")
+            disbursement = disbursement if isinstance(disbursement, dict) else {}
+            transferred_amount = self._marzpay_raw_amount(
+                disbursement.get("amount") or transaction.get("amount")
+            )
+            if transferred_amount is None:
+                try:
+                    details = MarzPayClient().get_disbursement(provider_transaction_uuid)
+                except MarzPayError:
+                    details = {}
+                detail_transaction = (
+                    details.get("transaction") if isinstance(details.get("transaction"), dict) else details
+                )
+                detail_disbursement = (
+                    details.get("disbursement") if isinstance(details.get("disbursement"), dict)
+                    else details.get("withdrawal") if isinstance(details.get("withdrawal"), dict)
+                    else {}
+                )
+                transferred_amount = self._marzpay_raw_amount(
+                    detail_disbursement.get("amount") or detail_transaction.get("amount")
+                )
+            if transferred_amount is None:
+                return self._object("oria_commerce_ticketing_marzpay_payout_ambiguous_v1", {
+                    "p_provider_reference": provider_reference,
+                    "p_admin_note": "Webhook de décaissement reçu, mais le montant transféré n'a pas pu être rapproché.",
+                })
+            return self._object("oria_commerce_ticketing_marzpay_payout_complete_v1", {
+                "p_provider_reference": provider_reference,
+                "p_provider_transaction_uuid": provider_transaction_uuid,
+                "p_transferred_amount": transferred_amount,
+            })
+
         if event_type in {"collection.failed", "collection.cancelled"}:
             return self._object("oria_commerce_ticketing_marzpay_collection_failed_v1", {
                 "p_provider_reference": provider_reference,
