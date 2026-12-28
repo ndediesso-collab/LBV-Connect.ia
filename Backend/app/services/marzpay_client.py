@@ -118,6 +118,35 @@ class MarzPayClient:
             params={"amount": int(amount), "country": self.COUNTRY, "phone_number": phone},
         )
 
+
+    def collection_total_for_net(self, required_net_amount: int, phone_number: str) -> dict[str, Any]:
+        """Gross up the buyer checkout so the merchant wallet nets the ticket subtotal.
+
+        MarzPay defines collection net_amount as amount minus charge. The quote
+        endpoint is authoritative, so iterate its returned charge instead of
+        hard-coding a public percentage or rounding rule.
+        """
+        if isinstance(required_net_amount, bool) or int(required_net_amount) <= 0:
+            raise MarzPayError("Le prix des billets doit être supérieur à zéro.")
+        gross_amount = int(required_net_amount)
+        for _ in range(8):
+            quote = self.quote_collection_charge(gross_amount, phone_number)
+            charge = quote.get("charge")
+            charge_raw = charge.get("raw") if isinstance(charge, dict) else None
+            if charge_raw is None:
+                raise MarzPayError("Le devis MarzPay ne contient pas le montant des frais.")
+            next_gross = int(required_net_amount) + int(charge_raw)
+            if next_gross == gross_amount:
+                return {
+                    "ticket_amount": int(required_net_amount),
+                    "checkout_amount": gross_amount,
+                    "customer_fee_amount": gross_amount - int(required_net_amount),
+                    "provider_fee_quote": int(charge_raw),
+                    "quote": quote,
+                }
+            gross_amount = next_gross
+        raise MarzPayError("Impossible de stabiliser le devis de frais MarzPay.")
+
     def start_collection(
         self,
         *,
