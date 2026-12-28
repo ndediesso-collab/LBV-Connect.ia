@@ -21,7 +21,6 @@ type PaymentInstructions = {
   checkout_amount?: number;
   provider_reference?: string;
 };
-};
 
 type OrderData = {
   order: {
@@ -210,20 +209,32 @@ export default function EventCheckoutPage() {
             }
             if (!window.sessionStorage.getItem("ticket-payment:" + slug)) {
               const restoredMethod = savedOrder.order.payment_method as "airtel_money" | "moov_money";
-              const restoredNumber = restoredMethod === "airtel_money"
-                ? payload.event.airtel_money_number
-                : payload.event.moov_money_number;
-              if (restoredNumber) {
+              if (payload.event.payment_mode === "ussd_push") {
                 setPaymentInstructions({
-                  adapter: "manual_mobile_money",
-                  mode: "manual_transfer",
-                  provider: restoredMethod,
-                  status: "awaiting_customer_transfer",
-                  recipient_number: restoredNumber,
-                  instructions: payload.event.payment_instructions || "Effectuez le transfert Mobile Money puis déclarez le paiement.",
-                  automatic_confirmation: false,
+                  adapter: "marzpay",
+                  mode: "ussd_push",
+                  provider: "airtel_money",
+                  status: "processing",
+                  instructions: "Validez la demande de paiement dans votre menu Airtel Money.",
+                  automatic_confirmation: true,
                   issues_tickets: false
                 });
+              } else {
+                const restoredNumber = restoredMethod === "airtel_money"
+                  ? payload.event.airtel_money_number
+                  : payload.event.moov_money_number;
+                if (restoredNumber) {
+                  setPaymentInstructions({
+                    adapter: "manual_mobile_money",
+                    mode: "manual_transfer",
+                    provider: restoredMethod,
+                    status: "awaiting_customer_transfer",
+                    recipient_number: restoredNumber,
+                    instructions: payload.event.payment_instructions || "Effectuez le transfert Mobile Money puis déclarez le paiement.",
+                    automatic_confirmation: false,
+                    issues_tickets: false
+                  });
+                }
               }
             }
           }
@@ -450,7 +461,11 @@ export default function EventCheckoutPage() {
               <div className="order-summary">
                 <div><span>Événement</span><strong>{order.event.title}</strong></div>
                 <div><span>Billet(s)</span><strong>{order.order.quantity} × {order.ticket_type.name}</strong></div>
-                <div><span>Montant</span><strong>{formatMoney(order.order.total_amount, order.order.currency)}</strong></div>
+                <div><span>Prix des billets</span><strong>{formatMoney(order.order.total_amount, order.order.currency)}</strong></div>
+                {(order.order.checkout_fee_amount || 0) > 0 && (
+                  <div><span>Frais d'encaissement</span><strong>{formatMoney(order.order.checkout_fee_amount || 0, order.order.currency)}</strong></div>
+                )}
+                <div><span>Total payé</span><strong>{formatMoney(order.order.checkout_amount || order.order.total_amount, order.order.currency)}</strong></div>
               </div>
 
               {!isPaid && (
