@@ -197,6 +197,14 @@ class PublicOrderBody(BaseModel):
     payment_method: Literal["airtel_money", "moov_money"]
 
 
+class PublicCheckoutQuoteBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ticket_type_id: UUID
+    quantity: int = Field(ge=1, le=8)
+    payer_phone: str = Field(min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
+    payment_method: Literal["airtel_money", "moov_money"]
+
+
 class PublicViewTrackBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     visitor_token: str = Field(min_length=32, max_length=256)
@@ -610,6 +618,11 @@ def get_public_event(slug: str):
 @public_router.post("/events/{slug}/track-view")
 def track_public_event_view(slug: str, body: PublicViewTrackBody):
     return _run(ticketing_service.track_public_event_view, slug, body.visitor_token)
+
+
+@public_router.post("/events/{slug}/checkout-quote")
+def quote_public_checkout(slug: str, body: PublicCheckoutQuoteBody):
+    return _run(ticketing_service.quote_public_checkout, slug, body.model_dump())
 
 
 @public_router.post("/events/{slug}/orders", status_code=201)
