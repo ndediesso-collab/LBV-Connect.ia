@@ -53,7 +53,7 @@ create table if not exists public.oria_commerce_ticket_payment_attempts (
     amount bigint not null check (amount >= 100),
     currency text not null check (currency = 'XAF'),
     country_code text not null default 'GA' check (country_code = 'GA'),
-    payer_phone text not null check (payer_phone ~ '^\+241[0-9]{6,8}$'),
+    payer_phone text not null check (payer_phone ~ '^\+241[0-9]{8}$'),
     status text not null default 'initiating'
         check (status in (
             'initiating', 'pending', 'processing', 'completed', 'failed',
@@ -150,6 +150,10 @@ begin
             using errcode = '22023';
     end if;
 
+    if v_order.provider_status = 'review_required' then
+        raise exception 'Cette commande doit être examinée par le support avant une nouvelle tentative.' using errcode = '55000';
+    end if;
+
     if v_order.payment_status not in ('pending_payment', 'rejected') then
         raise exception 'Order cannot start a MarzPay collection in its current state'
             using errcode = '55000';
@@ -163,7 +167,7 @@ begin
     end if;
 
     if v_order.currency <> 'XAF' or v_order.total_amount < 100
-       or v_order.payer_phone is null or v_order.payer_phone !~ '^\+241[0-9]{6,8}$' then
+       or v_order.payer_phone is null or v_order.payer_phone !~ '^\+241[0-9]{8}$' then
         raise exception 'MarzPay Gabon requires XAF, at least 100 XAF, and a +241 payer number'
             using errcode = '22023';
     end if;
@@ -210,6 +214,7 @@ begin
            provider_reference = v_attempt.provider_reference,
            provider_transaction_uuid = null,
            provider_status = 'initiating',
+           expires_at = now() + interval '24 hours',
            updated_at = now()
      where id = v_order.id;
 
