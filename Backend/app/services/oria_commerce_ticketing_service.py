@@ -604,7 +604,7 @@ class OriaCommerceTicketingService:
             }.get(status, "collection.unknown")
 
         stable_key = event_key or hashlib.sha256(
-            f"marzpay|{reference}|{transaction_uuid}|{event_type}|{status}".encode("utf-8")
+            f"marzpay|{reference}|{transaction_uuid}|{event_type}|{status}|{payload_sha256}".encode("utf-8")
         ).hexdigest()
         phone_number = str(transaction.get("phone_number") or collection.get("phone_number") or "").strip() or None
 
