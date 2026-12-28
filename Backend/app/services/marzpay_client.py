@@ -16,7 +16,12 @@ import httpx
 
 
 class MarzPayError(RuntimeError):
-    """A provider/configuration failure that must not be treated as a payment."""
+    """A provider/configuration failure with explicit finality information."""
+
+    def __init__(self, message: str, *, definitive: bool = False, status_code: int | None = None):
+        super().__init__(message)
+        self.definitive = definitive
+        self.status_code = status_code
 
 
 class MarzPayClient:
@@ -57,7 +62,6 @@ class MarzPayClient:
         *,
         params: Mapping[str, Any] | None = None,
         json_body: Mapping[str, Any] | None = None,
-        form_body: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         auth = self._auth()
         try:
@@ -67,8 +71,7 @@ class MarzPayClient:
                 timeout=self.timeout,
                 transport=self.transport,
             ) as client:
-                files = [(key, (None, str(value))) for key, value in form_body.items()] if form_body else None
-                response = client.request(method, path, params=params, json=json_body, files=files)
+                response = client.request(method, path, params=params, json=json_body)
                 try:
                     payload = response.json()
                 except ValueError as exc:
@@ -77,7 +80,9 @@ class MarzPayClient:
                     message = payload.get("message") if isinstance(payload, dict) else None
                     raise MarzPayError(
                         f"MarzPay a refusé la requête ({response.status_code})"
-                        + (f" : {message}" if message else ".")
+                        + (f" : {message}" if message else "."),
+                        definitive=400 <= response.status_code < 500,
+                        status_code=response.status_code,
                     )
         except httpx.TimeoutException as exc:
             raise MarzPayError("Délai de réponse MarzPay dépassé ; vérifier le statut avant toute nouvelle tentative.") from exc
@@ -86,7 +91,7 @@ class MarzPayClient:
 
         if not isinstance(payload, dict) or payload.get("status") != "success":
             message = payload.get("message") if isinstance(payload, dict) else None
-            raise MarzPayError(str(message or "Réponse MarzPay non valide."))
+            raise MarzPayError(str(message or "Réponse MarzPay non valide."), definitive=True)
         data = payload.get("data")
         return data if isinstance(data, dict) else {}
 
@@ -225,7 +230,7 @@ class MarzPayClient:
             if len(metadata) > 10:
                 raise MarzPayError("MarzPay accepte au maximum 10 champs de métadonnées.")
             body["metadata"] = json.dumps(metadata, separators=(",", ":"))
-        data = self._request("POST", "/send-money", form_body=body)
+        data = self._request("POST", "/send-money", json_body=body)
         transaction = data.get("transaction") if isinstance(data.get("transaction"), dict) else {}
         echoed_reference = str(transaction.get("reference") or "")
         if echoed_reference and echoed_reference != unique_reference:
@@ -238,6 +243,13 @@ class MarzPayClient:
         except (TypeError, ValueError, AttributeError) as exc:
             raise MarzPayError("Identifiant de transaction MarzPay invalide.") from exc
         return self._request("GET", f"/transactions/{parsed}")
+
+    def get_disbursement(self, transaction_uuid: str) -> dict[str, Any]:
+        try:
+            parsed = UUID(str(transaction_uuid))
+        except (TypeError, ValueError, AttributeError) as exc:
+            raise MarzPayError("Identifiant de décaissement MarzPay invalide.") from exc
+        return self._request("GET", f"/send-money/{parsed}")
 
     def verify_webhook_signature(
         self,
