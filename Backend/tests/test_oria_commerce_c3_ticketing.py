@@ -75,7 +75,7 @@ class TicketingServiceTests(unittest.TestCase):
         result = self.service.list_public_events(100)
         self.assertEqual(
             self.client.calls[-1],
-            ("oria_commerce_ticketing_marketplace_public_events_list_v1", {"p_limit": 48}),
+            ("oria_commerce_ticketing_marketplace_public_events_list_v1", {"p_limit": 100}),
         )
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]["slug"], "after-school-party-a1b2c3d4")
