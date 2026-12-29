@@ -638,6 +638,11 @@ def list_public_events(limit: int = 12):
     return {"events": _run(ticketing_service.list_public_events, limit)}
 
 
+@public_router.get("/events/past")
+def list_public_past_events(limit: int = 48):
+    return {"events": _run(ticketing_service.list_past_public_events, limit)}
+
+
 @public_router.get("/events/{slug}")
 def get_public_event(slug: str):
     return {"event": _run(ticketing_service.get_public_event, slug)}
