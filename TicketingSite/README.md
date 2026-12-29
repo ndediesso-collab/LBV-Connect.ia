@@ -1,4 +1,4 @@
-# Site de billetterie
+# ORIA TICKET — Plateforme de billetterie
 
 Frontend Next.js autonome visuellement, connecté au backend FastAPI et au projet Supabase existants. L'interface Oria n'est pas utilisée par les participants ni par les organisateurs dans ce nouveau parcours.
 
@@ -21,6 +21,12 @@ Le site démarre sur `http://localhost:3000`.
 
 Les clés privées de service et les secrets de paiement ne doivent jamais être placés dans les variables `NEXT_PUBLIC_*` ni dans le navigateur.
 
+## Séparation des données Supabase
+
+Le site ORIA TICKET restera connecté au projet Supabase `LBV-Connect.ia`, mais ses données métier devront être stockées dans un schéma PostgreSQL dédié `oria_ticket`. Le schéma sera réservé aux accès serveur du backend FastAPI et ne sera pas exposé directement au Data API du navigateur. Supabase Auth (`auth.users`) restera partagé pour les comptes organisateurs. Les tables et parcours historiques d'ORIA dans `public` ne devront pas être déplacés, renommés ou modifiés.
+
+**État actuel :** cette séparation est une étape à réaliser avant la mise en production. Les migrations C21 à C24 présentes dans cette branche utilisent encore des objets `public.oria_commerce_ticketing_*` et s'appuient sur les tables métier `public.oria_commerce_*`. Elles doivent être adaptées à `oria_ticket` et les appels backend doivent être migrés et testés avant toute application en production. Ne pas appliquer ces migrations en production dans leur état actuel.
+
 Dans Supabase Auth, ajouter le domaine de billetterie et `http://localhost:3000/**` à la liste des URL de redirection autorisées. Vérifier également que l'inscription par e-mail est autorisée pour les futurs organisateurs.
 
 ## Déploiement Vercel
@@ -29,7 +35,7 @@ Créer un projet Vercel distinct lié au même dépôt et choisir `TicketingSite
 
 Pour autoriser les appels navigateur vers le backend, définir côté Render la variable `TICKETING_SITE_ORIGINS` avec l'origine exacte du nouveau site, par exemple `https://billetterie.ton-domaine.ga`. Plusieurs origines peuvent être séparées par des virgules. Redéployer le backend après avoir configuré cette variable.
 
-Le nouveau domaine et le nom de marque restent des valeurs à remplacer avant la mise en ligne. Le nom `BILLETS.` est provisoire.
+Le nom officiel de la plateforme est **ORIA TICKET**. Le domaine définitif reste à configurer avant la mise en ligne.
 
 ## Fonctionnalités déjà amorcées
 
