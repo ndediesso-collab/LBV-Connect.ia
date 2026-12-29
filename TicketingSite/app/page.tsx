@@ -20,9 +20,9 @@ export default async function HomePage() {
   return (
     <main className="site-shell">
       <header className="topbar">
-        <Link href="/" className="brand" aria-label="Accueil billetterie">
+        <Link href="/" className="brand" aria-label="Accueil Oria Ticket">
           <span className="brand-mark"><Ticket size={20} strokeWidth={2.3} /></span>
-          <span>BILLETS<span className="brand-dot">.</span></span>
+          <span>ORIA<span className="brand-dot"> TICKET</span></span>
         </Link>
         <nav className="nav-links">
           <a href="#evenements">Événements</a>
@@ -120,7 +120,7 @@ export default async function HomePage() {
       </section>
 
       <footer className="footer">
-        <Link href="/" className="brand"><span className="brand-mark"><Ticket size={18} /></span><span>BILLETS<span className="brand-dot">.</span></span></Link>
+        <Link href="/" className="brand"><span className="brand-mark"><Ticket size={18} /></span><span>ORIA<span className="brand-dot"> TICKET</span></span></Link>
         <p>Les événements commencent ici.</p>
         <span>© {new Date().getFullYear()} · GABON</span>
       </footer>
