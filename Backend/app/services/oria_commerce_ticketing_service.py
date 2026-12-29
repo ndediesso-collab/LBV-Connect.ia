@@ -43,6 +43,21 @@ def _iso(value: Any) -> str | None:
     return str(value)
 
 
+def _ensure_event_not_ended(event: Mapping[str, Any]) -> None:
+    """Prevent checkout once an event's end time (or start time when no end is set) has passed."""
+    boundary = event.get("ends_at") or event.get("starts_at")
+    if not boundary:
+        return
+    try:
+        event_end = datetime.fromisoformat(str(boundary).replace("Z", "+00:00"))
+    except (TypeError, ValueError) as exc:
+        raise CommerceError(503, "La date de fin de cet événement est invalide.") from exc
+    if event_end.tzinfo is None or event_end.utcoffset() is None:
+        raise CommerceError(503, "La date de fin de cet événement ne contient pas de fuseau horaire.")
+    if event_end.astimezone(timezone.utc) <= datetime.now(timezone.utc):
+        raise CommerceError(410, "Les réservations pour cet événement sont terminées.")
+
+
 def _slug(value: str) -> str:
     normalized = unicodedata.normalize("NFKD", value)
     ascii_value = normalized.encode("ascii", "ignore").decode("ascii").lower()
@@ -308,6 +323,7 @@ class OriaCommerceTicketingService:
         if method not in ONLINE_PAYMENT_METHODS:
             raise CommerceError(422, "Choisis Airtel Money ou Moov Money.")
         event = self.get_public_event(slug)
+        _ensure_event_not_ended(event)
         payment_preview = adapter.prepare_checkout({
             "payment_method": method,
             "airtel_money_number": event.get("airtel_money_number"),
@@ -339,6 +355,7 @@ class OriaCommerceTicketingService:
         self, slug: str, fields: Mapping[str, Any],
     ) -> dict[str, Any]:
         event = self.get_public_event(slug)
+        _ensure_event_not_ended(event)
         ticket_type_id = _uuid(fields.get("ticket_type_id"), "catégorie de billet")
         ticket_type = next(
             (item for item in event.get("ticket_types", []) if str(item.get("id")) == ticket_type_id),
@@ -409,6 +426,7 @@ class OriaCommerceTicketingService:
             raise CommerceError(503, "L'URL HTTPS du webhook MarzPay n'est pas configurée côté serveur.")
 
         event = self.get_public_event(slug)
+        _ensure_event_not_ended(event)
         ticket_type_id = _uuid(fields.get("ticket_type_id"), "catégorie de billet")
         ticket_type = next(
             (item for item in event.get("ticket_types", []) if str(item.get("id")) == ticket_type_id),
