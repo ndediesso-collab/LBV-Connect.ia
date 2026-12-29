@@ -4,12 +4,12 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: {
-    default: "Billetterie | Découvrez les événements",
-    template: "%s | Billetterie"
+    default: "ORIA TICKET | Découvrez les événements",
+    template: "%s | ORIA TICKET"
   },
   description: "Découvrez les événements et réservez vos billets en ligne au Gabon.",
-  applicationName: "Billetterie",
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || "https://billetterie.example.com")
+  applicationName: "ORIA TICKET",
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || "https://oria-ticket.example.com")
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
