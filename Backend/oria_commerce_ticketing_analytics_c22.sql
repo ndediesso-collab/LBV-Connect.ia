@@ -490,8 +490,8 @@ begin
             )::bigint as organizer_net_total,
             coalesce(sum(a.quantity) filter(where a.created_at>=v_start and a.created_at<v_end),0)::bigint as tickets_sold,
             coalesce(sum(a.quantity) filter(where a.refunded_at>=v_start and a.refunded_at<v_end),0)::bigint as refunded_tickets,
-            count(a.id) filter(where a.created_at>=v_start and a.created_at<v_end)::bigint as paid_orders,
-            count(a.id) filter(where a.refunded_at>=v_start and a.refunded_at<v_end)::bigint as refunded_orders
+            count(a.id) filter (where a.created_at>=v_start and a.created_at<v_end) as paid_orders,
+            count(a.id) filter (where a.refunded_at>=v_start and a.refunded_at<v_end) as refunded_orders
           from public.oria_commerce_ticketing_marketplace_events m
           join public.oria_commerce_events e on e.id=m.event_id and e.business_id=m.business_id
           left join public.oria_commerce_ticketing_allocations a
@@ -506,7 +506,7 @@ begin
       ) x;
 
     return jsonb_build_object(
-        'business_id',p_business_id,'currency','XAF',
+        'business_id',p_business_id,'business_name',v_business.name,'currency','XAF',
         'period',jsonb_build_object('start',p_start_date,'end',p_end_date,'timezone',v_timezone),
         'sales',jsonb_build_object(
             'gross_sales_total',v_gross,'platform_commission_total',v_commission,

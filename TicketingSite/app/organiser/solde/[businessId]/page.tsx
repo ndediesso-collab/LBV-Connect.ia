@@ -159,7 +159,7 @@ export default function OrganizerWalletPage() {
 
   const payoutQuoteKey = [amount, operator, phoneForApi(phone)].join("|");
   const visiblePayoutQuote = payoutQuote?.key === payoutQuoteKey ? payoutQuote : null;
-  const allowedPayoutOperators = (wallet?.payout_operators || ["airtel_money"]).filter((item) => item === "airtel_money");
+  const allowedPayoutOperators: Array<"airtel_money" | "moov_money"> = (wallet?.payout_operators || ["airtel_money"]).filter((item) => item === "airtel_money");
   const payoutAutomatic = Boolean(wallet?.payout_automatic);
   const payoutBlockedByProvider = wallet?.payout_provider === "marzpay" && !payoutAutomatic;
 
