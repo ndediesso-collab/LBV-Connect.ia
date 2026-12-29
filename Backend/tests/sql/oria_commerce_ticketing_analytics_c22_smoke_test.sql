@@ -16,6 +16,7 @@ declare
     v_legacy_event jsonb;
     v_legacy_type jsonb;
     v_past_event jsonb;
+    v_past_type jsonb;
     v_past_events jsonb;
     v_token uuid;
     v_view_1 jsonb;
@@ -156,6 +157,9 @@ begin
         now()-interval '9 days',now()-interval '8 days',
         '+24107000881','+24106000881','Historique'
     ) into v_past_event;
+    select public.oria_commerce_ticket_type_create_v1(
+        v_owner,(v_past_event->>'id')::uuid,'Past Legacy C22',null,1000,10
+    ) into v_past_type;
     select public.oria_commerce_event_set_status_v1(
         v_owner,(v_past_event->>'id')::uuid,'published'
     ) into v_past_event;
