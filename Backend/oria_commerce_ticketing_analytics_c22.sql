@@ -297,6 +297,8 @@ begin
 end;
 $function$;
 
+-- Historical public archive reads already-published Oria Commerce event records directly.
+-- It does not backfill marketplace wallet markers or retroactively commission prior orders.
 create or replace function public.oria_commerce_ticketing_marketplace_past_events_list_v1(
     p_limit integer default 48
 ) returns jsonb
