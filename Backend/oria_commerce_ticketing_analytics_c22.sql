@@ -96,7 +96,7 @@ begin
           join public.oria_commerce_ticketing_marketplace_events m
             on m.event_id=e.id and m.business_id=e.business_id
          where e.status='published'
-           and e.starts_at >= now()
+           and coalesce(e.ends_at,e.starts_at) >= now()
          order by e.starts_at
          limit v_limit
       ) x;
@@ -297,8 +297,41 @@ begin
 end;
 $function$;
 
+create or replace function public.oria_commerce_ticketing_marketplace_past_events_list_v1(
+    p_limit integer default 48
+) returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+    v_events jsonb;
+    v_limit integer := greatest(1,least(coalesce(p_limit,48),100));
+begin
+    select coalesce(jsonb_agg(to_jsonb(x) order by x.starts_at desc),'[]'::jsonb)
+      into v_events
+      from (
+        select
+            e.id,e.slug,e.title,e.description,e.venue,e.starts_at,e.ends_at,
+            e.timezone,e.currency,e.banner_storage_path
+          from public.oria_commerce_events e
+          join public.oria_commerce_ticketing_marketplace_events m
+            on m.event_id=e.id and m.business_id=e.business_id
+         where e.status in ('published','completed')
+           and (
+             e.status='completed'
+             or coalesce(e.ends_at,e.starts_at) < now()
+           )
+         order by e.starts_at desc
+         limit v_limit
+      ) x;
+    return v_events;
+end;
+$function$;
+
 revoke all on function public.oria_commerce_ticketing_marketplace_public_event_get_v1(text) from public,anon,authenticated;
 revoke all on function public.oria_commerce_ticketing_marketplace_public_events_list_v1(integer) from public,anon,authenticated;
+revoke all on function public.oria_commerce_ticketing_marketplace_past_events_list_v1(integer) from public,anon,authenticated;
 revoke all on function public.oria_commerce_ticketing_public_track_view_v1(text,text) from public,anon,authenticated;
 revoke all on function public.oria_commerce_ticketing_analytics_order_insert_trigger_v1() from public,anon,authenticated;
 revoke all on function public.oria_commerce_ticketing_analytics_order_paid_trigger_v1() from public,anon,authenticated;
@@ -307,6 +340,7 @@ revoke all on function public.oria_commerce_ticketing_event_analytics_get_v1(uui
 
 grant execute on function public.oria_commerce_ticketing_marketplace_public_event_get_v1(text) to service_role;
 grant execute on function public.oria_commerce_ticketing_marketplace_public_events_list_v1(integer) to service_role;
+grant execute on function public.oria_commerce_ticketing_marketplace_past_events_list_v1(integer) to service_role;
 grant execute on function public.oria_commerce_ticketing_public_track_view_v1(text,text) to service_role;
 grant execute on function public.oria_commerce_ticketing_event_analytics_get_v1(uuid,uuid) to service_role;
 
