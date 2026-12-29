@@ -278,6 +278,24 @@ class OriaCommerceTicketingService:
             events.append(event)
         return events
 
+    def list_past_public_events(self, limit: int = 48) -> list[dict[str, Any]]:
+        """Return completed marketplace events for the public archive, newest first."""
+        safe_limit = max(1, min(int(limit), 100))
+        rows = self._list("oria_commerce_ticketing_marketplace_past_events_list_v1", {
+            "p_limit": safe_limit,
+        })
+        if not isinstance(rows, list):
+            raise CommerceError(503, "Réponse des archives de billetterie invalide.")
+        events: list[dict[str, Any]] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            event = dict(row)
+            self._with_banner_url(event)
+            event.pop("banner_storage_path", None)
+            events.append(event)
+        return events
+
     def create_public_order(self, slug: str, fields: Mapping[str, Any]) -> dict[str, Any]:
         mode = os.getenv("TICKETING_PAYMENT_ADAPTER", "manual").strip().lower()
         if mode == "marzpay":
