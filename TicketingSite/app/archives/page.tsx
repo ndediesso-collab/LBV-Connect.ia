@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 async function loadPastEvents(): Promise<{ events: EventSummary[]; unavailable: boolean }> {
   try {
-    const payload = await publicApi<{ events: EventSummary[] }>("/public/commerce/events/past?limit=48");
+    const payload = await publicApi<{ events: EventSummary[] }>("/public/commerce/events/past?limit=100");
     return { events: payload.events || [], unavailable: false };
   } catch {
     return { events: [], unavailable: true };
