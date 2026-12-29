@@ -319,6 +319,40 @@ class TicketingServiceTests(unittest.TestCase):
         self.assertFalse(result["payment"]["automatic_confirmation"])
         self.assertFalse(result["payment"]["issues_tickets"])
 
+    def test_public_checkout_rejects_event_after_its_end_time(self):
+        self.client.responses["oria_commerce_ticketing_marketplace_public_event_get_v1"] = {
+            "id": EVENT_ID,
+            "slug": "past-event-a1b2c3d4",
+            "starts_at": "2025-01-01T18:00:00+00:00",
+            "ends_at": "2025-01-01T23:00:00+00:00",
+            "ticket_types": [{
+                "id": TYPE_ID, "unit_price": 5000, "available": 10,
+            }],
+        }
+
+        with self.assertRaises(CommerceError) as order_error:
+            self.service.create_public_order("past-event-a1b2c3d4", {
+                "ticket_type_id": TYPE_ID,
+                "quantity": 1,
+                "buyer_name": "Jean Mba",
+                "buyer_phone": "+24106000000",
+                "payer_name": "Jean Mba",
+                "payer_phone": "+24106000000",
+                "payment_method": "airtel_money",
+            })
+        self.assertEqual(order_error.exception.status_code, 410)
+        self.assertEqual(len(self.client.calls), 1)
+
+        with self.assertRaises(CommerceError) as quote_error:
+            self.service.quote_public_checkout("past-event-a1b2c3d4", {
+                "ticket_type_id": TYPE_ID,
+                "quantity": 1,
+                "payer_phone": "+24106000000",
+                "payment_method": "airtel_money",
+            })
+        self.assertEqual(quote_error.exception.status_code, 410)
+        self.assertEqual(len(self.client.calls), 2)
+
     def test_missing_manual_payment_destination_fails_before_order_reservation(self):
         self.client.responses["oria_commerce_ticketing_marketplace_public_event_get_v1"] = {
             "id": EVENT_ID, "slug": "after-school-party-a1b2c3d4",
