@@ -485,3 +485,73 @@ button, a { -webkit-tap-highlight-color: transparent; }
   .editor-actions { flex-wrap: wrap; }
   .editor-actions .button { flex: 1; }
 }
+
+
+/* ORIA TICKET homepage sections */
+.home-proof {
+  width: min(1240px, calc(100% - 48px));
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 25px;
+  margin: 0 auto;
+  padding: 29px 0;
+  border-bottom: 1px solid var(--line);
+}
+.home-proof > div {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  color: var(--accent);
+}
+.home-proof span { display: grid; gap: 4px; color: var(--ink); }
+.home-proof strong { font-size: 11px; letter-spacing: -.02em; }
+.home-proof small { color: #8b847b; font-size: 10px; }
+.hero-reassurance { display: flex; flex-wrap: wrap; gap: 20px; margin-top: 26px; }
+.hero-reassurance span { display: inline-flex; align-items: center; gap: 7px; color: #77716a; font-size: 10px; font-weight: 800; }
+.home-organizer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, .95fr);
+  gap: 7vw;
+  align-items: center;
+  padding: 100px max(8vw, calc((100vw - 1240px) / 2));
+  background: #171717;
+  color: #f8f5ef;
+}
+.home-organizer-copy { max-width: 610px; }
+.home-organizer-eyebrow { display: flex; align-items: center; gap: 10px; color: #b5aaa0; font-size: 9px; font-weight: 900; letter-spacing: .2em; text-transform: uppercase; }
+.home-organizer-copy h2 { margin: 18px 0; font-size: clamp(36px, 4.4vw, 56px); line-height: 1.02; letter-spacing: -.065em; }
+.home-organizer-copy h2 em, .home-last-cta h2 em { font-family: Georgia, serif; font-weight: 400; }
+.home-organizer-copy > p:not(.home-organizer-eyebrow) { max-width: 490px; color: #aaa39a; font-size: 13px; line-height: 1.8; }
+.home-organizer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 20px; margin-top: 30px; }
+.button-paper { background: #f5f0e8; color: #171717; }
+.button-paper:hover:not(:disabled) { background: #fff; }
+.home-organizer-login { color: #d0c8be; font-size: 10px; font-weight: 800; }
+.home-organizer-login:hover { color: white; text-decoration: underline; text-underline-offset: 4px; }
+.home-organizer-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.home-organizer-card { min-height: 190px; display: flex; flex-direction: column; align-items: flex-start; gap: 14px; padding: 19px 15px; border: 1px solid rgba(255,255,255,.13); border-radius: 15px; background: rgba(255,255,255,.045); color: #df8e7e; }
+.home-organizer-card strong { color: #fff; font-size: 13px; }
+.home-organizer-card span { color: #aaa39a; font-size: 10px; line-height: 1.65; }
+.empty-state-cta { margin-top: 22px; }
+.steps-intro-description { max-width: 350px; margin: 17px 0 0; color: #7c766e; font-size: 12px; line-height: 1.75; }
+.steps-text-link { display: inline-flex; align-items: center; gap: 8px; margin-top: 22px; font-size: 11px; font-weight: 900; }
+.steps-text-link:hover { color: var(--accent); }
+.home-last-cta { display: flex; align-items: center; justify-content: space-between; gap: 25px; padding: 72px max(8vw, calc((100vw - 1240px) / 2)); background: #fff; }
+.home-last-cta h2 { max-width: 700px; margin: 12px 0 0; font-size: clamp(29px, 3.7vw, 44px); line-height: 1.06; letter-spacing: -.06em; }
+.home-footer-links { display: flex; gap: 17px; color: #c9c2b9; font-size: 10px; font-weight: 800; }
+.home-footer-links a:hover { color: #fff; }
+
+@media (max-width: 900px) {
+  .home-organizer { grid-template-columns: 1fr; gap: 35px; padding-left: 6vw; padding-right: 6vw; }
+  .home-organizer-grid { max-width: 650px; }
+  .home-last-cta { padding-left: 6vw; padding-right: 6vw; }
+}
+@media (max-width: 680px) {
+  .home-proof { grid-template-columns: 1fr; gap: 17px; width: calc(100% - 40px); padding: 24px 0; }
+  .home-proof > div { gap: 11px; }
+  .home-organizer { padding: 70px 24px; }
+  .home-organizer-grid { grid-template-columns: 1fr; }
+  .home-organizer-card { min-height: 0; }
+  .home-organizer-actions { align-items: flex-start; flex-direction: column; gap: 15px; }
+  .home-last-cta { align-items: flex-start; flex-direction: column; padding: 60px 24px; }
+  .home-footer-links { flex-wrap: wrap; }
+}
