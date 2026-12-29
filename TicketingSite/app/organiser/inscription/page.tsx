@@ -50,7 +50,7 @@ export default function OrganiserSignupPage() {
   return (
     <main className="auth-shell">
       <header className="checkout-header">
-        <Link href="/" className="brand"><span className="brand-mark"><Ticket size={19} /></span><span>BILLETS<span className="brand-dot">.</span></span></Link>
+        <Link href="/" className="brand"><span className="brand-mark"><Ticket size={19} /></span><span>ORIA<span className="brand-dot"> TICKET</span></span></Link>
         <Link href="/" className="back-link"><ArrowLeft size={15} /> Retour au site</Link>
       </header>
       <section className="auth-card">
