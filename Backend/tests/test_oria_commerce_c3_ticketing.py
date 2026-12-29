@@ -120,6 +120,30 @@ class TicketingServiceTests(unittest.TestCase):
         with self.assertRaises(CommerceError):
             self.service.track_public_event_view("after-school-party-a1b2c3d4", "short")
 
+    def test_marketplace_commercial_summary_uses_tenant_scoped_rpc(self):
+        self.client.responses["oria_commerce_ticketing_marketplace_business_summary_v1"] = {
+            "business_id": BUSINESS_ID, "currency": "XAF",
+            "period": {"start": "2026-12-01", "end": "2026-12-31"},
+            "sales": {"gross_sales_total": 7000, "platform_commission_total": 500},
+        }
+        result = self.service.get_marketplace_commercial_summary(USER_ID, BUSINESS_ID, "2026-12-01", "2026-12-31")
+        self.assertEqual(result["sales"]["platform_commission_total"], 500)
+        self.assertEqual(self.client.calls[-1], (
+            "oria_commerce_ticketing_marketplace_business_summary_v1",
+            {"p_user_id": USER_ID, "p_business_id": BUSINESS_ID,
+             "p_start_date": "2026-12-01", "p_end_date": "2026-12-31"},
+        ))
+        with self.assertRaises(CommerceError):
+            self.service.get_marketplace_commercial_summary(USER_ID, BUSINESS_ID, "2026-12-31", "2026-12-01")
+
+    @patch.dict("os.environ", {"TICKETING_PAYMENT_ADAPTER": "marzpay"})
+    def test_public_payment_capabilities_marzpay_only_offers_airtel(self):
+        self.assertEqual(self.service.get_public_payment_capabilities(), {
+            "provider": "marzpay", "payment_mode": "ussd_push",
+            "payment_methods": ["airtel_money"], "requires_event_destination": False,
+            "payout_operators": ["airtel_money"],
+        })
+
     def test_event_analytics_uses_owner_scoped_rpc(self):
         self.client.responses["oria_commerce_ticketing_event_analytics_get_v1"] = {
             "event_id": EVENT_ID, "views": 50, "paid_tickets": 12,
@@ -626,6 +650,24 @@ class FakeTicketingService:
         self.calls.append(("track_public_event_view", slug, visitor_token))
         return {"tracked": True}
 
+    def get_public_payment_capabilities(self):
+        self.calls.append(("get_public_payment_capabilities",))
+        return {
+            "provider": "marzpay", "payment_mode": "ussd_push",
+            "payment_methods": ["airtel_money"],
+            "requires_event_destination": False,
+            "payout_operators": ["airtel_money"],
+        }
+
+    def get_marketplace_commercial_summary(self, user_id, business_id, start_date, end_date):
+        self.calls.append(("get_marketplace_commercial_summary", user_id, business_id, start_date, end_date))
+        return {
+            "business_id": business_id, "currency": "XAF",
+            "period": {"start": start_date, "end": end_date},
+            "sales": {"gross_sales_total": 7000, "platform_commission_total": 500},
+            "daily": [], "by_event": [],
+        }
+
     def get_event_analytics(self, user_id, event_id):
         self.calls.append(("get_event_analytics", user_id, event_id))
         return {
@@ -721,6 +763,22 @@ class TicketingRouteTests(unittest.TestCase):
 
     def tearDown(self):
         self.http.close()
+
+    def test_marketplace_commercial_summary_requires_authenticated_organizer(self):
+        path = f"/commerce/businesses/{BUSINESS_ID}/ticketing/commercial-summary?start_date=2026-12-01&end_date=2026-12-31"
+        self.assertEqual(self.http.get(path).status_code, 401)
+        response = self.http.get(path, headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["summary"]["sales"]["platform_commission_total"], 500)
+        self.assertEqual(self.service.calls[-1], (
+            "get_marketplace_commercial_summary", USER_ID, BUSINESS_ID, "2026-12-01", "2026-12-31"
+        ))
+
+    def test_public_payment_capabilities_only_exposes_airtel(self):
+        response = self.http.get("/public/commerce/payment-capabilities")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["capabilities"]["payment_methods"], ["airtel_money"])
+        self.assertFalse(response.json()["capabilities"]["requires_event_destination"])
 
     def test_public_view_tracking_and_authenticated_event_analytics_routes(self):
         visitor_token = "visitor-token-from-local-storage-123456"

@@ -331,6 +331,207 @@ begin
 end;
 $function$;
 
+-- Marketplace-only commercial summary. Classic ORIA Commerce sales are excluded.
+create or replace function public.oria_commerce_ticketing_marketplace_business_summary_v1(
+    p_user_id uuid, p_business_id uuid, p_start_date date, p_end_date date
+) returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+    v_business public.oria_commerce_businesses%rowtype;
+    v_role text;
+    v_timezone text;
+    v_start timestamptz;
+    v_end timestamptz;
+    v_gross bigint;
+    v_commission bigint;
+    v_organizer_net bigint;
+    v_provider_fees bigint;
+    v_paid_orders bigint;
+    v_tickets_sold bigint;
+    v_refunds bigint;
+    v_refunded_commission bigint;
+    v_refunded_organizer_net bigint;
+    v_refunded_orders bigint;
+    v_refunded_tickets bigint;
+    v_available_balance bigint;
+    v_active_events bigint;
+    v_daily jsonb;
+    v_by_event jsonb;
+begin
+    if p_start_date is null or p_end_date is null
+       or p_end_date < p_start_date
+       or p_end_date - p_start_date > 365 then
+        raise exception 'Invalid ORIA TICKET reporting period' using errcode='22023';
+    end if;
+
+    select * into v_business
+      from public.oria_commerce_businesses b
+     where b.id=p_business_id and b.archived_at is null;
+    if not found then
+        raise exception 'Commerce business unavailable' using errcode='P0002';
+    end if;
+
+    select m.role into v_role
+      from public.oria_commerce_members m
+     where m.business_id=p_business_id and m.user_id=p_user_id and m.status='active';
+    if not found or v_role not in ('owner','admin','operator') then
+        raise exception 'Ticketing commercial summary permission required' using errcode='42501';
+    end if;
+
+    v_timezone := coalesce(nullif(btrim(v_business.timezone),''),'Africa/Libreville');
+    if not exists (select 1 from pg_catalog.pg_timezone_names z where z.name=v_timezone) then
+        v_timezone := 'Africa/Libreville';
+    end if;
+    v_start := p_start_date::timestamp at time zone v_timezone;
+    v_end := (p_end_date + 1)::timestamp at time zone v_timezone;
+
+    select
+        coalesce(sum(a.gross_amount),0)::bigint,
+        coalesce(sum(a.platform_commission_amount),0)::bigint,
+        coalesce(sum(a.organizer_net_amount),0)::bigint,
+        coalesce(sum(a.provider_fee_amount),0)::bigint,
+        count(*)::bigint,
+        coalesce(sum(a.quantity),0)::bigint
+      into v_gross,v_commission,v_organizer_net,v_provider_fees,v_paid_orders,v_tickets_sold
+      from public.oria_commerce_ticketing_allocations a
+      join public.oria_commerce_ticketing_marketplace_events m
+        on m.event_id=a.event_id and m.business_id=a.business_id
+     where a.business_id=p_business_id and a.created_at>=v_start and a.created_at<v_end;
+
+    select
+        coalesce(sum(a.gross_amount),0)::bigint,
+        coalesce(sum(a.platform_commission_amount),0)::bigint,
+        coalesce(sum(a.organizer_net_amount),0)::bigint,
+        count(*)::bigint,
+        coalesce(sum(a.quantity),0)::bigint
+      into v_refunds,v_refunded_commission,v_refunded_organizer_net,v_refunded_orders,v_refunded_tickets
+      from public.oria_commerce_ticketing_allocations a
+      join public.oria_commerce_ticketing_marketplace_events m
+        on m.event_id=a.event_id and m.business_id=a.business_id
+     where a.business_id=p_business_id
+       and a.refunded_at is not null and a.refunded_at>=v_start and a.refunded_at<v_end;
+
+    select coalesce(sum(l.amount),0)::bigint
+      into v_available_balance
+      from public.oria_commerce_ticketing_ledger_entries l
+     where l.account_type='organizer' and l.business_id=p_business_id and l.currency='XAF';
+
+    select count(*)::bigint into v_active_events
+      from public.oria_commerce_ticketing_marketplace_events m
+      join public.oria_commerce_events e on e.id=m.event_id and e.business_id=m.business_id
+     where m.business_id=p_business_id and e.status='published'
+       and coalesce(e.ends_at,e.starts_at)>=now();
+
+    select coalesce(jsonb_agg(
+        jsonb_build_object(
+            'date',to_char(d.day,'YYYY-MM-DD'),
+            'gross_sales_total',coalesce(s.gross_sales,0),
+            'refunds_total',coalesce(r.gross_refunds,0),
+            'net_sales_total',coalesce(s.gross_sales,0)-coalesce(r.gross_refunds,0),
+            'platform_commission_total',coalesce(s.commission,0)-coalesce(r.commission,0),
+            'organizer_net_total',coalesce(s.organizer_net,0)-coalesce(r.organizer_net,0),
+            'tickets_sold',coalesce(s.tickets,0),
+            'refunded_tickets',coalesce(r.tickets,0)
+        ) order by d.day
+    ),'[]'::jsonb)
+      into v_daily
+      from (
+        select gs::date as day
+          from generate_series(p_start_date::timestamp,p_end_date::timestamp,interval '1 day') gs
+      ) d
+      left join lateral (
+        select
+            coalesce(sum(a.gross_amount),0)::bigint as gross_sales,
+            coalesce(sum(a.platform_commission_amount),0)::bigint as commission,
+            coalesce(sum(a.organizer_net_amount),0)::bigint as organizer_net,
+            coalesce(sum(a.quantity),0)::bigint as tickets
+          from public.oria_commerce_ticketing_allocations a
+          join public.oria_commerce_ticketing_marketplace_events m
+            on m.event_id=a.event_id and m.business_id=a.business_id
+         where a.business_id=p_business_id
+           and a.created_at >= (d.day::timestamp at time zone v_timezone)
+           and a.created_at < ((d.day+1)::timestamp at time zone v_timezone)
+      ) s on true
+      left join lateral (
+        select
+            coalesce(sum(a.gross_amount),0)::bigint as gross_refunds,
+            coalesce(sum(a.platform_commission_amount),0)::bigint as commission,
+            coalesce(sum(a.organizer_net_amount),0)::bigint as organizer_net,
+            coalesce(sum(a.quantity),0)::bigint as tickets
+          from public.oria_commerce_ticketing_allocations a
+          join public.oria_commerce_ticketing_marketplace_events m
+            on m.event_id=a.event_id and m.business_id=a.business_id
+         where a.business_id=p_business_id
+           and a.refunded_at >= (d.day::timestamp at time zone v_timezone)
+           and a.refunded_at < ((d.day+1)::timestamp at time zone v_timezone)
+      ) r on true;
+
+    select coalesce(jsonb_agg(to_jsonb(x) order by x.gross_sales_total desc,x.event_title),'[]'::jsonb)
+      into v_by_event
+      from (
+        select
+            e.id as event_id,e.title as event_title,e.starts_at,
+            coalesce(sum(a.gross_amount) filter(where a.created_at>=v_start and a.created_at<v_end),0)::bigint as gross_sales_total,
+            coalesce(sum(a.gross_amount) filter(where a.refunded_at>=v_start and a.refunded_at<v_end),0)::bigint as refunds_total,
+            (
+                coalesce(sum(a.gross_amount) filter(where a.created_at>=v_start and a.created_at<v_end),0)
+                - coalesce(sum(a.gross_amount) filter(where a.refunded_at>=v_start and a.refunded_at<v_end),0)
+            )::bigint as net_sales_total,
+            (
+                coalesce(sum(a.platform_commission_amount) filter(where a.created_at>=v_start and a.created_at<v_end),0)
+                - coalesce(sum(a.platform_commission_amount) filter(where a.refunded_at>=v_start and a.refunded_at<v_end),0)
+            )::bigint as platform_commission_total,
+            (
+                coalesce(sum(a.organizer_net_amount) filter(where a.created_at>=v_start and a.created_at<v_end),0)
+                - coalesce(sum(a.organizer_net_amount) filter(where a.refunded_at>=v_start and a.refunded_at<v_end),0)
+            )::bigint as organizer_net_total,
+            coalesce(sum(a.quantity) filter(where a.created_at>=v_start and a.created_at<v_end),0)::bigint as tickets_sold,
+            coalesce(sum(a.quantity) filter(where a.refunded_at>=v_start and a.refunded_at<v_end),0)::bigint as refunded_tickets,
+            count(a.id) filter(where a.created_at>=v_start and a.created_at<v_end)::bigint as paid_orders,
+            count(a.id) filter(where a.refunded_at>=v_start and a.refunded_at<v_end)::bigint as refunded_orders
+          from public.oria_commerce_ticketing_marketplace_events m
+          join public.oria_commerce_events e on e.id=m.event_id and e.business_id=m.business_id
+          left join public.oria_commerce_ticketing_allocations a
+            on a.event_id=e.id and a.business_id=e.business_id
+           and (
+                (a.created_at>=v_start and a.created_at<v_end)
+                or (a.refunded_at>=v_start and a.refunded_at<v_end)
+           )
+         where m.business_id=p_business_id
+         group by e.id,e.title,e.starts_at
+        having count(a.id)>0
+      ) x;
+
+    return jsonb_build_object(
+        'business_id',p_business_id,'currency','XAF',
+        'period',jsonb_build_object('start',p_start_date,'end',p_end_date,'timezone',v_timezone),
+        'sales',jsonb_build_object(
+            'gross_sales_total',v_gross,'platform_commission_total',v_commission,
+            'organizer_net_total',v_organizer_net,'provider_fee_total',v_provider_fees,
+            'paid_orders',v_paid_orders,'tickets_sold',v_tickets_sold
+        ),
+        'refunds',jsonb_build_object(
+            'gross_refunded_total',v_refunds,'platform_commission_reversed_total',v_refunded_commission,
+            'organizer_amount_reversed_total',v_refunded_organizer_net,
+            'refunded_orders',v_refunded_orders,'refunded_tickets',v_refunded_tickets
+        ),
+        'net',jsonb_build_object(
+            'gross_collected_total',v_gross-v_refunds,
+            'platform_commission_total',v_commission-v_refunded_commission,
+            'organizer_earnings_total',v_organizer_net-v_refunded_organizer_net
+        ),
+        'active_events',v_active_events,'available_balance',v_available_balance,
+        'daily',v_daily,'by_event',v_by_event
+    );
+end;
+$function$;
+
+revoke all on function public.oria_commerce_ticketing_marketplace_business_summary_v1(uuid,uuid,date,date) from public,anon,authenticated;
+grant execute on function public.oria_commerce_ticketing_marketplace_business_summary_v1(uuid,uuid,date,date) to service_role;
+
 revoke all on function public.oria_commerce_ticketing_marketplace_public_event_get_v1(text) from public,anon,authenticated;
 revoke all on function public.oria_commerce_ticketing_marketplace_public_events_list_v1(integer) from public,anon,authenticated;
 revoke all on function public.oria_commerce_ticketing_marketplace_past_events_list_v1(integer) from public,anon,authenticated;

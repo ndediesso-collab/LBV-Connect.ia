@@ -93,7 +93,7 @@ export default function OrganiserEventManagePage() {
   const [eventForm, setEventForm] = useState({
     title: "", description: "", venue: "", starts_at: "", ends_at: "",
     sales_open_at: "", sales_close_at: "", airtel_money_number: "",
-    moov_money_number: "", payment_instructions: ""
+    payment_instructions: ""
   });
   const [form, setForm] = useState({
     name: "", description: "", unit_price: "5000", quantity_total: "100", is_active: true
@@ -123,7 +123,6 @@ export default function OrganiserEventManagePage() {
       sales_open_at: localInput(eventPayload.event.sales_open_at),
       sales_close_at: localInput(eventPayload.event.sales_close_at),
       airtel_money_number: eventPayload.event.airtel_money_number || "",
-      moov_money_number: eventPayload.event.moov_money_number || "",
       payment_instructions: eventPayload.event.payment_instructions || ""
     });
     setTypes(typePayload.ticket_types || []);
@@ -242,7 +241,7 @@ export default function OrganiserEventManagePage() {
           sales_open_at: toIso(eventForm.sales_open_at),
           sales_close_at: toIso(eventForm.sales_close_at),
           airtel_money_number: eventForm.airtel_money_number.trim() || null,
-          moov_money_number: eventForm.moov_money_number.trim() || null,
+          moov_money_number: null,
           payment_instructions: eventForm.payment_instructions.trim() || null
         })
       });
@@ -354,8 +353,7 @@ export default function OrganiserEventManagePage() {
               <label>Fin (facultatif)<input type="datetime-local" value={eventForm.ends_at} onChange={(e) => setEventForm((old) => ({ ...old, ends_at: e.target.value }))} /></label>
               <label>Ouverture des ventes<input type="datetime-local" value={eventForm.sales_open_at} onChange={(e) => setEventForm((old) => ({ ...old, sales_open_at: e.target.value }))} /></label>
               <label>Clôture des ventes<input type="datetime-local" value={eventForm.sales_close_at} onChange={(e) => setEventForm((old) => ({ ...old, sales_close_at: e.target.value }))} /></label>
-              <label>Numéro Airtel Money<input maxLength={24} value={eventForm.airtel_money_number} onChange={(e) => setEventForm((old) => ({ ...old, airtel_money_number: e.target.value }))} placeholder="+241…" /></label>
-              <label>Numéro Moov Money<input maxLength={24} value={eventForm.moov_money_number} onChange={(e) => setEventForm((old) => ({ ...old, moov_money_number: e.target.value }))} placeholder="+241…" /></label>
+              <label className="wide">Numéro Airtel Money de réception (paiement manuel uniquement)<input maxLength={24} value={eventForm.airtel_money_number} onChange={(e) => setEventForm((old) => ({ ...old, airtel_money_number: e.target.value }))} placeholder="+241XXXXXXXX" /></label>
               <label className="wide">Consignes de paiement<textarea rows={2} maxLength={2000} value={eventForm.payment_instructions} onChange={(e) => setEventForm((old) => ({ ...old, payment_instructions: e.target.value }))} /></label>
               <div className="wide editor-actions"><button type="button" className="button button-light" onClick={() => setShowEventEditor(false)}>Annuler</button><button type="submit" className="button button-dark" disabled={saving || !eventForm.title.trim() || !eventForm.venue.trim() || !eventForm.starts_at}>{saving ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />} Enregistrer</button></div>
             </form>

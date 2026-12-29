@@ -1,7 +1,7 @@
 """Authenticated organizer and public checkout endpoints for ORIA Commerce ticketing."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 import json
 import logging
 import os
@@ -231,6 +231,28 @@ class EventAssistantLinkBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     assistant_id: UUID
     enabled: bool
+
+
+@router.get("/businesses/{business_id}/ticketing/commercial-summary")
+def get_marketplace_commercial_summary(
+    business_id: UUID,
+    start_date: date = Query(...),
+    end_date: date = Query(...),
+    user_id: str = Depends(authenticated_user),
+):
+    summary = _run(
+        ticketing_service.get_marketplace_commercial_summary,
+        user_id,
+        str(business_id),
+        start_date.isoformat(),
+        end_date.isoformat(),
+    )
+    return {"summary": summary}
+
+
+@public_router.get("/payment-capabilities")
+def get_public_payment_capabilities():
+    return {"capabilities": ticketing_service.get_public_payment_capabilities()}
 
 
 @router.get("/businesses/{business_id}/events")

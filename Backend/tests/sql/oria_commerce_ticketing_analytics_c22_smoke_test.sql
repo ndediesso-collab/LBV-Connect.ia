@@ -18,6 +18,9 @@ declare
     v_past_event jsonb;
     v_past_type jsonb;
     v_past_events jsonb;
+    v_report jsonb;
+    v_report_day jsonb;
+    v_report_date date;
     v_token uuid;
     v_view_1 jsonb;
     v_view_2 jsonb;
@@ -114,6 +117,29 @@ begin
        or (v_stats->>'purchase_conversion_rate')::numeric <> 100
        or (v_stats->>'checkin_rate')::numeric <> 50 then
         raise exception 'C22 event analytics counters or conversion rates are incorrect: %',v_stats;
+    end if;
+
+    -- Marketplace-only commercial summary must reconcile gross, commission and net.
+    v_report_date := (now() at time zone 'Africa/Libreville')::date;
+    select public.oria_commerce_ticketing_marketplace_business_summary_v1(
+        v_owner,v_business_id,v_report_date,v_report_date
+    ) into v_report;
+    if (v_report->'sales'->>'gross_sales_total')::bigint <> 7000
+       or (v_report->'sales'->>'platform_commission_total')::bigint <> 500
+       or (v_report->'sales'->>'organizer_net_total')::bigint <> 6500
+       or (v_report->'sales'->>'paid_orders')::bigint <> 1
+       or (v_report->'sales'->>'tickets_sold')::bigint <> 2
+       or (v_report->>'available_balance')::bigint <> 6500
+       or jsonb_array_length(v_report->'by_event') <> 1
+       or jsonb_array_length(v_report->'daily') <> 1 then
+        raise exception 'ORIA TICKET commercial report totals are incorrect: %',v_report;
+    end if;
+    v_report_day := v_report->'daily'->0;
+    if v_report_day->>'date' <> v_report_date::text
+       or (v_report_day->>'gross_sales_total')::bigint <> 7000
+       or (v_report_day->>'platform_commission_total')::bigint <> 500
+       or (v_report_day->>'tickets_sold')::bigint <> 2 then
+        raise exception 'ORIA TICKET daily commercial report is incorrect: %',v_report_day;
     end if;
 
     -- Classic Oria events stay outside marketplace analytics.

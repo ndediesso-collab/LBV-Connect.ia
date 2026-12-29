@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
-  ArrowDownLeft, ArrowLeft, ArrowUpRight, Banknote, Clock3,
+  ArrowDownLeft, ArrowLeft, ArrowUpRight, BarChart3, Banknote, Clock3,
   LoaderCircle, RefreshCw, Wallet
 } from "lucide-react";
 import { organiserApi } from "@/lib/organiser-api";
@@ -159,13 +159,17 @@ export default function OrganizerWalletPage() {
 
   const payoutQuoteKey = [amount, operator, phoneForApi(phone)].join("|");
   const visiblePayoutQuote = payoutQuote?.key === payoutQuoteKey ? payoutQuote : null;
-  const allowedPayoutOperators = wallet?.payout_operators || ["airtel_money", "moov_money"];
+  const allowedPayoutOperators = (wallet?.payout_operators || ["airtel_money"]).filter((item) => item === "airtel_money");
   const payoutAutomatic = Boolean(wallet?.payout_automatic);
   const payoutBlockedByProvider = wallet?.payout_provider === "marzpay" && !payoutAutomatic;
 
   async function requestPayout(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
     if (!wallet) return;
+    if (operator !== "airtel_money" || !allowedPayoutOperators.includes("airtel_money")) {
+      setError("Seuls les retraits Airtel Money sont disponibles sur ORIA TICKET.");
+      return;
+    }
     setSaving(true);
     setError("");
     setNotice("");
@@ -267,6 +271,7 @@ export default function OrganizerWalletPage() {
             <p>{wallet?.business_name || "Votre organisation"} · Suivez vos ventes et vos reversements.</p>
           </div>
           <div className="wallet-heading-actions">
+            <Link href={"/organiser/bilan/" + businessId} className="button button-light"><BarChart3 size={16} /> Bilan commercial</Link>
             <Link href="/organiser" className="button button-light"><ArrowLeft size={16} /> Mes événements</Link>
             <button type="button" className="button button-dark" onClick={refresh} disabled={refreshing}>
               {refreshing ? <LoaderCircle className="spin" size={16} /> : <RefreshCw size={16} />} Actualiser
@@ -321,15 +326,7 @@ export default function OrganizerWalletPage() {
                       placeholder="Ex. 15000"
                     />
                   </label>
-                  <label>Opérateur
-                    <select
-                      value={operator}
-                      onChange={(event) => { setOperator(event.target.value as "airtel_money" | "moov_money"); setPayoutQuote(null); }}
-                    >
-                      <option value="airtel_money" disabled={!allowedPayoutOperators.includes("airtel_money")}>Airtel Money</option>
-                      <option value="moov_money" disabled={!allowedPayoutOperators.includes("moov_money")}>Moov Money</option>
-                    </select>
-                  </label>
+                  <div className="payout-operator"><span>Opérateur de retrait</span><strong><Wallet size={15} /> Airtel Money</strong></div>
                   <label>Numéro du compte bénéficiaire
                     <input
                       required inputMode="tel" maxLength={20}
@@ -436,7 +433,13 @@ export default function OrganizerWalletPage() {
             </section>
           </>
         ) : (
-          <section className="portal-panel"><h2>Portefeuille indisponible</h2><p>Vérifiez que vous êtes propriétaire ou administrateur de cette organisation.</p></section>
+          <section className="portal-panel wallet-unavailable">
+            <h2>Le portefeuille n'est pas disponible.</h2>
+            <p>Le portefeuille ORIA TICKET nécessite l'activation du module financier et un backend opérationnel. Votre historique de ventes reste conservé.</p>
+            <button type="button" className="button button-light" onClick={refresh} disabled={refreshing}>
+              {refreshing ? <LoaderCircle className="spin" size={16} /> : <RefreshCw size={16} />} Réessayer
+            </button>
+          </section>
         )}
       </div>
     </main>

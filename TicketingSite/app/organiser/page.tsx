@@ -4,11 +4,20 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { CalendarDays, LoaderCircle, LogOut, MapPin, Plus, Ticket, Users, Wallet } from "lucide-react";
+import { BarChart3, CalendarDays, LoaderCircle, LogOut, MapPin, Plus, Ticket, Users, Wallet } from "lucide-react";
 import { organiserApi } from "@/lib/organiser-api";
+import { publicApi } from "@/lib/api";
 import { createClient } from "@/lib/supabase";
 
 type Business = { id: string; name: string; currency: string };
+type PaymentCapabilities = {
+  provider: "marzpay" | "manual_mobile_money";
+  payment_mode: "ussd_push" | "manual_transfer";
+  payment_methods: Array<"airtel_money">;
+  requires_event_destination: boolean;
+  payout_operators: Array<"airtel_money">;
+};
+
 type EventItem = {
   id: string;
   slug: string;
@@ -48,6 +57,13 @@ export default function OrganiserDashboardPage() {
   const [showBusinessForm, setShowBusinessForm] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [paymentCapabilities, setPaymentCapabilities] = useState<PaymentCapabilities>({
+    provider: "manual_mobile_money",
+    payment_mode: "manual_transfer",
+    payment_methods: ["airtel_money"],
+    requires_event_destination: true,
+    payout_operators: ["airtel_money"]
+  });
   const [eventForm, setEventForm] = useState({
     title: "",
     description: "",
@@ -57,8 +73,7 @@ export default function OrganiserDashboardPage() {
     sales_open_at: "",
     sales_close_at: "",
     airtel_money_number: "",
-    moov_money_number: "",
-    payment_instructions: "Après votre transfert Airtel Money ou Moov Money, la commande sera confirmée après vérification du paiement."
+    payment_instructions: "Le paiement se fait via Airtel Money. La confirmation dépend du mode de paiement activé pour cet événement."
   });
 
   const loadEvents = useCallback(async (id: string) => {
@@ -89,6 +104,12 @@ export default function OrganiserDashboardPage() {
           return;
         }
         if (active) setEmail(session.user.email || "");
+        try {
+          const response = await publicApi<{ capabilities: PaymentCapabilities }>("/public/commerce/payment-capabilities");
+          if (active) setPaymentCapabilities(response.capabilities);
+        } catch (capabilityError) {
+          console.warn("[ORIA TICKET] Impossible de charger les capacités de paiement.", capabilityError);
+        }
         await loadBusinesses();
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : "Impossible de charger votre espace organisateur.");
@@ -99,6 +120,13 @@ export default function OrganiserDashboardPage() {
     void boot();
     return () => { active = false; };
   }, [loadBusinesses, router, supabase]);
+
+  useEffect(() => {
+    if (!showEventForm) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = previousOverflow; };
+  }, [showEventForm]);
 
   useEffect(() => {
     if (!businessId) return;
@@ -143,8 +171,8 @@ export default function OrganiserDashboardPage() {
   async function createEvent(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!businessId) return;
-    if (!eventForm.airtel_money_number.trim() && !eventForm.moov_money_number.trim()) {
-      setError("Renseignez au moins un numéro Airtel Money ou Moov Money pour recevoir les paiements dans le parcours actuel.");
+    if (paymentCapabilities.requires_event_destination && !eventForm.airtel_money_number.trim()) {
+      setError("Renseignez le numéro Airtel Money de réception pour les transferts manuels.");
       return;
     }
     setSaving(true);
@@ -163,7 +191,7 @@ export default function OrganiserDashboardPage() {
           sales_open_at: toIso(eventForm.sales_open_at),
           sales_close_at: toIso(eventForm.sales_close_at),
           airtel_money_number: eventForm.airtel_money_number.trim() || null,
-          moov_money_number: eventForm.moov_money_number.trim() || null,
+          moov_money_number: null,
           payment_instructions: eventForm.payment_instructions.trim() || null,
           marketplace_mode: true
         })
@@ -199,6 +227,7 @@ export default function OrganiserDashboardPage() {
           </div>
           {businesses.length > 0 && (
             <div className="portal-heading-actions">
+              <Link href={"/organiser/bilan/" + businessId} className="button button-light"><BarChart3 size={17} /> Bilan commercial</Link>
               <Link href={"/organiser/solde/" + businessId} className="button button-light"><Wallet size={17} /> Mon solde</Link>
               <button type="button" className="button button-dark" onClick={() => { setShowEventForm(true); setError(""); }}><Plus size={17} /> Créer un événement</button>
             </div>
@@ -240,7 +269,7 @@ export default function OrganiserDashboardPage() {
             <section className="portal-panel">
               <div className="panel-heading"><div><p className="eyebrow">Gestion des ventes</p><h2>Vos événements publiés et brouillons</h2></div><span className="event-count">{events.length} AU TOTAL</span></div>
               {events.length === 0 ? (
-                <div className="portal-empty"><span className="empty-icon"><CalendarDays size={23} /></span><h3>Aucun événement pour le moment.</h3><p>Créez votre premier événement, ajoutez des catégories de billets puis publiez sa page de réservation.</p><button type="button" className="button button-dark" onClick={() => setShowEventForm(true)}><Plus size={16} /> Créer mon premier événement</button></div>
+                <div className="portal-empty"><span className="empty-icon"><CalendarDays size={23} /></span><h3>Aucun événement pour le moment.</h3><p>Créez votre premier événement, ajoutez des catégories de billets puis publiez sa page de réservation.</p></div>
               ) : (
                 <div className="portal-event-list">
                   {events.map((item) => (
@@ -270,11 +299,14 @@ export default function OrganiserDashboardPage() {
               <label>Fin (facultatif)<input type="datetime-local" value={eventForm.ends_at} onChange={(event) => setEventForm((old) => ({ ...old, ends_at: event.target.value }))} /></label>
               <label>Ouverture des ventes<input type="datetime-local" value={eventForm.sales_open_at} onChange={(event) => setEventForm((old) => ({ ...old, sales_open_at: event.target.value }))} /></label>
               <label>Clôture des ventes<input type="datetime-local" value={eventForm.sales_close_at} onChange={(event) => setEventForm((old) => ({ ...old, sales_close_at: event.target.value }))} /></label>
-              <label>Numéro Airtel Money<input maxLength={24} value={eventForm.airtel_money_number} onChange={(event) => setEventForm((old) => ({ ...old, airtel_money_number: event.target.value }))} placeholder="+241…" /></label>
-              <label>Numéro Moov Money<input maxLength={24} value={eventForm.moov_money_number} onChange={(event) => setEventForm((old) => ({ ...old, moov_money_number: event.target.value }))} placeholder="+241…" /></label>
+              {paymentCapabilities.requires_event_destination ? (
+                <label className="wide">Numéro Airtel Money de réception<input required maxLength={24} value={eventForm.airtel_money_number} onChange={(event) => setEventForm((old) => ({ ...old, airtel_money_number: event.target.value }))} placeholder="+241XXXXXXXX" /></label>
+              ) : (
+                <div className="wide payment-mode-note"><strong>Paiement Airtel Money via MarzPay</strong><span>Le participant paie depuis son propre compte Airtel Money. Aucun numéro de réception organisateur n'est nécessaire.</span></div>
+              )}
               <label className="wide">Consignes de paiement<textarea rows={2} maxLength={2000} value={eventForm.payment_instructions} onChange={(event) => setEventForm((old) => ({ ...old, payment_instructions: event.target.value }))} /></label>
             </div>
-            <div className="modal-actions"><button type="button" className="button button-light" onClick={() => setShowEventForm(false)}>Annuler</button><button type="submit" className="button button-dark" disabled={saving || !eventForm.title.trim() || !eventForm.venue.trim() || !eventForm.starts_at || (!eventForm.airtel_money_number.trim() && !eventForm.moov_money_number.trim())}>{saving ? <LoaderCircle className="spin" size={16} /> : <Plus size={16} />} Créer l'événement</button></div>
+            <div className="modal-actions"><button type="button" className="button button-light" onClick={() => setShowEventForm(false)}>Annuler</button><button type="submit" className="button button-dark" disabled={saving || !eventForm.title.trim() || !eventForm.venue.trim() || !eventForm.starts_at || (paymentCapabilities.requires_event_destination && !eventForm.airtel_money_number.trim())}>{saving ? <LoaderCircle className="spin" size={16} /> : <Plus size={16} />} Créer l'événement</button></div>
           </form>
         </div>
       )}

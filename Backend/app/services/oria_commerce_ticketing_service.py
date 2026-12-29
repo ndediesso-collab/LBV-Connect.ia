@@ -11,7 +11,7 @@ import os
 import re
 import secrets
 import unicodedata
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Mapping
 from urllib.parse import quote
 from uuid import UUID, uuid4
@@ -931,6 +931,35 @@ class OriaCommerceTicketingService:
         return self._object("oria_commerce_ticketing_public_track_view_v1", {
             "p_slug": normalized_slug,
             "p_visitor_token_sha256": _hash_token(token),
+        })
+
+    def get_public_payment_capabilities(self) -> dict[str, Any]:
+        """Expose public payment options without returning any provider credentials."""
+        marzpay = os.getenv("TICKETING_PAYMENT_ADAPTER", "manual").strip().lower() == "marzpay"
+        return {
+            "provider": "marzpay" if marzpay else "manual_mobile_money",
+            "payment_mode": "ussd_push" if marzpay else "manual_transfer",
+            "payment_methods": ["airtel_money"],
+            "requires_event_destination": not marzpay,
+            "payout_operators": ["airtel_money"],
+        }
+
+    def get_marketplace_commercial_summary(
+        self, user_id: str, business_id: str, start_date: str, end_date: str,
+    ) -> dict[str, Any]:
+        """Return financial analytics scoped to ORIA TICKET marketplace allocations only."""
+        try:
+            start = date.fromisoformat(str(start_date))
+            end = date.fromisoformat(str(end_date))
+        except (TypeError, ValueError) as exc:
+            raise CommerceError(422, "Dates de bilan invalides.") from exc
+        if end < start or (end - start).days > 365:
+            raise CommerceError(422, "La période du bilan doit aller de 1 à 366 jours.")
+        return self._object("oria_commerce_ticketing_marketplace_business_summary_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_business_id": _uuid(business_id, "entreprise"),
+            "p_start_date": start.isoformat(),
+            "p_end_date": end.isoformat(),
         })
 
     def get_event_analytics(self, user_id: str, event_id: str) -> dict[str, Any]:
