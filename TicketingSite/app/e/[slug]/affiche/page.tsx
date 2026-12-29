@@ -96,7 +96,7 @@ export default function EventPosterPage() {
         ctx.textBaseline = "middle";
 
         ctx.font = "800 " + Math.min(width * 0.031, 72) + "px Arial";
-        ctx.fillText("BILLETS.", center, height * 0.085);
+        ctx.fillText("ORIA TICKET", center, height * 0.085);
 
         ctx.font = "900 " + titleSize + "px Arial";
         const maxTitleWidth = width * 0.86;
@@ -215,7 +215,7 @@ export default function EventPosterPage() {
     <main className="portal-shell poster-shell">
       <header className="portal-header poster-controls">
         <Link href={"/e/" + slug} className="back-link"><ArrowLeft size={16} /> Retour à l'événement</Link>
-        <span className="brand"><span className="brand-mark"><Ticket size={18} /></span>BILLETS.</span>
+        <span className="brand"><span className="brand-mark"><Ticket size={18} /></span>ORIA TICKET</span>
       </header>
       <section className="portal-content">
         <div className="portal-heading poster-controls">
