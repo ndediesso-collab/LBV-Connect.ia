@@ -80,6 +80,18 @@ class TicketingServiceTests(unittest.TestCase):
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]["slug"], "after-school-party-a1b2c3d4")
 
+    def test_public_past_catalogue_calls_archive_rpc(self):
+        self.client.responses["oria_commerce_ticketing_marketplace_past_events_list_v1"] = [
+            {"id": EVENT_ID, "slug": "old-event-a1b2c3d4", "title": "Past marketplace event"},
+        ]
+        result = self.service.list_past_public_events(100)
+        self.assertEqual(
+            self.client.calls[-1],
+            ("oria_commerce_ticketing_marketplace_past_events_list_v1", {"p_limit": 100}),
+        )
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["slug"], "old-event-a1b2c3d4")
+
     def test_public_event_detail_calls_marketplace_scoped_rpc(self):
         self.client.responses["oria_commerce_ticketing_marketplace_public_event_get_v1"] = {
             "id": EVENT_ID, "slug": "after-school-party-a1b2c3d4",
@@ -589,6 +601,13 @@ class FakeTicketingService:
             "checkin_rate": 41.67,
         }
 
+    def list_past_public_events(self, limit=48):
+        self.calls.append(("list_past_public_events", limit))
+        return [{
+            "id": EVENT_ID, "slug": "old-event-a1b2c3d4",
+            "title": "Past event", "venue": "Libreville",
+        }]
+
     def get_public_event(self, slug):
         self.calls.append(("get_public_event", slug))
         return {"slug": slug, "title": "After School Party", "ticket_types": []}
@@ -838,6 +857,12 @@ class TicketingRouteTests(unittest.TestCase):
         self.assertEqual(archived.status_code, 200)
         self.assertEqual(archived.json()["success"], True)
         self.assertEqual(self.service.calls[-1][0], "archive_event")
+
+    def test_public_past_events_route_returns_archive_catalogue(self):
+        response = self.http.get("/public/commerce/events/past?limit=24")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["events"][0]["slug"], "old-event-a1b2c3d4")
+        self.assertEqual(self.service.calls[-1], ("list_past_public_events", 24))
 
     def test_public_event_and_order_checkout_do_not_require_oria_session(self):
         event = self.http.get("/public/commerce/events/after-school-party-a1b2c3d4")
