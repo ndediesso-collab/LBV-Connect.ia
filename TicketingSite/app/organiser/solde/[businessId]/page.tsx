@@ -252,7 +252,7 @@ export default function OrganizerWalletPage() {
   return (
     <main className="portal-shell">
       <header className="portal-header">
-        <Link href="/" className="brand"><span className="brand-mark"><Wallet size={19} /></span><span>BILLETS<span className="brand-dot">.</span></span></Link>
+        <Link href="/" className="brand"><span className="brand-mark"><Wallet size={19} /></span><span>ORIA<span className="brand-dot"> TICKET</span></span></Link>
         <div className="portal-user">
           <span>{email}</span>
           <button type="button" className="icon-button" onClick={signOut} aria-label="Se déconnecter">↗</button>
