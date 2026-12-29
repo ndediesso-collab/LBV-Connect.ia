@@ -290,10 +290,14 @@ export default function OrganizerWalletPage() {
 
             <div className="portal-stats wallet-stats">
               <div><span>Ventes brutes</span><strong>{money(wallet.gross_sales_total, wallet.currency)}</strong></div>
-              <div><span>Commission plateforme</span><strong>{money(wallet.platform_commission_total, wallet.currency)}</strong></div>
+              <div><span>Commission ORIA TICKET · 250 FCFA/billet</span><strong>{money(wallet.platform_commission_total, wallet.currency)}</strong></div>
               <div><span>Revenus nets organisateur</span><strong>{money(wallet.organizer_earnings_total, wallet.currency)}</strong></div>
               <div><span>Frais prestataire</span><strong>{money(wallet.provider_fee_total, wallet.currency)}</strong></div>
             </div>
+
+            <p className="wallet-fee-policy">
+              ORIA TICKET retient 250 FCFA sur chaque billet payant confirmé. Cette commission est prélevée sur le prix de vente avant le calcul de votre revenu net, et non ajoutée comme frais de retrait. Les frais d'encaissement MarzPay sont présentés séparément à l'acheteur ; les frais de retrait MarzPay sont à votre charge et sont déduits de votre portefeuille après affichage du devis.
+            </p>
 
             <div className="wallet-layout">
               <section className="portal-panel">

@@ -440,9 +440,17 @@ export default function EventCheckoutPage() {
               {visibleCheckoutQuote && (
                 <div className="order-summary">
                   <div><span>Prix des billets</span><strong>{formatMoney(visibleCheckoutQuote.ticket_amount, visibleCheckoutQuote.currency)}</strong></div>
-                  <div><span>Frais d'encaissement</span><strong>{formatMoney(visibleCheckoutQuote.customer_fee_amount, visibleCheckoutQuote.currency)}</strong></div>
+                  <div><span>{visibleCheckoutQuote.provider === "marzpay" ? "Frais MarzPay · à votre charge" : "Frais d'encaissement"}</span><strong>{formatMoney(visibleCheckoutQuote.customer_fee_amount, visibleCheckoutQuote.currency)}</strong></div>
                 </div>
               )}
+              {visibleCheckoutQuote?.provider === "marzpay" && (
+                <p className="fee-disclosure">
+                  Ces frais d'encaissement sont facturés par MarzPay et restent à votre charge. Le montant exact est calculé selon le tarif applicable à la transaction et vous est présenté avant confirmation.
+                </p>
+              )}
+              <p className="fee-disclosure">
+                La commission ORIA TICKET de 250 FCFA par billet payé est prélevée sur la recette de l'organisateur : elle n'est pas ajoutée au montant demandé à l'acheteur.
+              </p>
               <div className="total-row">
                 <span>{visibleCheckoutQuote ? "Total à payer" : "Sous-total billets"}</span>
                 <strong>{formatMoney(visibleCheckoutQuote?.checkout_amount ?? total, visibleCheckoutQuote?.currency || event.currency)}</strong>

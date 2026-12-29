@@ -44,7 +44,7 @@ from app.route.oria_code import router as oria_code_router
 from app.route.oria_code_agent import router as oria_code_agent_router
 from app.route.oria_code_wallet_payments import router as oria_code_wallet_payments_router
 from app.route.oria_code_snapshots import router as oria_code_snapshots_router
-
+
 from app.route.oria_code_workspace import router as oria_code_workspace_router
 from app.route.oria_code_runtime import router as oria_code_runtime_router
 from app.route.oria_code_runtime_events import router as oria_code_runtime_events_router
@@ -115,17 +115,28 @@ ORIA_PRODUCTION_ORIGINS = [
     "https://www.myoriaai.com",
 ]
 
-# Additional exact origins for the independent ticketing frontend.
-TICKETING_SITE_ORIGINS = [
-    origin.strip().rstrip("/")
-    for origin in os.getenv("TICKETING_SITE_ORIGINS", "").split(",")
-    if origin.strip()
+# Official ORIA TICKET production origin plus optional custom ticketing domains.
+TICKETING_SITE_DEFAULT_ORIGINS = [
+    "https://oria-ticket.vercel.app",
 ]
+TICKETING_SITE_ORIGINS = list(dict.fromkeys([
+    *TICKETING_SITE_DEFAULT_ORIGINS,
+    *[
+        origin.strip().rstrip("/")
+        for origin in os.getenv("TICKETING_SITE_ORIGINS", "").split(",")
+        if origin.strip()
+    ],
+]))
 
 
 # Previews Vercel du projet
 VERCEL_ORIGIN_REGEX = (
     r"^https://lbv-connect-[a-z0-9-]+"
+    r"-ndediesso-collabs-projects\.vercel\.app$"
+)
+
+ORIA_TICKET_PREVIEW_ORIGIN_REGEX = (
+    r"^https://oria-ticket-[a-z0-9-]+"
     r"-ndediesso-collabs-projects\.vercel\.app$"
 )
 
@@ -153,6 +164,7 @@ app.add_middleware(
     # Previews Vercel et développement local
     allow_origin_regex=(
         f"(?:{VERCEL_ORIGIN_REGEX[1:-1]})"
+        f"|(?:{ORIA_TICKET_PREVIEW_ORIGIN_REGEX[1:-1]})"
         f"|(?:{LOCALHOST_ORIGIN_REGEX[1:-1]})"
     ),
 
@@ -216,7 +228,7 @@ app.include_router(oria_plugins_router)
 app.include_router(oria_code_router)
 app.include_router(oria_code_agent_router)
 app.include_router(oria_code_wallet_payments_router)
-app.include_router(oria_code_snapshots_router)
+app.include_router(oria_code_snapshots_router)
 app.include_router(oria_code_workspace_router)
 app.include_router(oria_code_runtime_router)
 app.include_router(oria_code_runtime_events_router)
