@@ -368,7 +368,7 @@ export default function EventCheckoutPage() {
   return (
     <main className="checkout-shell">
       <header className="checkout-header">
-        <Link href="/" className="brand"><span className="brand-mark"><Ticket size={19} /></span><span>BILLETS<span className="brand-dot">.</span></span></Link>
+        <Link href="/" className="brand"><span className="brand-mark"><Ticket size={19} /></span><span>ORIA<span className="brand-dot"> TICKET</span></span></Link>
         <Link href="/" className="back-link"><ArrowLeft size={16} /> Tous les événements</Link>
       </header>
 
@@ -504,7 +504,7 @@ export default function EventCheckoutPage() {
         </section>
       </div>
 
-      <footer className="checkout-footer"><span>BILLETS. · GABON</span><span>Paiement sécurisé par les canaux indiqués par l'organisateur.</span></footer>
+      <footer className="checkout-footer"><span>ORIA TICKET · GABON</span><span>Paiement sécurisé par les canaux indiqués par l'organisateur.</span></footer>
     </main>
   );
 }
