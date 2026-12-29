@@ -15,6 +15,8 @@ declare
     v_order_id uuid;
     v_legacy_event jsonb;
     v_legacy_type jsonb;
+    v_past_event jsonb;
+    v_past_events jsonb;
     v_token uuid;
     v_view_1 jsonb;
     v_view_2 jsonb;
@@ -143,6 +145,25 @@ begin
     end if;
     if v_view_1->>'tracked' <> 'false' then
         raise exception 'Classic Oria event must not be counted in marketplace analytics';
+    end if;
+
+    -- Previously published Oria Commerce ticketing events move to the public archive
+    -- once their end time has passed, even when they were not created as marketplace events.
+    select public.oria_commerce_event_create_v1(
+        v_owner,v_business_id,'c22-past-legacy-smoke','C22 Past Legacy Event',
+        'Ancien événement affiché dans les archives','Libreville',
+        now()-interval '8 days',now()-interval '7 days 20 hours',
+        now()-interval '9 days',now()-interval '8 days',
+        '+24107000881','+24106000881','Historique'
+    ) into v_past_event;
+    select public.oria_commerce_event_set_status_v1(
+        v_owner,(v_past_event->>'id')::uuid,'published'
+    ) into v_past_event;
+    select public.oria_commerce_ticketing_marketplace_past_events_list_v1(12)
+      into v_past_events;
+    if jsonb_array_length(v_past_events) <> 1
+       or v_past_events->0->>'id' <> v_past_event->>'id' then
+        raise exception 'Previously published Oria event must appear in the public archive after its end time';
     end if;
 
     select count(*) into v_marketplace_analytics_count
