@@ -39,14 +39,21 @@ export async function publicApi<T>(path: string, init: RequestInit = {}): Promis
   const headers = new Headers(init.headers);
   headers.set("Content-Type", "application/json");
 
-  const response = await fetch(API_URL + path, {
-    ...init,
-    headers,
-    cache: "no-store"
-  });
+  let response: Response;
+  try {
+    response = await fetch(API_URL + path, {
+      ...init,
+      headers,
+      cache: "no-store"
+    });
+  } catch (error) {
+    console.error("[ORIA TICKET] Échec réseau vers le backend public.", { path, error });
+    throw new Error("Le backend Oria Commerce est injoignable depuis le serveur ORIA TICKET.");
+  }
 
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
+    console.error("[ORIA TICKET] Réponse API en erreur.", { path, status: response.status, payload });
     const detail = typeof payload.detail === "string"
       ? payload.detail
       : "Une erreur est survenue. Réessaie dans un instant.";

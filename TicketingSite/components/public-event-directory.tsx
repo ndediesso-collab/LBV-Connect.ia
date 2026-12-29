@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { ArrowUpRight, CalendarDays, MapPin, Search, Ticket } from "lucide-react";
+import { ArrowUpRight, CalendarDays, MapPin, RefreshCw, Search, Ticket } from "lucide-react";
 import type { EventSummary } from "@/lib/api";
 import { formatDate } from "@/lib/api";
 
@@ -70,7 +70,14 @@ export default function PublicEventDirectory({ events, mode, unavailable = false
         <div className="directory-empty">
           <span className="empty-icon"><CalendarDays size={24} /></span>
           <h2>Le catalogue est momentanément indisponible.</h2>
-          <p>La connexion au service de billetterie n'a pas abouti. Réessayez dans quelques instants.</p>
+          <p>Le service de billetterie ne répond pas correctement pour le moment. Vous pouvez réessayer dans quelques instants.</p>
+          <button
+            type="button"
+            className="button button-light directory-reset"
+            onClick={() => window.location.reload()}
+          >
+            <RefreshCw size={15} /> Réessayer
+          </button>
         </div>
       ) : visibleEvents.length > 0 ? (
         <div className="directory-grid">

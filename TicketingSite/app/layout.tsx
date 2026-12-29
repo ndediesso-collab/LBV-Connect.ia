@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
+import BackToTop from "@/components/back-to-top";
 
 export const metadata: Metadata = {
   title: {
@@ -9,13 +10,16 @@ export const metadata: Metadata = {
   },
   description: "Découvrez les événements et réservez vos billets en ligne au Gabon.",
   applicationName: "ORIA TICKET",
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || "https://oria-ticket.example.com")
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || "https://oria-ticket.vercel.app")
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="fr">
-      <body>{children}</body>
+      <body>
+        {children}
+        <BackToTop />
+      </body>
     </html>
   );
 }

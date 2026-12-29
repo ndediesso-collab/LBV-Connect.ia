@@ -20,9 +20,15 @@ export async function organiserApi<T>(path: string, init: RequestInit = {}): Pro
       headers,
       cache: "no-store"
     });
-  } catch {
+  } catch (error) {
+    console.error("[ORIA TICKET] Échec réseau de l'espace organisateur.", {
+      endpoint: path,
+      apiUrl: API_URL,
+      origin: typeof window !== "undefined" ? window.location.origin : "server",
+      error
+    });
     throw new Error(
-      "Le service ORIA TICKET est injoignable. Vérifiez la disponibilité du backend et l'autorisation CORS de https://oria-ticket.vercel.app."
+      "Le backend Oria Commerce n'a pas répondu. Le service Render doit être disponible et autoriser https://oria-ticket.vercel.app dans CORS."
     );
   }
   const payload = await response.json().catch(() => ({}));
