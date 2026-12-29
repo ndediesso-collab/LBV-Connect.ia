@@ -21,14 +21,13 @@ Le site démarre sur `http://localhost:3000`.
 
 Les clés privées de service et les secrets de paiement ne doivent jamais être placés dans les variables `NEXT_PUBLIC_*` ni dans le navigateur.
 
-## Séparation des données Supabase
+## Supabase et réutilisation d'Oria Commerce
 
-Le site ORIA TICKET restera connecté au projet Supabase `LBV-Connect.ia`, mais ses données métier devront être stockées dans un schéma PostgreSQL dédié `oria_ticket`. Le schéma sera réservé aux accès serveur du backend FastAPI et ne sera pas exposé directement au Data API du navigateur. Supabase Auth (`auth.users`) restera partagé pour les comptes organisateurs. Les tables et parcours historiques d'ORIA dans `public` ne devront pas être déplacés, renommés ou modifiés.
+ORIA TICKET utilise le **même projet Supabase LBV-Connect.ia**, les mêmes comptes Supabase Auth et le moteur de billetterie **Oria Commerce déjà en place**. Les tables métier existantes restent la source de vérité : événements, catégories de billets, commandes, billets, réservations et opérations associées continuent d'utiliser les tables et fonctions `public.oria_commerce_*` existantes.
 
-**État actuel :** cette séparation est une étape à réaliser avant la mise en production. Les migrations C21 à C24 présentes dans cette branche utilisent encore des objets `public.oria_commerce_ticketing_*` et s'appuient sur les tables métier `public.oria_commerce_*`. Elles doivent être adaptées à `oria_ticket` et les appels backend doivent être migrés et testés avant toute application en production. Ne pas appliquer ces migrations en production dans leur état actuel.
+Il ne faut **ni déplacer, ni renommer, ni dupliquer** ces tables dans un nouveau schéma `oria_ticket`. Le site indépendant est une nouvelle interface Next.js qui appelle les routes FastAPI Oria Commerce. Les écrans participants et organisateurs n'ont pas besoin de connaître l'interface historique d'Oria.
 
-Dans Supabase Auth, ajouter le domaine de billetterie et `http://localhost:3000/**` à la liste des URL de redirection autorisées. Vérifier également que l'inscription par e-mail est autorisée pour les futurs organisateurs.
-
+Les migrations complémentaires de cette branche (portefeuille/commissions et statistiques marketplace) ne doivent ajouter que les éléments réellement absents et nécessaires à ces fonctions spécifiques. Elles ne doivent jamais recréer les tables événements, commandes ou billets déjà gérées par Oria Commerce. Les parcours Oria classiques doivent continuer à fonctionner sans changement de comportement.
 ## Déploiement Vercel
 
 Créer un projet Vercel distinct lié au même dépôt et choisir `TicketingSite` comme **Root Directory**. Le backend reste déployé séparément sur son service actuel.
