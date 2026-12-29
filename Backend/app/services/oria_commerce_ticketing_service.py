@@ -262,7 +262,7 @@ class OriaCommerceTicketingService:
 
     def list_public_events(self, limit: int = 12) -> list[dict[str, Any]]:
         """Return only upcoming events explicitly registered in the standalone marketplace."""
-        safe_limit = max(1, min(int(limit), 48))
+        safe_limit = max(1, min(int(limit), 100))
         rows = self._list("oria_commerce_ticketing_marketplace_public_events_list_v1", {
             "p_limit": safe_limit,
         })
