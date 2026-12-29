@@ -320,7 +320,7 @@ export default function OrganiserEventManagePage() {
   return (
     <main className="portal-shell">
       <header className="portal-header">
-        <Link href="/organiser" className="brand"><span className="brand-mark"><Ticket size={19} /></span><span>BILLETS<span className="brand-dot">.</span></span></Link>
+        <Link href="/organiser" className="brand"><span className="brand-mark"><Ticket size={19} /></span><span>ORIA<span className="brand-dot"> TICKET</span></span></Link>
         <Link href="/organiser" className="back-link"><ArrowLeft size={15} /> Mes événements</Link>
       </header>
       <div className="portal-content">
