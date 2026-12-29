@@ -315,9 +315,8 @@ begin
             e.id,e.slug,e.title,e.description,e.venue,e.starts_at,e.ends_at,
             e.timezone,e.currency,e.banner_storage_path
           from public.oria_commerce_events e
-          join public.oria_commerce_ticketing_marketplace_events m
-            on m.event_id=e.id and m.business_id=e.business_id
          where e.status in ('published','completed')
+           and e.archived_at is null
            and (
              e.status='completed'
              or coalesce(e.ends_at,e.starts_at) < now()
