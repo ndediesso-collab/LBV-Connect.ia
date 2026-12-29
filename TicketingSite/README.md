@@ -36,23 +36,24 @@ Pour autoriser les appels navigateur vers le backend, définir côté Render la 
 
 Le nom officiel de la plateforme est **ORIA TICKET**. Le domaine définitif reste à configurer avant la mise en ligne.
 
-## Fonctionnalités déjà amorcées
+## Fonctionnalités du site indépendant
 
-- Page publique listant les événements publiés.
-- Page publique de réservation, choix de catégories, quantité et coordonnées acheteur/payeur.
-- Lien public unique par événement et générateur d'affiche promotionnelle avec QR code téléchargeable.
-- Création et connexion de comptes organisateurs via le projet Supabase partagé.
-- Création de l'organisation organisatrice et création d'événements.
-- Création de catégories de billets et publication d'un événement.
-- Liste des commandes et validation manuelle des paiements.
-- Contrôle des billets par QR code via caméra ou saisie manuelle.
-- Espace portefeuille organisateur : solde disponible, ventes brutes, commissions, revenus nets, frais prestataire et historique des mouvements.
-- Demandes de reversement Airtel Money / Moov Money avec réservation atomique du montant et annulation sécurisée tant que la demande n'est pas prise en charge.
-- Réutilisation des PDF, QR codes, réservations et règles de stock du backend existant.
+- Accueil centré directement sur l'agenda des événements à venir, et non sur une simple landing page.
+- Catalogue public trié chronologiquement par date et heure, avec recherche par nom d'événement, lieu et description.
+- Page séparée `/archives` : les événements sortent automatiquement de l'agenda à l'heure de fin (ou à l'heure de début si aucune heure de fin n'a été renseignée) et apparaissent dans les archives, du plus récent au plus ancien.
+- Les événements créés depuis l'espace organisateur sont enregistrés par la RPC marketplace existante d'Oria Commerce ; après publication, ils apparaissent automatiquement dans l'agenda public.
+- Les liens directs vers des événements terminés ne permettent plus de créer une commande ni d'obtenir un devis de paiement.
+- Espace organisateur conservant les parcours Oria Commerce : inscription et connexion Supabase, organisations, création/édition/publication d'événements, catégories de billets, commandes, validation manuelle de paiement, remboursements et livraison des billets.
+- Contrôle d'accès par QR code, générateur d'affiches et de QR promotionnels, statistiques par événement, portefeuille organisateur et demandes de reversement.
+- Administration financière protégée côté backend.
+- Les événements, catégories, commandes, billets, réservations, comptes et données financières restent dans les tables et RPC Oria Commerce existantes. Aucun moteur de billetterie parallèle n'est créé.
+
+Les événements terminés restent consultables dans les archives publiques. Les commandes, remboursements, billets et journaux financiers ne sont jamais supprimés par l'archivage. Une durée de retrait ultérieur des pages d'archives devra être définie avant d'ajouter une purge automatique.
 
 ## API utilisée
 
-- `GET /public/commerce/events?limit=24` : catalogue public (nouvelle route ajoutée dans cette branche).
+- `GET /public/commerce/events?limit=100` : agenda public des événements à venir, triés par date/heure.
+- `GET /public/commerce/events/past?limit=100` : archives publiques des événements terminés, triés du plus récent au plus ancien.
 - `GET /public/commerce/events/{slug}` : détail public et catégories disponibles.
 - `POST /public/commerce/events/{slug}/orders` : réservation publique.
 - `POST /public/commerce/orders/payment-submission` : déclaration de paiement manuel.
