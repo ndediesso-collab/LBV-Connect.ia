@@ -115,6 +115,13 @@ ORIA_PRODUCTION_ORIGINS = [
     "https://www.myoriaai.com",
 ]
 
+# Additional exact origins for the independent ticketing frontend.
+TICKETING_SITE_ORIGINS = [
+    origin.strip().rstrip("/")
+    for origin in os.getenv("TICKETING_SITE_ORIGINS", "").split(",")
+    if origin.strip()
+]
+
 
 # Previews Vercel du projet
 VERCEL_ORIGIN_REGEX = (
@@ -140,6 +147,7 @@ app.add_middleware(
     allow_origins=[
         VERCEL_PRODUCTION_ORIGIN,
         *ORIA_PRODUCTION_ORIGINS,
+        *TICKETING_SITE_ORIGINS,
     ],
 
     # Previews Vercel et développement local

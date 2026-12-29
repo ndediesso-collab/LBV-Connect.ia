@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from datetime import datetime
+import json
 import logging
+import os
 from io import BytesIO
 from typing import Literal
 from uuid import UUID
@@ -48,6 +50,19 @@ def authenticated_user(
         return verify_supabase_access_token(supabase, authorization)
     except CommerceAuthenticationError as exc:
         raise HTTPException(status_code=401, detail="Authentification Supabase requise ou invalide.") from exc
+
+def platform_admin_user(
+    user_id: str = Depends(authenticated_user),
+) -> str:
+    """Fail-closed platform admin gate backed by a server-only user ID allowlist."""
+    allowed = {
+        value.strip()
+        for value in os.getenv("TICKETING_PLATFORM_ADMIN_USER_IDS", "").split(",")
+        if value.strip()
+    }
+    if not allowed or user_id not in allowed:
+        raise HTTPException(status_code=403, detail="Accès réservé à l'administration de la billetterie.")
+    return user_id
 
 
 def _run(call, *args, **kwargs):
@@ -95,6 +110,7 @@ class EventBody(BaseModel):
     airtel_money_number: str | None = Field(default=None, max_length=24)
     moov_money_number: str | None = Field(default=None, max_length=24)
     payment_instructions: str | None = Field(default=None, max_length=2000)
+    marketplace_mode: bool = False
 
     @field_validator("starts_at", "ends_at", "sales_open_at", "sales_close_at")
     @classmethod
@@ -150,6 +166,28 @@ class RefundOrderBody(BaseModel):
     reason: str = Field(min_length=1, max_length=1000)
 
 
+class PayoutRequestBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    amount: int = Field(gt=0, le=100000000000)
+    payout_operator: Literal["airtel_money", "moov_money"]
+    payout_phone: str = Field(min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
+    expected_provider_fee_amount: int | None = Field(default=None, ge=0)
+    expected_total_debit_amount: int | None = Field(default=None, gt=0)
+
+class PayoutQuoteBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    amount: int = Field(gt=0, le=100000000000)
+    payout_operator: Literal["airtel_money", "moov_money"]
+    payout_phone: str = Field(min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
+
+
+class PayoutAdminUpdateBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: Literal["processing", "ambiguous", "completed", "failed"]
+    provider_reference: str | None = Field(default=None, max_length=160)
+    admin_note: str | None = Field(default=None, max_length=1000)
+
+
 class CheckinBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     qr_token: UUID
@@ -165,6 +203,21 @@ class PublicOrderBody(BaseModel):
     payer_name: str = Field(min_length=2, max_length=160)
     payer_phone: str = Field(min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
     payment_method: Literal["airtel_money", "moov_money"]
+    expected_checkout_amount: int | None = Field(default=None, gt=0)
+    expected_checkout_fee_amount: int | None = Field(default=None, ge=0)
+
+
+class PublicCheckoutQuoteBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ticket_type_id: UUID
+    quantity: int = Field(ge=1, le=8)
+    payer_phone: str = Field(min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
+    payment_method: Literal["airtel_money", "moov_money"]
+
+
+class PublicViewTrackBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    visitor_token: str = Field(min_length=32, max_length=256)
 
 
 class PublicPaymentSubmissionBody(BaseModel):
@@ -185,6 +238,80 @@ def list_events(business_id: UUID, user_id: str = Depends(authenticated_user)):
     return {"events": _run(ticketing_service.list_events, user_id, str(business_id))}
 
 
+@router.get("/businesses/{business_id}/wallet")
+def get_ticketing_wallet(
+    business_id: UUID,
+    user_id: str = Depends(authenticated_user),
+):
+    return {"wallet": _run(ticketing_service.get_ticketing_wallet, user_id, str(business_id))}
+
+
+@router.get("/marketplace/admin/finance")
+def get_ticketing_marketplace_admin_finance(
+    _admin_user_id: str = Depends(platform_admin_user),
+):
+    return {"overview": _run(ticketing_service.get_ticketing_admin_overview)}
+
+
+@router.post("/marketplace/admin/payout-requests/{payout_request_id}/status")
+def update_ticketing_marketplace_admin_payout(
+    payout_request_id: UUID,
+    body: PayoutAdminUpdateBody,
+    _admin_user_id: str = Depends(platform_admin_user),
+):
+    request = _run(
+        ticketing_service.update_ticketing_payout_admin,
+        str(payout_request_id),
+        body.status,
+        body.provider_reference,
+        body.admin_note,
+    )
+    return {"payout_request": request}
+
+
+@router.post("/businesses/{business_id}/payout-requests/quote")
+def quote_ticketing_payout_request(
+    business_id: UUID,
+    body: PayoutQuoteBody,
+    user_id: str = Depends(authenticated_user),
+):
+    # Apply the same business-owner authorization as the wallet page before
+    # exposing or requesting a provider quote for this organizer.
+    _run(ticketing_service.get_ticketing_wallet, user_id, str(business_id))
+    return {"quote": _run(
+        ticketing_service.quote_ticketing_payout,
+        body.amount,
+        body.payout_operator,
+        body.payout_phone,
+    )}
+
+
+@router.post("/businesses/{business_id}/payout-requests", status_code=201)
+def create_ticketing_payout_request(
+    business_id: UUID,
+    body: PayoutRequestBody,
+    user_id: str = Depends(authenticated_user),
+):
+    request = _run(
+        ticketing_service.create_ticketing_payout_request,
+        user_id, str(business_id), body.amount, body.payout_operator, body.payout_phone,
+        body.expected_provider_fee_amount, body.expected_total_debit_amount,
+    )
+    return {"payout_request": request}
+
+
+@router.post("/payout-requests/{payout_request_id}/cancel")
+def cancel_ticketing_payout_request(
+    payout_request_id: UUID,
+    user_id: str = Depends(authenticated_user),
+):
+    request = _run(
+        ticketing_service.cancel_ticketing_payout_request,
+        user_id, str(payout_request_id),
+    )
+    return {"payout_request": request}
+
+
 @router.post("/businesses/{business_id}/events", status_code=201)
 def create_event(
     business_id: UUID,
@@ -198,6 +325,14 @@ def create_event(
 @router.get("/events/{event_id}")
 def get_event(event_id: UUID, user_id: str = Depends(authenticated_user)):
     return {"event": _run(ticketing_service.get_event, user_id, str(event_id))}
+
+
+@router.get("/events/{event_id}/analytics")
+def get_ticketing_event_analytics(
+    event_id: UUID,
+    user_id: str = Depends(authenticated_user),
+):
+    return {"analytics": _run(ticketing_service.get_event_analytics, user_id, str(event_id))}
 
 @router.put("/events/{event_id}/banner")
 async def upload_event_ticket_banner(
@@ -461,9 +596,61 @@ def checkin_ticket(
     return _run(ticketing_service.checkin, user_id, str(event_id), str(body.qr_token))
 
 
+
+
+@public_router.post("/webhooks/marzpay")
+async def receive_marzpay_webhook(
+    request: Request,
+    x_marzpay_timestamp: str | None = Header(default=None, alias="X-MarzPay-Timestamp"),
+    x_marzpay_signature: str | None = Header(default=None, alias="X-MarzPay-Signature"),
+):
+    raw_body = await request.body()
+    if not ticketing_service.verify_marzpay_webhook(
+        raw_body, x_marzpay_timestamp, x_marzpay_signature,
+    ):
+        raise HTTPException(status_code=401, detail="Signature webhook MarzPay invalide.")
+
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="Corps webhook MarzPay invalide.") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Payload webhook MarzPay invalide.")
+
+    result = _run(ticketing_service.handle_marzpay_webhook, payload)
+    if result.get("status") == "completed" and not result.get("duplicate") and result.get("order_id"):
+        try:
+            email_delivery = _run(
+                ticket_delivery_service.send_paid_order_email,
+                str(result["owner_user_id"]),
+                str(result["event_id"]),
+                str(result["order_id"]),
+            )
+            result["email_delivery"] = email_delivery
+        except Exception:
+            # A mail failure must not cause MarzPay to retry and replay payment fulfillment.
+            logger.exception("MarzPay webhook ticket email delivery failed (order_id=%s)", result.get("order_id"))
+    return {"received": True, "result": result}
+
+
+@public_router.get("/events")
+def list_public_events(limit: int = 12):
+    return {"events": _run(ticketing_service.list_public_events, limit)}
+
+
 @public_router.get("/events/{slug}")
 def get_public_event(slug: str):
     return {"event": _run(ticketing_service.get_public_event, slug)}
+
+
+@public_router.post("/events/{slug}/track-view")
+def track_public_event_view(slug: str, body: PublicViewTrackBody):
+    return _run(ticketing_service.track_public_event_view, slug, body.visitor_token)
+
+
+@public_router.post("/events/{slug}/checkout-quote")
+def quote_public_checkout(slug: str, body: PublicCheckoutQuoteBody):
+    return _run(ticketing_service.quote_public_checkout, slug, body.model_dump())
 
 
 @public_router.post("/events/{slug}/orders", status_code=201)

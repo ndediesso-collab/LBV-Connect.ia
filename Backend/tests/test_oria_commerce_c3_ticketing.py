@@ -68,6 +68,133 @@ class TicketingServiceTests(unittest.TestCase):
         self.client = FakeSupabaseClient()
         self.service = OriaCommerceTicketingService(self.client)
 
+    def test_public_catalogue_calls_marketplace_only_rpc(self):
+        self.client.responses["oria_commerce_ticketing_marketplace_public_events_list_v1"] = [
+            {"id": EVENT_ID, "slug": "after-school-party-a1b2c3d4", "title": "Marketplace event"},
+        ]
+        result = self.service.list_public_events(100)
+        self.assertEqual(
+            self.client.calls[-1],
+            ("oria_commerce_ticketing_marketplace_public_events_list_v1", {"p_limit": 48}),
+        )
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["slug"], "after-school-party-a1b2c3d4")
+
+    def test_public_event_detail_calls_marketplace_scoped_rpc(self):
+        self.client.responses["oria_commerce_ticketing_marketplace_public_event_get_v1"] = {
+            "id": EVENT_ID, "slug": "after-school-party-a1b2c3d4",
+            "title": "Marketplace event", "ticket_types": [],
+        }
+        result = self.service.get_public_event("after-school-party-a1b2c3d4")
+        self.assertEqual(
+            self.client.calls[0],
+            ("oria_commerce_ticketing_marketplace_public_event_get_v1", {"p_slug": "after-school-party-a1b2c3d4"}),
+        )
+        self.assertEqual(result["title"], "Marketplace event")
+
+    def test_public_view_tracking_hashes_visitor_token_before_database_write(self):
+        visitor_token = "visitor-token-for-a-single-browser-session"
+        self.client.responses["oria_commerce_ticketing_public_track_view_v1"] = {"tracked": True}
+        result = self.service.track_public_event_view("after-school-party-a1b2c3d4", visitor_token)
+        name, params = self.client.calls[-1]
+        self.assertEqual(name, "oria_commerce_ticketing_public_track_view_v1")
+        self.assertEqual(params["p_slug"], "after-school-party-a1b2c3d4")
+        self.assertEqual(params["p_visitor_token_sha256"], hashlib.sha256(visitor_token.encode()).hexdigest())
+        self.assertNotEqual(params["p_visitor_token_sha256"], visitor_token)
+        self.assertTrue(result["tracked"])
+
+        with self.assertRaises(CommerceError):
+            self.service.track_public_event_view("../invalid", visitor_token)
+        with self.assertRaises(CommerceError):
+            self.service.track_public_event_view("after-school-party-a1b2c3d4", "short")
+
+    def test_event_analytics_uses_owner_scoped_rpc(self):
+        self.client.responses["oria_commerce_ticketing_event_analytics_get_v1"] = {
+            "event_id": EVENT_ID, "views": 50, "paid_tickets": 12,
+        }
+        result = self.service.get_event_analytics(USER_ID, EVENT_ID)
+        self.assertEqual(
+            self.client.calls[-1],
+            ("oria_commerce_ticketing_event_analytics_get_v1", {
+                "p_user_id": USER_ID, "p_event_id": EVENT_ID,
+            }),
+        )
+        self.assertEqual(result["views"], 50)
+
+    def test_ticketing_admin_overview_calls_backend_only_rpc(self):
+        self.client.responses["oria_commerce_ticketing_admin_overview_v1"] = {
+            "gross_sales_total": 7000, "platform_commission_total": 500,
+        }
+        result = self.service.get_ticketing_admin_overview()
+        self.assertEqual(self.client.calls[-1], ("oria_commerce_ticketing_admin_overview_v1", {}))
+        self.assertEqual(result["gross_sales_total"], 7000)
+
+    def test_admin_payout_update_validates_completion_reference_and_ambiguous_note(self):
+        self.client.responses["oria_commerce_ticketing_payout_admin_update_v1"] = {
+            "id": ORDER_ID, "status": "completed",
+        }
+        result = self.service.update_ticketing_payout_admin(
+            ORDER_ID, "completed", "PAYOUT-REF-123",
+        )
+        name, params = self.client.calls[-1]
+        self.assertEqual(name, "oria_commerce_ticketing_payout_admin_update_v1")
+        self.assertEqual(params["p_status"], "completed")
+        self.assertEqual(params["p_provider_reference"], "PAYOUT-REF-123")
+        self.assertIsNone(params["p_admin_note"])
+        self.assertEqual(result["status"], "completed")
+
+        for status in ("ambiguous", "failed"):
+            with self.assertRaises(CommerceError):
+                self.service.update_ticketing_payout_admin(ORDER_ID, status)
+        with self.assertRaises(CommerceError):
+            self.service.update_ticketing_payout_admin(ORDER_ID, "completed")
+        with self.assertRaises(CommerceError):
+            self.service.update_ticketing_payout_admin(ORDER_ID, "unknown")
+
+    def test_ticketing_wallet_uses_owner_scoped_rpc(self):
+        self.client.responses["oria_commerce_ticketing_wallet_get_v1"] = {
+            "business_id": BUSINESS_ID, "available_balance": 2750,
+        }
+        result = self.service.get_ticketing_wallet(USER_ID, BUSINESS_ID)
+        name, params = self.client.calls[-1]
+        self.assertEqual(name, "oria_commerce_ticketing_wallet_get_v1")
+        self.assertEqual(params, {"p_user_id": USER_ID, "p_business_id": BUSINESS_ID})
+        self.assertEqual(result["available_balance"], 2750)
+
+    def test_payout_request_validates_mobile_number_and_uses_atomic_rpc(self):
+        self.client.responses["oria_commerce_ticketing_payout_request_create_v1"] = {
+            "request": {"id": ORDER_ID, "status": "pending_review"},
+            "available_balance": 1750,
+        }
+        result = self.service.create_ticketing_payout_request(
+            USER_ID, BUSINESS_ID, 1000, "airtel_money", "+24106000000",
+        )
+        name, params = self.client.calls[-1]
+        self.assertEqual(name, "oria_commerce_ticketing_payout_request_create_v1")
+        self.assertEqual(params["p_amount"], 1000)
+        self.assertEqual(params["p_payout_operator"], "airtel_money")
+        self.assertEqual(params["p_payout_phone"], "+24106000000")
+        self.assertEqual(result["available_balance"], 1750)
+
+        with self.assertRaises(CommerceError):
+            self.service.create_ticketing_payout_request(
+                USER_ID, BUSINESS_ID, 1000, "airtel_money", "060000000",
+            )
+        with self.assertRaises(CommerceError):
+            self.service.create_ticketing_payout_request(
+                USER_ID, BUSINESS_ID, 0, "airtel_money", "+24106000000",
+            )
+
+    def test_payout_cancellation_uses_request_scoped_rpc(self):
+        self.client.responses["oria_commerce_ticketing_payout_cancel_v1"] = {
+            "id": ORDER_ID, "status": "cancelled",
+        }
+        result = self.service.cancel_ticketing_payout_request(USER_ID, ORDER_ID)
+        name, params = self.client.calls[-1]
+        self.assertEqual(name, "oria_commerce_ticketing_payout_cancel_v1")
+        self.assertEqual(params, {"p_user_id": USER_ID, "p_payout_request_id": ORDER_ID})
+        self.assertEqual(result["status"], "cancelled")
+
     def test_create_event_generates_slug_and_uses_business_scoped_rpc(self):
         self.client.responses["oria_commerce_event_create_v1"] = {
             "id": EVENT_ID, "business_id": BUSINESS_ID, "title": "After School Party",
@@ -83,6 +210,24 @@ class TicketingServiceTests(unittest.TestCase):
         self.assertEqual(params["p_business_id"], BUSINESS_ID)
         self.assertTrue(params["p_slug"].startswith("after-school-party-"))
         self.assertEqual(result["id"], EVENT_ID)
+
+    def test_standalone_marketplace_event_uses_atomic_creation_rpc(self):
+        self.client.responses["oria_commerce_ticketing_marketplace_event_create_v1"] = {
+            "id": EVENT_ID, "title": "Marketplace event", "marketplace_enabled": True,
+        }
+        result = self.service.create_event(USER_ID, BUSINESS_ID, {
+            "title": "Marketplace event",
+            "venue": "Libreville",
+            "starts_at": "2026-12-20T19:00:00+01:00",
+            "marketplace_mode": True,
+        })
+        self.assertEqual(result["id"], EVENT_ID)
+        self.assertEqual(len(self.client.calls), 1)
+        name, params = self.client.calls[0]
+        self.assertEqual(name, "oria_commerce_ticketing_marketplace_event_create_v1")
+        self.assertEqual(params["p_user_id"], USER_ID)
+        self.assertEqual(params["p_business_id"], BUSINESS_ID)
+        self.assertEqual(params["p_title"], "Marketplace event")
 
     def test_update_event_calls_business_scoped_update_rpc(self):
         self.client.responses["oria_commerce_event_update_v1"] = {"id": EVENT_ID, "title": "New date"}
@@ -124,9 +269,17 @@ class TicketingServiceTests(unittest.TestCase):
         self.assertEqual(params["p_event_id"], EVENT_ID)
 
     def test_public_order_captures_payer_identity_at_reservation_and_only_sends_token_hash(self):
+        self.client.responses["oria_commerce_ticketing_marketplace_public_event_get_v1"] = {
+            "id": EVENT_ID, "slug": "after-school-party-a1b2c3d4",
+            "airtel_money_number": "+24107000123",
+            "moov_money_number": "+24106000123",
+            "payment_instructions": "Utilisez la référence de commande.",
+        }
         self.client.responses["oria_commerce_public_order_create_v2"] = {
             "id": ORDER_ID, "reference": "EVT-ABC1234567", "payment_status": "pending_payment",
             "payer_name": "Aline Moussavou", "payer_phone": "+24106000999",
+            "payment_method": "airtel_money", "airtel_money_number": "+24107000123",
+            "payment_instructions": "Utilisez la référence de commande.",
         }
         result = self.service.create_public_order("after-school-party-a1b2c3d4", {
             "ticket_type_id": TYPE_ID,
@@ -138,7 +291,9 @@ class TicketingServiceTests(unittest.TestCase):
             "payer_phone": " +24106000999 ",
             "payment_method": "airtel_money",
         })
-        name, params = self.client.calls[0]
+        event_call = self.client.calls[0]
+        self.assertEqual(event_call, ("oria_commerce_ticketing_marketplace_public_event_get_v1", {"p_slug": "after-school-party-a1b2c3d4"}))
+        name, params = self.client.calls[1]
         self.assertEqual(name, "oria_commerce_public_order_create_v2")
         self.assertEqual(params["p_access_token_sha256"], hashlib.sha256(result["access_token"].encode()).hexdigest())
         self.assertEqual(params["p_payer_name"], "Aline Moussavou")
@@ -146,6 +301,45 @@ class TicketingServiceTests(unittest.TestCase):
         self.assertNotIn("access_token", params)
         self.assertNotIn("access_token_sha256", result["order"])
         self.assertEqual(result["order"]["id"], ORDER_ID)
+        self.assertEqual(result["payment"]["adapter"], "manual_mobile_money")
+        self.assertEqual(result["payment"]["mode"], "manual_transfer")
+        self.assertEqual(result["payment"]["recipient_number"], "+24107000123")
+        self.assertFalse(result["payment"]["automatic_confirmation"])
+        self.assertFalse(result["payment"]["issues_tickets"])
+
+    def test_missing_manual_payment_destination_fails_before_order_reservation(self):
+        self.client.responses["oria_commerce_ticketing_marketplace_public_event_get_v1"] = {
+            "id": EVENT_ID, "slug": "after-school-party-a1b2c3d4",
+            "airtel_money_number": None, "moov_money_number": None,
+        }
+        with self.assertRaises(CommerceError):
+            self.service.create_public_order("after-school-party-a1b2c3d4", {
+                "ticket_type_id": TYPE_ID,
+                "quantity": 1,
+                "buyer_name": "Jean Mba",
+                "buyer_phone": "+24106000000",
+                "payer_name": "Aline Mba",
+                "payer_phone": "+24106000999",
+                "payment_method": "airtel_money",
+            })
+        self.assertEqual(
+            [name for name, _ in self.client.calls],
+            ["oria_commerce_ticketing_marketplace_public_event_get_v1"],
+        )
+
+    @patch.dict("os.environ", {"TICKETING_PAYMENT_ADAPTER": "ebilling"})
+    def test_unconfigured_ebilling_adapter_fails_before_order_reservation(self):
+        with self.assertRaises(CommerceError):
+            self.service.create_public_order("after-school-party-a1b2c3d4", {
+                "ticket_type_id": TYPE_ID,
+                "quantity": 1,
+                "buyer_name": "Jean Mba",
+                "buyer_phone": "+24106000000",
+                "payer_name": "Aline Mba",
+                "payer_phone": "+24106000999",
+                "payment_method": "airtel_money",
+            })
+        self.assertEqual(self.client.calls, [])
 
     def test_public_payment_confirmation_uses_payer_details_saved_at_reservation(self):
         self.client.responses["oria_commerce_public_order_mark_payment_submitted_v3"] = {
@@ -382,6 +576,19 @@ class FakeTicketingService:
         self.calls.append(("archive_event", user_id, event_id))
         return {"id": event_id, "archived_at": "2026-12-07T10:00:00+01:00"}
 
+    def track_public_event_view(self, slug, visitor_token):
+        self.calls.append(("track_public_event_view", slug, visitor_token))
+        return {"tracked": True}
+
+    def get_event_analytics(self, user_id, event_id):
+        self.calls.append(("get_event_analytics", user_id, event_id))
+        return {
+            "event_id": event_id, "views": 50, "checkout_starts": 10,
+            "paid_orders": 8, "paid_tickets": 12, "checked_in_tickets": 5,
+            "checkout_conversion_rate": 20.0, "purchase_conversion_rate": 16.0,
+            "checkin_rate": 41.67,
+        }
+
     def get_public_event(self, slug):
         self.calls.append(("get_public_event", slug))
         return {"slug": slug, "title": "After School Party", "ticket_types": []}
@@ -405,6 +612,41 @@ class FakeTicketingService:
             "tickets": [{"ticket_code": "TKT-TEST", "qr_token": "00000000-0000-4000-8000-000000000001", "holder_name": "Jean Mba"}],
         }
 
+    def get_ticketing_admin_overview(self):
+        self.calls.append(("get_ticketing_admin_overview",))
+        return {
+            "gross_sales_total": 7000,
+            "platform_commission_total": 500,
+            "organizers": [],
+            "payout_requests": [],
+        }
+
+    def update_ticketing_payout_admin(self, payout_request_id, status, reference, note):
+        if status == "completed" and not str(reference or "").strip():
+            raise CommerceError(422, "A provider reference is required to complete a payout.")
+        if status in {"ambiguous", "failed"} and not str(note or "").strip():
+            raise CommerceError(422, "An explanation is required for this payout status.")
+        self.calls.append(("update_ticketing_payout_admin", payout_request_id, status, reference, note))
+        return {"id": payout_request_id, "status": status}
+
+    def get_ticketing_wallet(self, user_id, business_id):
+        self.calls.append(("get_ticketing_wallet", user_id, business_id))
+        return {"business_id": business_id, "available_balance": 2750, "currency": "XAF"}
+
+    def create_ticketing_payout_request(
+        self, user_id, business_id, amount, operator, phone,
+        expected_provider_fee_amount=None, expected_total_debit_amount=None,
+    ):
+        self.calls.append((
+            "create_ticketing_payout_request", user_id, business_id, amount, operator, phone,
+            expected_provider_fee_amount, expected_total_debit_amount,
+        ))
+        return {"request": {"id": ORDER_ID, "status": "pending_review"}, "available_balance": 1750}
+
+    def cancel_ticketing_payout_request(self, user_id, payout_request_id):
+        self.calls.append(("cancel_ticketing_payout_request", user_id, payout_request_id))
+        return {"id": payout_request_id, "status": "cancelled"}
+
     def checkin(self, user_id, event_id, qr_token):
         self.calls.append(("checkin", user_id, event_id, qr_token))
         return {"result": "accepted"}
@@ -427,6 +669,105 @@ class TicketingRouteTests(unittest.TestCase):
     def tearDown(self):
         self.http.close()
 
+    def test_public_view_tracking_and_authenticated_event_analytics_routes(self):
+        visitor_token = "visitor-token-from-local-storage-123456"
+        tracked = self.http.post(
+            "/public/commerce/events/after-school-party-a1b2c3d4/track-view",
+            json={"visitor_token": visitor_token},
+        )
+        self.assertEqual(tracked.status_code, 200)
+        self.assertTrue(tracked.json()["tracked"])
+        self.assertEqual(
+            self.service.calls[-1],
+            ("track_public_event_view", "after-school-party-a1b2c3d4", visitor_token),
+        )
+
+        invalid = self.http.post(
+            "/public/commerce/events/after-school-party-a1b2c3d4/track-view",
+            json={"visitor_token": "short"},
+        )
+        self.assertEqual(invalid.status_code, 422)
+
+        denied = self.http.get(f"/commerce/events/{EVENT_ID}/analytics")
+        self.assertEqual(denied.status_code, 401)
+
+        allowed = self.http.get(f"/commerce/events/{EVENT_ID}/analytics", headers=self.auth)
+        self.assertEqual(allowed.status_code, 200)
+        self.assertEqual(allowed.json()["analytics"]["views"], 50)
+        self.assertEqual(self.service.calls[-1], ("get_event_analytics", USER_ID, EVENT_ID))
+
+    def test_platform_admin_finance_routes_fail_closed_and_require_allowlisted_user(self):
+        import os
+        from unittest.mock import patch
+
+        path = "/commerce/marketplace/admin/finance"
+        with patch.dict(os.environ, {"TICKETING_PLATFORM_ADMIN_USER_IDS": ""}):
+            denied = self.http.get(path, headers=self.auth)
+        self.assertEqual(denied.status_code, 403)
+
+        with patch.dict(os.environ, {"TICKETING_PLATFORM_ADMIN_USER_IDS": "99999999-9999-4999-8999-999999999999"}):
+            denied = self.http.get(path, headers=self.auth)
+        self.assertEqual(denied.status_code, 403)
+
+        with patch.dict(os.environ, {"TICKETING_PLATFORM_ADMIN_USER_IDS": USER_ID}):
+            allowed = self.http.get(path, headers=self.auth)
+            self.assertEqual(allowed.status_code, 200)
+            self.assertEqual(allowed.json()["overview"]["gross_sales_total"], 7000)
+            self.assertEqual(self.service.calls[-1], ("get_ticketing_admin_overview",))
+
+            missing_reference = self.http.post(
+                f"/commerce/marketplace/admin/payout-requests/{ORDER_ID}/status",
+                headers=self.auth,
+                json={"status": "completed"},
+            )
+            self.assertEqual(missing_reference.status_code, 422)
+
+            completed = self.http.post(
+                f"/commerce/marketplace/admin/payout-requests/{ORDER_ID}/status",
+                headers=self.auth,
+                json={"status": "completed", "provider_reference": "PAY-REF-001"},
+            )
+            self.assertEqual(completed.status_code, 200)
+            self.assertEqual(completed.json()["payout_request"]["status"], "completed")
+            self.assertEqual(
+                self.service.calls[-1],
+                ("update_ticketing_payout_admin", ORDER_ID, "completed", "PAY-REF-001", None),
+            )
+
+    def test_organizer_wallet_and_payout_routes_require_authentication(self):
+        unauthenticated = self.http.get(f"/commerce/businesses/{BUSINESS_ID}/wallet")
+        self.assertEqual(unauthenticated.status_code, 401)
+
+        wallet = self.http.get(
+            f"/commerce/businesses/{BUSINESS_ID}/wallet", headers=self.auth,
+        )
+        self.assertEqual(wallet.status_code, 200)
+        self.assertEqual(wallet.json()["wallet"]["available_balance"], 2750)
+        self.assertEqual(self.service.calls[-1], ("get_ticketing_wallet", USER_ID, BUSINESS_ID))
+
+        invalid = self.http.post(
+            f"/commerce/businesses/{BUSINESS_ID}/payout-requests",
+            headers=self.auth,
+            json={"amount": 1000, "payout_operator": "airtel_money", "payout_phone": "060000000"},
+        )
+        self.assertEqual(invalid.status_code, 422)
+
+        created = self.http.post(
+            f"/commerce/businesses/{BUSINESS_ID}/payout-requests",
+            headers=self.auth,
+            json={"amount": 1000, "payout_operator": "airtel_money", "payout_phone": "+24106000000"},
+        )
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(created.json()["payout_request"]["request"]["status"], "pending_review")
+        self.assertEqual(self.service.calls[-1][0], "create_ticketing_payout_request")
+
+        cancelled = self.http.post(
+            f"/commerce/payout-requests/{ORDER_ID}/cancel", headers=self.auth,
+        )
+        self.assertEqual(cancelled.status_code, 200)
+        self.assertEqual(cancelled.json()["payout_request"]["status"], "cancelled")
+        self.assertEqual(self.service.calls[-1], ("cancel_ticketing_payout_request", USER_ID, ORDER_ID))
+
     def test_private_event_creation_requires_bearer_and_timezone(self):
         base = f"/commerce/businesses/{BUSINESS_ID}/events"
         unauthorized = self.http.post(base, json={"title": "After School Party", "venue": "Libreville", "starts_at": "2026-12-20T19:00:00+01:00"})
@@ -443,6 +784,21 @@ class TicketingRouteTests(unittest.TestCase):
         self.assertEqual(valid.status_code, 201)
         self.assertEqual(valid.json()["public_url_path"], "/e/after-school-party-a1b2c3d4")
         self.assertEqual(self.service.calls[-1][1], USER_ID)
+
+    def test_standalone_event_creation_passes_marketplace_scope(self):
+        response = self.http.post(
+            f"/commerce/businesses/{BUSINESS_ID}/events",
+            headers=self.auth,
+            json={
+                "title": "Marketplace event",
+                "venue": "Libreville",
+                "starts_at": "2026-12-20T19:00:00+01:00",
+                "marketplace_mode": True,
+            },
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(self.service.calls[-1][0], "create_event")
+        self.assertTrue(self.service.calls[-1][3]["marketplace_mode"])
 
     def test_published_event_can_be_edited_with_authenticated_owner(self):
         response = self.http.patch(

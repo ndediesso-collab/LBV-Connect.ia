@@ -166,3 +166,44 @@ Configurer ensuite `ORIA_WHATSAPP_TICKET_TEMPLATE_NAME=oria_ticket_delivery` et 
 
 - `Backend/tests/test_oria_whatsapp_cloud.py` teste la vérification HMAC, la normalisation du numéro, l'envoi Graph API simulé et la vérification du challenge webhook.
 - Le workflow CI compile les nouveaux modules Assistant / WhatsApp et exécute ces tests hors ligne.
+
+
+## Portefeuille organisateur et commission — C21
+
+C21 ajoute une comptabilité propre à la billetterie, en réutilisant les commandes, événements et billets C3 existants.
+
+- Chaque commande qui passe en état `paid` est ventilée une seule fois, au niveau base de données : montant brut encaissé, commission plateforme de 250 XAF par billet payé, puis montant net attribué à l'organisateur.
+- Une commande gratuite n'entraîne aucune commission. Les billets payants doivent avoir un prix unitaire suffisant pour couvrir la commission.
+- Les écritures sont append-only et protégées par une clé d'idempotence unique par vente, remboursement ou réservation de reversement.
+- Un remboursement génère les écritures inverses de l'affectation initiale. Les frais de prestataire restent séparés de la commission plateforme.
+- Chaque organisation ne peut consulter que son propre portefeuille. L'accès est réservé aux propriétaires et administrateurs de l'organisation.
+- Les événements classiques d'Oria qui partagent C3 restent exclus du portefeuille marketplace. Seuls les événements créés par le frontend autonome et explicitement inscrits dans `oria_commerce_ticketing_marketplace_events` sont soumis à cette commission.
+- La demande de reversement réserve le solde disponible sous verrou transactionnel, ce qui bloque les demandes concurrentes qui dépasseraient le montant disponible. Une annulation est possible tant que la demande est en attente de vérification et libère la réservation.
+- Les états `processing` et `ambiguous` gardent le montant réservé. Un échec définitif libère la réserve ; un reversement confirmé exige une référence prestataire et inscrit le mouvement de sortie en clearing.
+- La création d'un événement marketplace passe par `oria_commerce_ticketing_marketplace_event_create_v1`, qui crée l'événement C3 et l'inscrit dans le périmètre marketplace dans une seule transaction. Les événements Oria existants ne sont pas soumis à la commission.
+- La vue globale `oria_commerce_ticketing_admin_overview_v1` et les transitions `oria_commerce_ticketing_payout_admin_update_v1` sont accessibles uniquement via le backend et l'allowlist serveur `TICKETING_PLATFORM_ADMIN_USER_IDS`.
+
+### RPC et routes ajoutées
+
+- `GET /commerce/businesses/{business_id}/wallet`
+- `POST /commerce/businesses/{business_id}/payout-requests`
+- `POST /commerce/payout-requests/{payout_request_id}/cancel`
+- `GET /commerce/marketplace/admin/finance`
+- `POST /commerce/marketplace/admin/payout-requests/{payout_request_id}/status`
+
+La migration `Backend/oria_commerce_ticketing_wallet_c21.sql` doit être exécutée après C20. Elle n'est pas lancée automatiquement au démarrage du backend. Le test SQL `Backend/tests/sql/oria_commerce_ticketing_wallet_c21_smoke_test.sql` couvre le split 7 000 = 500 de commission + 6 500 de net organisateur, la non-duplication des écritures, le suivi séparé des frais, la réservation/libération et l'inversion au remboursement.
+
+
+## Statistiques marketplace et frontière de paiement — C22
+
+La couche analytique C22 complète le portefeuille C21 sans modifier les métriques des événements Oria classiques.
+
+- Le suivi public des visites est dédupliqué par événement, visiteur pseudonyme haché et journée UTC. Le navigateur génère un identifiant aléatoire ; seul son hash SHA-256 est enregistré. Aucune adresse IP n'est utilisée pour cette mesure.
+- Des triggers idempotents enregistrent le début d'une commande web, le passage d'une commande marketplace à `paid`, et chaque ticket effectivement contrôlé. Les événements hors marketplace sont exclus.
+- La RPC `oria_commerce_ticketing_event_analytics_get_v1` est réservée aux membres actifs owner/admin/operator de l'organisation ; elle restitue les vues, débuts de commande, commandes et billets payés, check-ins et taux de conversion.
+- Le frontend utilise `POST /public/commerce/events/{slug}/track-view` et `GET /commerce/events/{event_id}/analytics`.
+
+Le connecteur de paiement est isolé derrière `Backend/app/services/oria_commerce_ticketing_payments.py`. Le mode par défaut `TICKETING_PAYMENT_ADAPTER=manual` expose les instructions de transfert Mobile Money existantes. Toute tentative de sélectionner `ebilling` / `ebilling_payin` échoue avant la création d'une réservation tant que le connecteur n'est pas implémenté et validé. La déclaration du payeur ne marque jamais une commande comme payée : seuls les mécanismes existants de confirmation backend émettent les billets. Le PAYIN automatique, les callbacks signés et l'enquête de statut restent à construire avec les accès marchands réels.
+
+La migration `Backend/oria_commerce_ticketing_analytics_c22.sql` s'applique après C21. Elle est testée avec `Backend/tests/sql/oria_commerce_ticketing_analytics_c22_smoke_test.sql` dans la CI isolée ; elle n'est pas appliquée automatiquement sur la base de production.
+
