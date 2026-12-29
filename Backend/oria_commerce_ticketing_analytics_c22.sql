@@ -84,7 +84,7 @@ set search_path = pg_catalog, public
 as $function$
 declare
     v_events jsonb;
-    v_limit integer := greatest(1,least(coalesce(p_limit,12),48));
+    v_limit integer := greatest(1,least(coalesce(p_limit,12),100));
 begin
     select coalesce(jsonb_agg(to_jsonb(x) order by x.starts_at),'[]'::jsonb)
       into v_events
