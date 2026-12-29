@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type PointerEvent } from "react";
 import { useParams } from "next/navigation";
 import QRCode from "qrcode";
-import { ArrowLeft, Download, LoaderCircle, Printer, QrCode, Ticket } from "lucide-react";
-import { PublicEvent, formatDate, publicApi } from "@/lib/api";
+import { ArrowLeft, Download, FileImage, LoaderCircle, Printer, QrCode, RotateCcw, Ticket, Upload } from "lucide-react";
+import { PublicEvent, publicApi } from "@/lib/api";
 
 type PosterPreset = "story" | "social" | "a4" | "a3";
+type QrPosition = { x: number; y: number };
 
 const PRESETS: Record<PosterPreset, { label: string; width: number; height: number }> = {
   story: { label: "Story · 1080 × 1920", width: 1080, height: 1920 },
@@ -16,10 +17,36 @@ const PRESETS: Record<PosterPreset, { label: string; width: number; height: numb
   a3: { label: "Impression A3 · 3508 × 4961", width: 3508, height: 4961 }
 };
 
+const MAX_POSTER_BYTES = 20 * 1024 * 1024;
+const ALLOWED_POSTER_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+
+function loadImage(source: string, useCors: boolean) {
+  return new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image();
+    if (useCors) image.crossOrigin = "anonymous";
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error("Impossible de lire cette image. Essayez un fichier JPG, PNG ou WebP."));
+    image.src = source;
+  });
+}
+
+function drawCover(ctx: CanvasRenderingContext2D, image: HTMLImageElement, width: number, height: number) {
+  const scale = Math.max(width / image.width, height / image.height);
+  const cropWidth = width / scale;
+  const cropHeight = height / scale;
+  ctx.drawImage(image, (image.width - cropWidth) / 2, (image.height - cropHeight) / 2, cropWidth, cropHeight, 0, 0, width, height);
+}
+
+function clamp(value: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, value));
+}
+
 export default function EventPosterPage() {
   const params = useParams<{ slug: string }>();
   const slug = params.slug;
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const draggingQr = useRef(false);
   const [event, setEvent] = useState<PublicEvent | null>(null);
   const [loading, setLoading] = useState(true);
   const [rendering, setRendering] = useState(false);
@@ -28,8 +55,16 @@ export default function EventPosterPage() {
   const [preset, setPreset] = useState<PosterPreset>("story");
   const [qrDataUrl, setQrDataUrl] = useState("");
   const [qrSvg, setQrSvg] = useState("");
+  const [customPosterUrl, setCustomPosterUrl] = useState("");
+  const [customPosterName, setCustomPosterName] = useState("");
+  const [qrSize, setQrSize] = useState(23);
+  const [qrPosition, setQrPosition] = useState<QrPosition>({ x: 0.79, y: 0.79 });
+  const [qrPreviewPosition, setQrPreviewPosition] = useState<QrPosition>({ x: 0.79, y: 0.79 });
   const publicUrl = siteOrigin ? siteOrigin + "/e/" + slug : "";
   const dimensions = PRESETS[preset];
+  const posterSource = customPosterUrl || event?.banner_url || "";
+  const halfQrX = qrSize / 200;
+  const halfQrY = halfQrX * dimensions.width / dimensions.height;
 
   useEffect(() => { setSiteOrigin(window.location.origin); }, []);
 
@@ -43,150 +78,140 @@ export default function EventPosterPage() {
   }, [slug]);
 
   useEffect(() => {
-    if (!event || !canvasRef.current || !publicUrl) return;
+    if (!customPosterUrl.startsWith("blob:")) return;
+    return () => URL.revokeObjectURL(customPosterUrl);
+  }, [customPosterUrl]);
+
+  useEffect(() => {
+    if (!publicUrl) return;
     let active = true;
+    Promise.all([
+      QRCode.toDataURL(publicUrl, { errorCorrectionLevel: "H", margin: 2, width: 1200, color: { dark: "#241b22", light: "#ffffff" } }),
+      QRCode.toString(publicUrl, { type: "svg", errorCorrectionLevel: "H", margin: 2, color: { dark: "#241b22", light: "#ffffff" } })
+    ]).then(([dataUrl, svg]) => {
+      if (!active) return;
+      setQrDataUrl(dataUrl);
+      setQrSvg(svg);
+    }).catch((err) => {
+      if (active) setError(err instanceof Error ? err.message : "Impossible de générer le QR code.");
+    });
+    return () => { active = false; };
+  }, [publicUrl]);
+
+  useEffect(() => {
     const canvas = canvasRef.current;
+    if (!event || !canvas) return;
+    let active = true;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    setRendering(true);
 
-    const render = async () => {
+    async function render() {
+      setRendering(true);
+      setError("");
       try {
         const width = dimensions.width;
         const height = dimensions.height;
         canvas.width = width;
         canvas.height = height;
+        ctx.fillStyle = "#f3ece2";
+        ctx.fillRect(0, 0, width, height);
 
-        const drawBackground = () => {
-          const gradient = ctx.createLinearGradient(0, 0, width, height);
-          gradient.addColorStop(0, "#171717");
-          gradient.addColorStop(1, "#39332f");
-          ctx.fillStyle = gradient;
-          ctx.fillRect(0, 0, width, height);
-        };
-        drawBackground();
-
-        if (event.banner_url) {
-          try {
-            const image = new Image();
-            image.crossOrigin = "anonymous";
-            image.src = event.banner_url;
-            await new Promise<void>((resolve, reject) => {
-              image.onload = () => resolve();
-              image.onerror = () => reject(new Error("Image indisponible"));
-            });
-            if (!active) return;
-            const scale = Math.max(width / image.width, height / image.height);
-            const cropW = width / scale;
-            const cropH = height / scale;
-            ctx.drawImage(image, (image.width - cropW) / 2, (image.height - cropH) / 2, cropW, cropH, 0, 0, width, height);
-            ctx.fillStyle = "rgba(0,0,0,.62)";
-            ctx.fillRect(0, 0, width, height);
-          } catch {
-            drawBackground();
-          }
+        if (posterSource) {
+          const image = await loadImage(posterSource, !posterSource.startsWith("blob:"));
+          if (!active) return;
+          drawCover(ctx, image, width, height);
         }
-        if (!active) return;
 
-        const center = width / 2;
-        const titleSize = Math.min(width * 0.062, 142);
-        const bodySize = Math.min(width * 0.027, 62);
-        ctx.fillStyle = "#ffffff";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-
-        ctx.font = "800 " + Math.min(width * 0.031, 72) + "px Arial";
-        ctx.fillText("ORIA TICKET", center, height * 0.085);
-
-        ctx.font = "900 " + titleSize + "px Arial";
-        const maxTitleWidth = width * 0.86;
-        const titleWords = event.title.split(/\s+/);
-        const titleLines: string[] = [];
-        let currentLine = "";
-        for (const word of titleWords) {
-          const candidate = currentLine ? currentLine + " " + word : word;
-          if (currentLine && ctx.measureText(candidate).width > maxTitleWidth) {
-            titleLines.push(currentLine);
-            currentLine = word;
-          } else {
-            currentLine = candidate;
-          }
+        if (qrDataUrl) {
+          const qrImage = await loadImage(qrDataUrl, false);
+          if (!active) return;
+          const cardSize = width * (qrSize / 100);
+          const padding = cardSize * 0.065;
+          const codeSize = cardSize - padding * 2;
+          const cardX = clamp(qrPosition.x * width - cardSize / 2, 0, width - cardSize);
+          const cardY = clamp(qrPosition.y * height - cardSize / 2, 0, height - cardSize);
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(cardX, cardY, cardSize, cardSize);
+          ctx.drawImage(qrImage, cardX + padding, cardY + padding, codeSize, codeSize);
         }
-        if (currentLine) titleLines.push(currentLine);
-        const visibleTitleLines = titleLines.slice(0, 2);
-        if (titleLines.length > 2) {
-          const last = visibleTitleLines[1] || "";
-          visibleTitleLines[1] = last.length > 3 ? last.slice(0, -1) + "…" : last + "…";
-        }
-        const titleLineHeight = titleSize * 1.16;
-        const titleStartY = height * 0.225 - ((visibleTitleLines.length - 1) * titleLineHeight) / 2;
-        visibleTitleLines.forEach((line, index) => {
-          ctx.fillText(line, center, titleStartY + index * titleLineHeight, maxTitleWidth);
-        });
-
-        ctx.font = "600 " + bodySize + "px Arial";
-        ctx.fillText(formatDate(event.starts_at, false), center, height * 0.325, width * 0.88);
-        ctx.font = "500 " + Math.min(width * 0.024, 54) + "px Arial";
-        ctx.fillText(event.venue, center, height * 0.385, width * 0.88);
-
-        const qr = await QRCode.toDataURL(publicUrl, {
-          errorCorrectionLevel: "H",
-          margin: 2,
-          width: 1200,
-          color: { dark: "#111111", light: "#ffffff" }
-        });
-        if (!active) return;
-        setQrDataUrl(qr);
-
-        const qrImage = new Image();
-        qrImage.src = qr;
-        await new Promise<void>((resolve) => {
-          qrImage.onload = () => resolve();
-          qrImage.onerror = () => resolve();
-        });
-        if (!active) return;
-
-        const qrSvgContent = await QRCode.toString(publicUrl, { type: "svg", errorCorrectionLevel: "H", margin: 2, color: { dark: "#111111", light: "#ffffff" } });
-        if (!active) return;
-        setQrSvg(qrSvgContent);
-
-        const qrSize = Math.min(width * 0.42, height * 0.29);
-        const padding = qrSize * 0.105;
-        const cardWidth = qrSize + padding * 2;
-        const cardHeight = qrSize + padding * 2 + bodySize * 2.25;
-        const cardX = center - cardWidth / 2;
-        const cardY = height * 0.475;
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(cardX, cardY, cardWidth, cardHeight);
-        ctx.drawImage(qrImage, center - qrSize / 2, cardY + padding, qrSize, qrSize);
-
-        ctx.fillStyle = "#171717";
-        ctx.font = "900 " + Math.min(width * 0.027, 62) + "px Arial";
-        ctx.fillText("SCANNEZ POUR ACHETER", center, cardY + padding + qrSize + bodySize * 0.7, cardWidth - padding);
-        ctx.font = "500 " + Math.min(width * 0.016, 36) + "px Arial";
-        ctx.fillText(publicUrl.replace(/^https?:\/\//, ""), center, cardY + padding + qrSize + bodySize * 1.6, cardWidth - padding * 0.8);
-
-        ctx.fillStyle = "#ffffff";
-        ctx.font = "700 " + Math.min(width * 0.019, 44) + "px Arial";
-        ctx.fillText("VOTRE ÉVÉNEMENT. VOTRE BILLET.", center, height * 0.965, width * 0.9);
       } catch (err) {
-        if (active) setError(err instanceof Error ? err.message : "Impossible de générer cette affiche.");
+        if (active) setError(err instanceof Error ? err.message : "Impossible de préparer l'affiche.");
       } finally {
         if (active) setRendering(false);
       }
-    };
+    }
 
     void render();
     return () => { active = false; };
-  }, [event, publicUrl, dimensions.width, dimensions.height]);
+  }, [event, posterSource, dimensions.width, dimensions.height, qrDataUrl, qrPosition, qrSize]);
+
+  function handlePosterUpload(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!ALLOWED_POSTER_TYPES.has(file.type)) {
+      setError("Choisissez une image JPG, PNG ou WebP.");
+      event.target.value = "";
+      return;
+    }
+    if (file.size > MAX_POSTER_BYTES) {
+      setError("L'image ne doit pas dépasser 20 Mo.");
+      event.target.value = "";
+      return;
+    }
+    setCustomPosterUrl(URL.createObjectURL(file));
+    setCustomPosterName(file.name);
+    setError("");
+    resetQrPosition();
+  }
+
+  function restoreEventPoster() {
+    setCustomPosterUrl("");
+    setCustomPosterName("");
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    setError("");
+  }
+
+  function moveQr(event: PointerEvent<HTMLDivElement>) {
+    if (!draggingQr.current) return;
+    const stage = event.currentTarget.parentElement;
+    if (!stage) return;
+    const bounds = stage.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return;
+    setQrPreviewPosition({
+      x: clamp((event.clientX - bounds.left) / bounds.width, halfQrX, 1 - halfQrX),
+      y: clamp((event.clientY - bounds.top) / bounds.height, halfQrY, 1 - halfQrY)
+    });
+  }
+
+  function startQrMove(event: PointerEvent<HTMLDivElement>) {
+    event.preventDefault();
+    draggingQr.current = true;
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function stopQrMove(event: PointerEvent<HTMLDivElement>) {
+    draggingQr.current = false;
+    setQrPosition(qrPreviewPosition);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  }
+
+  function resetQrPosition() {
+    const nextPosition = { x: 0.79, y: 0.79 };
+    setQrPosition(nextPosition);
+    setQrPreviewPosition(nextPosition);
+  }
 
   function downloadPoster() {
     const canvas = canvasRef.current;
-    if (!canvas) return;
-    const anchor = document.createElement("a");
-    anchor.download = (event?.slug || "evenement") + "-affiche-" + preset + ".png";
-    anchor.href = canvas.toDataURL("image/png");
-    anchor.click();
+    if (!canvas || !posterSource || rendering) return;
+    try {
+      const anchor = document.createElement("a");
+      anchor.download = (event?.slug || "evenement") + "-affiche-qr-" + preset + ".png";
+      anchor.href = canvas.toDataURL("image/png");
+      anchor.click();
+    } catch {
+      setError("Cette image ne permet pas l'export direct. Téléversez votre fichier original au format JPG, PNG ou WebP.");
+    }
   }
 
   function downloadQr() {
@@ -208,40 +233,111 @@ export default function EventPosterPage() {
     URL.revokeObjectURL(url);
   }
 
+  function printPoster() {
+    if (!posterSource || rendering) return;
+    window.print();
+  }
+
   if (loading) return <main className="portal-loading"><LoaderCircle className="spin" size={24} /> Préparation de votre affiche…</main>;
   if (!event) return <main className="portal-loading"><p>{error || "Événement introuvable."}</p><Link href="/" className="text-link"><ArrowLeft size={16} /> Retour</Link></main>;
 
   return (
     <main className="portal-shell poster-shell">
       <header className="portal-header poster-controls">
-        <Link href={"/e/" + slug} className="back-link"><ArrowLeft size={16} /> Retour à l'événement</Link>
+        <Link href={"/organiser/evenement/" + event.id} className="back-link"><ArrowLeft size={16} /> Retour à l'événement</Link>
         <span className="brand"><span className="brand-mark"><Ticket size={18} /></span>ORIA TICKET</span>
       </header>
       <section className="portal-content">
         <div className="portal-heading poster-controls">
-          <div><p className="eyebrow">Promotion de votre événement</p><h1>Votre affiche avec QR code.</h1><p>Choisissez un format pour les réseaux sociaux ou pour imprimer. Le QR code ouvre directement la page d'achat.</p></div>
+          <div>
+            <p className="eyebrow">Promotion de votre événement</p>
+            <h1>Votre affiche, votre création.</h1>
+            <p>Importez votre propre visuel. Le QR code sera ajouté par-dessus, sans modifier votre affiche.</p>
+          </div>
         </div>
+
         <div className="portal-panel poster-panel">
+          <div className="poster-upload-row poster-controls">
+            <div className="poster-upload-copy">
+              <span className="poster-upload-icon"><FileImage size={18} /></span>
+              <div>
+                <strong>{customPosterName || (event.banner_url ? "Visuel de l'événement" : "Aucune affiche importée")}</strong>
+                <small>JPG, PNG ou WebP · 20 Mo maximum</small>
+              </div>
+            </div>
+            <div className="poster-upload-actions">
+              <label className="button button-dark poster-upload-button">
+                <Upload size={16} /> Ajouter mon affiche
+                <input ref={fileInputRef} type="file" accept="image/jpeg,image/png,image/webp" onChange={handlePosterUpload} />
+              </label>
+              {customPosterUrl && event.banner_url && <button type="button" className="button button-light" onClick={restoreEventPoster}><RotateCcw size={15} /> Visuel initial</button>}
+            </div>
+          </div>
+
           <div className="poster-toolbar poster-controls">
-            <label>Format de l'affiche
+            <label>Format d'export
               <select value={preset} onChange={(event) => setPreset(event.target.value as PosterPreset)}>
                 {Object.entries(PRESETS).map(([key, value]) => <option value={key} key={key}>{value.label}</option>)}
               </select>
             </label>
             <span>{dimensions.width} × {dimensions.height} px</span>
           </div>
+
           <div className="poster-preview">
-            <canvas ref={canvasRef} className="poster-canvas" aria-label={"Affiche QR de " + event.title} />
+            <div className="poster-canvas-stage" style={{ aspectRatio: dimensions.width + " / " + dimensions.height }}>
+              <canvas ref={canvasRef} className="poster-canvas" aria-label={"Affiche personnalisée de " + event.title} />
+              {qrDataUrl && (
+                <div
+                  className="poster-qr-drag"
+                  style={{ left: (qrPreviewPosition.x * 100) + "%", top: (qrPreviewPosition.y * 100) + "%", width: qrSize + "%" }}
+                  role="group"
+                  aria-label="QR code à déplacer. Utilisez les flèches du clavier pour le positionner."
+                  tabIndex={0}
+                  onPointerDown={startQrMove}
+                  onPointerMove={moveQr}
+                  onPointerUp={stopQrMove}
+                  onPointerCancel={stopQrMove}
+                  onKeyDown={(event) => {
+                    const step = event.shiftKey ? 0.04 : 0.01;
+                    let next = qrPreviewPosition;
+                    if (event.key === "ArrowLeft") next = { ...next, x: clamp(next.x - step, halfQrX, 1 - halfQrX) };
+                    else if (event.key === "ArrowRight") next = { ...next, x: clamp(next.x + step, halfQrX, 1 - halfQrX) };
+                    else if (event.key === "ArrowUp") next = { ...next, y: clamp(next.y - step, halfQrY, 1 - halfQrY) };
+                    else if (event.key === "ArrowDown") next = { ...next, y: clamp(next.y + step, halfQrY, 1 - halfQrY) };
+                    else return;
+                    event.preventDefault();
+                    setQrPreviewPosition(next);
+                    setQrPosition(next);
+                  }}
+                >
+                  <img src={qrDataUrl} alt="QR code de réservation à déplacer" draggable={false} />
+                </div>
+              )}
+            </div>
           </div>
-          {rendering && <p className="muted-copy poster-controls"><LoaderCircle className="spin" size={16} /> Génération de l'affiche…</p>}
-          {error && <p className="feedback error poster-controls">{error}</p>}
+
+          {!posterSource && <p className="poster-empty-note poster-controls"><FileImage size={17} /> Importez votre affiche pour préparer le fichier final.</p>}
+
+          <div className="poster-qr-settings poster-controls">
+            <div className="poster-qr-heading">
+              <div><strong>Position du QR code</strong><small>Faites glisser le QR sur l'aperçu pour le placer où vous voulez.</small></div>
+              <button type="button" className="button button-light" onClick={resetQrPosition}><RotateCcw size={14} /> Recentrer</button>
+            </div>
+            <label className="poster-size-control">Taille du QR code <strong>{qrSize}%</strong>
+              <input type="range" min="12" max="36" step="1" value={qrSize} onChange={(event) => setQrSize(Number(event.target.value))} />
+            </label>
+          </div>
+
+          {rendering && <p className="muted-copy poster-controls"><LoaderCircle className="spin" size={16} /> Préparation de l'aperçu…</p>}
+          {error && <p className="feedback error poster-controls" role="alert">{error}</p>}
+
           <div className="share-actions poster-controls">
-            <button type="button" className="button button-dark" onClick={downloadPoster} disabled={rendering}><Download size={16} /> Télécharger l'affiche PNG</button>
-            <button type="button" className="button button-light" onClick={downloadQr} disabled={rendering || !qrDataUrl}><QrCode size={16} /> Télécharger le QR seul</button>
-            <button type="button" className="button button-light" onClick={downloadQrSvg} disabled={rendering || !qrSvg}><QrCode size={16} /> QR vectoriel SVG</button>
-            <button type="button" className="button button-light" onClick={() => window.print()} disabled={rendering}><Printer size={16} /> Imprimer</button>
+            <button type="button" className="button button-dark" onClick={downloadPoster} disabled={!posterSource || rendering || !qrDataUrl}><Download size={16} /> Télécharger l'affiche PNG</button>
+            <button type="button" className="button button-light" onClick={downloadQr} disabled={!qrDataUrl}><QrCode size={16} /> Télécharger le QR seul</button>
+            <button type="button" className="button button-light" onClick={downloadQrSvg} disabled={!qrSvg}><QrCode size={16} /> QR vectoriel SVG</button>
+            <button type="button" className="button button-light" onClick={printPoster} disabled={!posterSource || rendering}><Printer size={16} /> Imprimer</button>
           </div>
-          <p className="muted-copy poster-controls">Affiche haute résolution avec QR code à contraste élevé. Pour une impression A4/A3, choisissez le format correspondant avant de lancer l'impression.</p>
+          <p className="muted-copy poster-controls">Votre fichier original n'est pas modifié. Seul le QR code est superposé dans l'export PNG. Le déplacement et la taille sont ajustables avant téléchargement.</p>
         </div>
       </section>
     </main>
