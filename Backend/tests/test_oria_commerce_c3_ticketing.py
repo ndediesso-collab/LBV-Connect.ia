@@ -633,8 +633,14 @@ class FakeTicketingService:
         self.calls.append(("get_ticketing_wallet", user_id, business_id))
         return {"business_id": business_id, "available_balance": 2750, "currency": "XAF"}
 
-    def create_ticketing_payout_request(self, user_id, business_id, amount, operator, phone):
-        self.calls.append(("create_ticketing_payout_request", user_id, business_id, amount, operator, phone))
+    def create_ticketing_payout_request(
+        self, user_id, business_id, amount, operator, phone,
+        expected_provider_fee_amount=None, expected_total_debit_amount=None,
+    ):
+        self.calls.append((
+            "create_ticketing_payout_request", user_id, business_id, amount, operator, phone,
+            expected_provider_fee_amount, expected_total_debit_amount,
+        ))
         return {"request": {"id": ORDER_ID, "status": "pending_review"}, "available_balance": 1750}
 
     def cancel_ticketing_payout_request(self, user_id, payout_request_id):
