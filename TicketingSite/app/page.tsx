@@ -3,12 +3,10 @@ import {
   ArrowRight,
   ArrowUpRight,
   CalendarDays,
-  CheckCircle2,
   MapPin,
   QrCode,
   ShieldCheck,
   Ticket,
-  Users,
   Wallet
 } from "lucide-react";
 import type { EventSummary } from "@/lib/api";
