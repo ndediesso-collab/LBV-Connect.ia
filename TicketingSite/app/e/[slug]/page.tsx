@@ -366,7 +366,7 @@ export default function EventCheckoutPage() {
 
       <div className="checkout-grid">
         <section className="checkout-event">
-          {event.banner_url ? <img src={event.banner_url} alt={"Affiche de " + event.title} className="checkout-banner" /> : <div className="checkout-banner banner-fallback"><Ticket size={54} /><span>VOTRE ÉVÉNEMENT</span></div>}
+          {event.banner_url ? <img src={event.banner_url} alt={"Affiche de " + event.title} className="checkout-banner" /> : <div className="checkout-banner banner-fallback"><Ticket size={54} /><span>ORIA TICKET · VOTRE ÉVÉNEMENT</span></div>}
           <div className="checkout-event-copy">
             <p className="eyebrow"><span className="eyebrow-line" /> Réservation en ligne</p>
             <h1>{event.title}</h1>

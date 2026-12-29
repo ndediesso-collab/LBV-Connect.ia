@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import type { ChangeEvent } from "react";
 import type { FormEvent } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, Check, Copy, ExternalLink, LoaderCircle, Plus, QrCode, Ticket, Wallet, Pencil, Save, X } from "lucide-react";
-import { organiserApi } from "@/lib/organiser-api";
+import { ArrowLeft, Check, Copy, ExternalLink, ImagePlus, LoaderCircle, Plus, QrCode, Ticket, Wallet, Pencil, Save, Trash2, X } from "lucide-react";
+import { deleteOrganiserEventBanner, organiserApi, uploadOrganiserEventBanner } from "@/lib/organiser-api";
 import { createClient } from "@/lib/supabase";
 
 type EventRecord = {
@@ -23,6 +24,7 @@ type EventRecord = {
   payment_instructions?: string | null;
   status: "draft" | "published" | "cancelled" | "completed";
   currency?: string;
+  banner_url?: string | null;
 };
 type TicketType = {
   id: string;
@@ -88,6 +90,8 @@ export default function OrganiserEventManagePage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [copied, setCopied] = useState(false);
+  const [bannerUploading, setBannerUploading] = useState(false);
+  const [bannerDeleting, setBannerDeleting] = useState(false);
   const [showEventEditor, setShowEventEditor] = useState(false);
   const [editingTypeId, setEditingTypeId] = useState("");
   const [eventForm, setEventForm] = useState({
@@ -255,6 +259,51 @@ export default function OrganiserEventManagePage() {
     }
   }
 
+  async function handleBannerUpload(inputEvent: ChangeEvent<HTMLInputElement>) {
+    const file = inputEvent.target.files?.[0];
+    if (!file) return;
+    const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
+    if (!allowedTypes.has(file.type)) {
+      setError("Choisissez une image JPG, PNG ou WebP.");
+      inputEvent.target.value = "";
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setError("La bannière ne doit pas dépasser 5 Mo.");
+      inputEvent.target.value = "";
+      return;
+    }
+    setBannerUploading(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await uploadOrganiserEventBanner(eventId, file);
+      setEvent((current) => current ? { ...current, banner_url: result.banner_url } : current);
+      setNotice("La bannière est enregistrée. Elle est maintenant visible sur la page publique et dans le catalogue.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible d'enregistrer la bannière.");
+    } finally {
+      setBannerUploading(false);
+      inputEvent.target.value = "";
+    }
+  }
+
+  async function removeBanner() {
+    if (!event?.banner_url) return;
+    setBannerDeleting(true);
+    setError("");
+    setNotice("");
+    try {
+      await deleteOrganiserEventBanner(eventId);
+      setEvent((current) => current ? { ...current, banner_url: null } : current);
+      setNotice("La bannière a été retirée. Vous pouvez en ajouter une nouvelle.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de retirer la bannière.");
+    } finally {
+      setBannerDeleting(false);
+    }
+  }
+
   async function publishEvent() {
     if (!event) return;
     setSaving(true);
@@ -334,6 +383,37 @@ export default function OrganiserEventManagePage() {
         <section className="portal-panel share-panel">
           <div><p className="eyebrow">Page publique</p><h2>Partagez votre billetterie.</h2><p>Le lien permet aux participants de consulter les billets et de réserver sans créer de compte.</p><code>{publicUrl}</code></div>
           <div className="share-actions"><button type="button" className="button button-light" onClick={copyPublicLink}>{copied ? <Check size={16} /> : <Copy size={16} />} {copied ? "Copié" : "Copier le lien"}</button><a href={"/e/" + event.slug + "/affiche"} target="_blank" rel="noreferrer" className="button button-light"><Ticket size={16} /> Créer mon affiche QR</a><a href={"/e/" + event.slug} target="_blank" rel="noreferrer" className="button button-dark"><ExternalLink size={16} /> Voir la page</a></div>
+        </section>
+
+        <section className="portal-panel event-banner-panel">
+          <div className="event-banner-preview">
+            {event.banner_url ? (
+              <img src={event.banner_url} alt={"Bannière de " + event.title} />
+            ) : (
+              <div className="event-banner-empty">
+                <ImagePlus size={30} />
+                <strong>Aucune bannière ajoutée</strong>
+                <span>Ajoutez votre visuel pour habiller la page de réservation.</span>
+              </div>
+            )}
+          </div>
+          <div className="event-banner-copy">
+            <p className="eyebrow">Identité visuelle</p>
+            <h2>La bannière de votre événement.</h2>
+            <p>Cette image s'affiche en haut de la page de réservation et sur la carte de votre événement dans le catalogue ORIA TICKET.</p>
+            <div className="event-banner-actions">
+              <label className="button button-dark event-banner-upload">
+                <ImagePlus size={16} /> {bannerUploading ? "Envoi en cours…" : event.banner_url ? "Remplacer la bannière" : "Ajouter une bannière"}
+                <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handleBannerUpload} disabled={bannerUploading || bannerDeleting} />
+              </label>
+              {event.banner_url && (
+                <button type="button" className="button button-light" onClick={removeBanner} disabled={bannerUploading || bannerDeleting}>
+                  {bannerDeleting ? <LoaderCircle className="spin" size={15} /> : <Trash2 size={15} />} Retirer
+                </button>
+              )}
+            </div>
+            <small>JPG, PNG ou WebP · 5 Mo maximum · Format paysage conseillé (16:9).</small>
+          </div>
         </section>
 
         <div className="event-edit-actions">

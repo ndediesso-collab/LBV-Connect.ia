@@ -1507,3 +1507,115 @@ button, .button, input, select, textarea { -webkit-text-size-adjust: 100%; }
   .poster-canvas { width:100% !important; height:100% !important; }
   .poster-qr-drag { visibility:hidden !important; }
 }
+
+
+/* ORIA TICKET — full-bleed site banner and page layout */
+:root { --site-gutter: clamp(16px, 3.2vw, 54px); }
+html, body { width:100%; max-width:100%; margin:0; overflow-x:clip; }
+.site-shell, .portal-shell, .auth-shell, .checkout-shell {
+  width:100% !important; max-width:none !important; margin:0 !important;
+  border:0 !important; border-radius:0 !important;
+}
+.auth-shell, .checkout-shell { padding-left:0 !important; padding-right:0 !important; }
+.topbar, .directory-topbar, .portal-header, .checkout-header {
+  position:sticky; top:0; z-index:40;
+  width:100% !important; max-width:none !important; margin:0 !important;
+  padding-left:var(--site-gutter) !important; padding-right:var(--site-gutter) !important;
+  border-left:0 !important; border-right:0 !important; border-radius:0 !important;
+  box-sizing:border-box; min-height:74px;
+  background:rgba(250,247,241,.97) !important;
+  box-shadow:0 1px 0 rgba(77,48,67,.09); backdrop-filter:blur(16px);
+}
+.checkout-header { height:76px; }
+.portal-content, .directory-section, .commercial-page {
+  width:100% !important; max-width:1640px !important;
+  margin-left:auto !important; margin-right:auto !important;
+  padding-left:var(--site-gutter) !important; padding-right:var(--site-gutter) !important;
+  box-sizing:border-box;
+}
+.directory-section { padding-top:66px; padding-bottom:82px; }
+.portal-content { padding-top:48px; padding-bottom:84px; }
+.commercial-page { padding-top:44px; padding-bottom:84px; }
+.checkout-grid {
+  width:100% !important; max-width:1720px !important; margin:0 auto !important;
+  padding:clamp(20px,2.8vw,38px) var(--site-gutter) 48px !important;
+  box-sizing:border-box; gap:clamp(18px,2.2vw,34px);
+}
+.checkout-event {
+  border:0 !important; border-radius:18px !important;
+  box-shadow:none !important; background:#fffdf9 !important;
+}
+.checkout-panel {
+  border:0 !important; border-radius:18px !important;
+  box-shadow:none !important; background:#fffdf9 !important;
+}
+.checkout-banner { height:clamp(230px,27vw,390px) !important; }
+.banner-fallback {
+  color:#684a5d !important;
+  background:radial-gradient(ellipse at 78% 18%,rgba(105,69,89,.13),transparent 38%),linear-gradient(135deg,#eee3d9,#d9c7cc) !important;
+}
+.banner-fallback span { color:#684a5d !important; }
+.checkout-event-copy { padding:clamp(22px,2.7vw,38px) !important; }
+.checkout-panel { padding:clamp(21px,2.4vw,34px) !important; }
+.event-facts > div { background:#f7f1e9 !important; }
+.site-shell > .footer, .directory-footer { width:100%; margin:0; border-radius:0; }
+.event-banner-panel {
+  display:grid; grid-template-columns:minmax(0,1.05fr) minmax(260px,.95fr);
+  gap:24px; align-items:center; margin:0 0 18px;
+  border:0 !important; border-radius:18px !important;
+  box-shadow:none !important; background:#fffdf9 !important;
+}
+.event-banner-preview {
+  min-width:0; min-height:190px; overflow:hidden; border-radius:13px;
+  aspect-ratio:16 / 9; background:#eee4dc;
+}
+.event-banner-preview img { display:block; width:100%; height:100%; object-fit:cover; }
+.event-banner-empty {
+  width:100%; height:100%; min-height:190px; display:flex; flex-direction:column;
+  justify-content:center; align-items:center; gap:10px; padding:22px; text-align:center;
+  color:#684a5d;
+  background:radial-gradient(ellipse at 80% 20%,rgba(105,69,89,.12),transparent 42%),linear-gradient(135deg,#f3ece3,#e6d8db);
+}
+.event-banner-empty strong { color:#493442; font-size:14px; }
+.event-banner-empty span { max-width:280px; color:#806f78; font-size:11px; line-height:1.55; }
+.event-banner-copy { min-width:0; display:grid; gap:12px; }
+.event-banner-copy h2 {
+  margin:0; color:#392934; font-family:"Iowan Old Style","Palatino Linotype",Georgia,serif;
+  font-size:clamp(22px,2.6vw,30px); font-weight:500; letter-spacing:-.035em;
+}
+.event-banner-copy > p:not(.eyebrow) { margin:0; max-width:470px; color:#786b70; font-size:12px; line-height:1.7; }
+.event-banner-copy > small { color:#887980; font-size:10px; line-height:1.5; }
+.event-banner-actions { display:flex; flex-wrap:wrap; gap:9px; align-items:center; }
+.event-banner-upload { position:relative; overflow:hidden; cursor:pointer; }
+.event-banner-upload input {
+  position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; font-size:1px;
+}
+.event-banner-upload:focus-within { outline:2px solid #805f73; outline-offset:3px; }
+@media (max-width:860px) {
+  .checkout-grid {
+    grid-template-columns:1fr !important; width:100% !important; max-width:100% !important;
+    padding:20px var(--site-gutter) 38px !important;
+  }
+  .checkout-event, .checkout-panel { width:100%; }
+  .event-banner-panel { grid-template-columns:1fr; }
+}
+@media (max-width:560px) {
+  :root { --site-gutter:16px; }
+  .topbar, .directory-topbar, .portal-header, .checkout-header {
+    min-height:64px; height:64px; padding-left:16px !important; padding-right:16px !important;
+  }
+  .portal-content, .directory-section, .commercial-page {
+    width:100% !important; padding-left:16px !important; padding-right:16px !important;
+  }
+  .portal-content { padding-top:32px !important; padding-bottom:60px !important; }
+  .directory-section { padding-top:38px !important; padding-bottom:54px !important; }
+  .commercial-page { padding-top:30px !important; padding-bottom:60px !important; }
+  .checkout-grid { padding:14px 12px 26px !important; gap:12px !important; }
+  .checkout-event, .checkout-panel { border-radius:14px !important; }
+  .checkout-banner { height:210px !important; }
+  .checkout-event-copy { padding:20px !important; }
+  .checkout-panel { padding:18px !important; }
+  .event-banner-panel { padding:14px !important; gap:16px; }
+  .event-banner-actions { width:100%; }
+  .event-banner-actions .button { flex:1; }
+}
