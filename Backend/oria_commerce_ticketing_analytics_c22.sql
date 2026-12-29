@@ -1,4 +1,5 @@
 -- C22: privacy-minimal marketplace analytics and marketplace-only public discovery.
+-- Archive reads preserve pre-marketplace Oria Commerce history without backfilling wallet commission scope.
 -- Apply after the standalone ticketing wallet migration C21.
 
 begin;
