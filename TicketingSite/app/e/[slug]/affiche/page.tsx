@@ -99,11 +99,13 @@ export default function EventPosterPage() {
   }, [publicUrl]);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!event || !canvas) return;
+    const canvasElement = canvasRef.current;
+    if (!event || !canvasElement) return;
     let active = true;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    const canvasContext = canvasElement.getContext("2d");
+    if (!canvasContext) return;
+    const targetCanvas = canvasElement as HTMLCanvasElement;
+    const targetContext = canvasContext as CanvasRenderingContext2D;
 
     async function render() {
       setRendering(true);
@@ -111,15 +113,15 @@ export default function EventPosterPage() {
       try {
         const width = dimensions.width;
         const height = dimensions.height;
-        canvas.width = width;
-        canvas.height = height;
-        ctx.fillStyle = "#f3ece2";
-        ctx.fillRect(0, 0, width, height);
+        targetCanvas.width = width;
+        targetCanvas.height = height;
+        targetContext.fillStyle = "#f3ece2";
+        targetContext.fillRect(0, 0, width, height);
 
         if (posterSource) {
           const image = await loadImage(posterSource, !posterSource.startsWith("blob:"));
           if (!active) return;
-          drawCover(ctx, image, width, height);
+          drawCover(targetContext, image, width, height);
         }
 
         if (qrDataUrl) {
@@ -130,9 +132,9 @@ export default function EventPosterPage() {
           const codeSize = cardSize - padding * 2;
           const cardX = clamp(qrPosition.x * width - cardSize / 2, 0, width - cardSize);
           const cardY = clamp(qrPosition.y * height - cardSize / 2, 0, height - cardSize);
-          ctx.fillStyle = "#ffffff";
-          ctx.fillRect(cardX, cardY, cardSize, cardSize);
-          ctx.drawImage(qrImage, cardX + padding, cardY + padding, codeSize, codeSize);
+          targetContext.fillStyle = "#ffffff";
+          targetContext.fillRect(cardX, cardY, cardSize, cardSize);
+          targetContext.drawImage(qrImage, cardX + padding, cardY + padding, codeSize, codeSize);
         }
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : "Impossible de préparer l'affiche.");
