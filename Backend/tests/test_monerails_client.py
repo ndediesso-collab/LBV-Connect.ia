@@ -5,8 +5,14 @@ import hashlib
 import hmac
 import json
 import unittest
+import sys
+from pathlib import Path
 
 import httpx
+
+BACKEND = Path(__file__).resolve().parents[1]
+if str(BACKEND) not in sys.path:
+    sys.path.insert(0, str(BACKEND))
 
 from app.services.monerails_client import MonerailsClient, MonerailsError
 
@@ -19,7 +25,7 @@ class MonerailsClientTests(unittest.TestCase):
 
     def test_gabon_phone_normalization(self):
         self.assertEqual(MonerailsClient.normalize_phone("+241 07 12 34 56"), "24107123456")
-        self.assertEqual(MonerailsClient.normalize_phone("07123456"), "2417123456")
+        self.assertEqual(MonerailsClient.normalize_phone("07123456"), "24107123456")
         with self.assertRaises(MonerailsError):
             MonerailsClient.normalize_phone("12345")
 
