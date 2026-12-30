@@ -255,7 +255,7 @@ class MonerailsClient:
             "POST",
             f"/collections/{normalized_id}/authorize",
             idempotency_key=f"authorize_{normalized_id}_{hashlib.sha256(payment_code.encode()).hexdigest()[:16]}",
-            json_body={"code": payment_code},
+            json_body={"otp": payment_code},
         )
 
     def get_collection(self, collection_id: str) -> dict[str, Any]:
