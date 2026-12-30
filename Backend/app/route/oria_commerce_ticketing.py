@@ -231,7 +231,7 @@ class PublicPaymentSubmissionBody(BaseModel):
 class PublicMonerailsAuthorizeBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     access_token: str = Field(min_length=32, max_length=256)
-    code: str = Field(min_length=1, max_length=32)
+    code: str = Field(min_length=4, max_length=8, pattern=r"^[0-9]{4,8}$")
 
 
 class EventAssistantLinkBody(BaseModel):
