@@ -9,7 +9,7 @@ import { API_URL, formatDate, formatMoney, PublicEvent, publicApi } from "@/lib/
 
 type PaymentInstructions = {
   adapter: string;
-  mode: "manual_transfer" | "ussd_push";
+  mode: "manual_transfer" | "ussd_push" | "otp" | "redirect";
   provider: "airtel_money" | "moov_money";
   status: string;
   recipient_number?: string;
@@ -20,6 +20,8 @@ type PaymentInstructions = {
   customer_fee_amount?: number;
   checkout_amount?: number;
   provider_reference?: string;
+  ussd_code?: string;
+  payment_url?: string;
 };
 
 type OrderData = {
@@ -80,7 +82,7 @@ export default function EventCheckoutPage() {
   const [buyerEmail, setBuyerEmail] = useState("");
   const [payerName, setPayerName] = useState("");
   const [payerPhone, setPayerPhone] = useState("");
-  const [paymentMethod, setPaymentMethod] = useState<"airtel_money">("airtel_money");
+  const [paymentMethod, setPaymentMethod] = useState<"airtel_money" | "moov_money">("airtel_money");
   const [accessToken, setAccessToken] = useState("");
   const [order, setOrder] = useState<OrderData | null>(null);
   const [paymentInstructions, setPaymentInstructions] = useState<PaymentInstructions | null>(null);
@@ -94,8 +96,9 @@ export default function EventCheckoutPage() {
     () => event?.ticket_types.find((item) => item.id === selectedType) || null,
     [event, selectedType]
   );
-  const paymentNumber = event?.airtel_money_number;
-  const availablePaymentMethods = ["airtel_money"] as const;
+  const availablePaymentMethods = (event?.payment_methods?.length ? event.payment_methods : ["airtel_money"]) as Array<"airtel_money" | "moov_money">;
+  const paymentOperatorLabel = paymentMethod === "moov_money" ? "Moov Money" : "Airtel Money";
+  const [monerailsOtpCode, setMonerailsOtpCode] = useState("");
   const checkoutQuoteKey = [
     selectedType,
     quantity,
@@ -176,7 +179,7 @@ export default function EventCheckoutPage() {
         }
         const firstAvailable = payload.event.ticket_types?.find((item) => item.available > 0);
         setSelectedType(firstAvailable?.id || payload.event.ticket_types?.[0]?.id || "");
-        const available = ["airtel_money"] as const;
+        const available = (payload.event.payment_methods?.length ? payload.event.payment_methods : ["airtel_money"]) as Array<"airtel_money" | "moov_money">;
         if (available.length && !available.includes(paymentMethod)) setPaymentMethod(available[0]);
 
         const savedToken = typeof window !== "undefined"
@@ -287,12 +290,36 @@ export default function EventCheckoutPage() {
       window.sessionStorage.setItem("ticket-payment:" + slug, JSON.stringify(payload.payment));
       await loadOrder(payload.access_token);
       setNotice(
-        payload.payment.mode === "ussd_push"
-          ? "Votre demande de paiement a été envoyée. Validez-la sur votre téléphone Airtel Money."
-          : "Votre réservation est créée. Effectuez le transfert sur le numéro indiqué, puis confirmez-le ci-dessous."
+        payload.payment.mode === "manual_transfer"
+          ? "Votre réservation est créée. Effectuez le transfert sur le numéro indiqué, puis confirmez-le ci-dessous."
+          : "Votre demande de paiement a été envoyée. Suivez les instructions affichées pour valider le paiement."
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossible de créer la réservation.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+
+  async function submitMonerailsOtp() {
+    if (!accessToken || !monerailsOtpCode.trim()) return;
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await publicApi<{ authorization: { status: string; instructions: string } }>(
+        "/public/commerce/orders/monerails/authorize",
+        {
+          method: "POST",
+          body: JSON.stringify({ access_token: accessToken, code: monerailsOtpCode.trim() })
+        }
+      );
+      await loadOrder(accessToken);
+      setMonerailsOtpCode("");
+      setNotice(response.authorization.instructions || "Code transmis. Vérifiez le statut de votre paiement.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de transmettre le code de validation.");
     } finally {
       setSaving(false);
     }
@@ -419,7 +446,20 @@ export default function EventCheckoutPage() {
 
               <div className="form-section">
                 <label className="field-label" htmlFor="payment-method">Moyen de paiement</label>
-                <div className="payment-method-static"><Wallet size={16} /><span>Airtel Money</span></div>
+                <div className="payment-method-options" role="group" aria-label="Choix de l'opérateur Mobile Money">
+                  {availablePaymentMethods.map((method) => (
+                    <button
+                      type="button"
+                      key={method}
+                      aria-pressed={paymentMethod === method}
+                      className={"payment-method-option" + (paymentMethod === method ? " selected" : "")}
+                      onClick={() => { setPaymentMethod(method); setCheckoutQuote(null); }}
+                    >
+                      <Wallet size={16} />
+                      <span>{method === "moov_money" ? "Moov Money" : "Airtel Money"}</span>
+                    </button>
+                  ))}
+                </div>
                 <div className="form-fields payer-fields">
                   <input required maxLength={160} value={payerName} onChange={(e) => setPayerName(e.target.value)} placeholder="Nom du titulaire du compte payeur" />
                   <input required inputMode="tel" value={payerPhone} onChange={(e) => { setPayerPhone(e.target.value); setCheckoutQuote(null); }} placeholder="Numéro utilisé pour payer" />
@@ -429,12 +469,12 @@ export default function EventCheckoutPage() {
               {visibleCheckoutQuote && (
                 <div className="order-summary">
                   <div><span>Prix des billets</span><strong>{formatMoney(visibleCheckoutQuote.ticket_amount, visibleCheckoutQuote.currency)}</strong></div>
-                  <div><span>{visibleCheckoutQuote.provider === "marzpay" ? "Frais MarzPay · à votre charge" : "Frais d'encaissement"}</span><strong>{formatMoney(visibleCheckoutQuote.customer_fee_amount, visibleCheckoutQuote.currency)}</strong></div>
+                  <div><span>{visibleCheckoutQuote.provider === "monerails" ? "Frais Monerails · à votre charge" : visibleCheckoutQuote.provider === "marzpay" ? "Frais MarzPay · à votre charge" : "Frais d'encaissement"}</span><strong>{formatMoney(visibleCheckoutQuote.customer_fee_amount, visibleCheckoutQuote.currency)}</strong></div>
                 </div>
               )}
-              {visibleCheckoutQuote?.provider === "marzpay" && (
+              {visibleCheckoutQuote && ["marzpay", "monerails"].includes(visibleCheckoutQuote.provider) && (
                 <p className="fee-disclosure">
-                  Ces frais d'encaissement sont facturés par MarzPay et restent à votre charge. Le montant exact est calculé selon le tarif applicable à la transaction et vous est présenté avant confirmation.
+                  Ces frais d'encaissement sont facturés par {visibleCheckoutQuote.provider === "monerails" ? "Monerails" : "MarzPay"} et restent à votre charge. Le montant estimé est présenté avant confirmation.
                 </p>
               )}
               <p className="fee-disclosure">
@@ -470,16 +510,32 @@ export default function EventCheckoutPage() {
               {!isPaid && (
                 <div className="payment-instructions">
                   <div className="instruction-title"><Wallet size={18} /><strong>Instructions de paiement</strong></div>
-                  {paymentInstructions?.mode === "ussd_push" ? (
+                  {paymentInstructions?.mode && paymentInstructions.mode !== "manual_transfer" ? (
                     <>
-                      <p>Une demande de paiement Airtel Money a été envoyée au numéro renseigné. Confirmez-la sur votre téléphone.</p>
+                      <p>{paymentInstructions.instructions || "Suivez la demande de paiement envoyée sur votre téléphone."}</p>
+                      {paymentInstructions.ussd_code && <strong className="payment-number">{paymentInstructions.ussd_code}</strong>}
+                      {paymentInstructions.payment_url && <a className="button button-dark full-button" href={paymentInstructions.payment_url} target="_blank" rel="noreferrer">Ouvrir la page de paiement <ArrowUpRight size={16} /></a>}
+                      {paymentInstructions.mode === "otp" && order.order.payment_status === "pending_payment" && (
+                        <div className="manual-code-form">
+                          <input
+                            value={monerailsOtpCode}
+                            onChange={(event) => setMonerailsOtpCode(event.target.value)}
+                            maxLength={32}
+                            inputMode="numeric"
+                            placeholder="Code reçu de l'opérateur"
+                          />
+                          <button type="button" className="button button-dark full-button" onClick={submitMonerailsOtp} disabled={saving || !monerailsOtpCode.trim()}>
+                            {saving ? <LoaderCircle className="spin" size={18} /> : <CheckCircle2 size={18} />} Valider le code
+                          </button>
+                        </div>
+                      )}
                       <strong className="payment-number">{formatMoney(order.order.checkout_amount ?? order.order.total_amount, order.order.currency)}</strong>
                       <p className="instruction-note">Ne relancez pas une deuxième demande. Le statut sera actualisé automatiquement après confirmation du prestataire.</p>
                     </>
                   ) : (
                     <>
-                      <p>Effectuez le transfert via Airtel Money vers le numéro de collecte indiqué :</p>
-                      <strong className="payment-number">{paymentInstructions?.recipient_number || event.airtel_money_number || "Numéro non renseigné"}</strong>
+                      <p>Effectuez le transfert via {paymentInstructions?.provider === "moov_money" ? "Moov Money" : "Airtel Money"} vers le numéro de collecte indiqué :</p>
+                      <strong className="payment-number">{paymentInstructions?.recipient_number || (paymentInstructions?.provider === "moov_money" ? event.moov_money_number : event.airtel_money_number) || "Numéro non renseigné"}</strong>
                       {(paymentInstructions?.instructions || event.payment_instructions) && <p className="instruction-note">{paymentInstructions?.instructions || event.payment_instructions}</p>}
                       {order.order.payment_status === "pending_payment" && <button type="button" className="button button-dark full-button" onClick={submitPayment} disabled={saving}>{saving ? <LoaderCircle className="spin" size={18} /> : <CheckCircle2 size={18} />} J'ai effectué le paiement</button>}
                     </>
