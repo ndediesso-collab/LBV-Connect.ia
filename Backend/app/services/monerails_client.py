@@ -121,11 +121,10 @@ class MonerailsClient:
         if not response.is_success:
             error = payload.get("error") if isinstance(payload, dict) else {}
             error = error if isinstance(error, dict) else {}
-            message = str(
-                error.get("message")
-                or payload.get("message") if isinstance(payload, dict) else ""
-                or f"Monerails a répondu HTTP {response.status_code}."
-            )
+            message_value = error.get("message")
+            if not message_value and isinstance(payload, dict):
+                message_value = payload.get("message")
+            message = str(message_value or f"Monerails a répondu HTTP {response.status_code}.")
             code = str(error.get("code") or error.get("type") or "") or None
             raise MonerailsError(
                 message,
