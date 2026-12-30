@@ -333,7 +333,7 @@ begin
         business_id,provider,amount,currency,payout_operator,payout_phone,status,
         requested_by_user_id,provider_reference,provider_fee_amount,total_debit_amount
     ) values (
-        p_business_id,'monerails',p_amount,'XAF','airtel_money',p_payout_phone,'processing',
+        p_business_id,'monerails',p_amount,'XAF',p_payout_operator,p_payout_phone,'processing',
         p_user_id,p_provider_reference::text,p_provider_fee_amount,p_total_debit_amount
     ) returning * into v_request;
 
