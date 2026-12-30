@@ -313,6 +313,7 @@ begin
        or p_total_debit_amount is distinct from p_amount+p_provider_fee_amount
        or p_payout_operator not in ('airtel_money','moov_money')
        or p_payout_phone is null or p_payout_phone !~ '^\+241[0-9]{8}$'
+       or p_payout_recipient_name is null or char_length(btrim(p_payout_recipient_name)) not between 2 and 80
        or p_provider_reference is null then
         raise exception 'Invalid Monerails payout details' using errcode='22023';
     end if;
