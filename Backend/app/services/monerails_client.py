@@ -139,8 +139,8 @@ class MonerailsClient:
         digits = "".join(character for character in str(phone or "") if character.isdigit())
         if digits.startswith("00"):
             digits = digits[2:]
-        if digits.startswith("0"):
-            digits = "241" + digits[1:]
+        if len(digits) == 8:
+            return "241" + digits
         if digits.startswith("241") and len(digits) == 11:
             return digits
         raise MonerailsError("Le numéro Mobile Money doit être un numéro gabonais valide (+241…).")
