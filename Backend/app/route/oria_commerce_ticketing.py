@@ -620,6 +620,39 @@ def checkin_ticket(
 
 
 
+
+@public_router.post("/webhooks/monerails")
+async def receive_monerails_webhook(
+    request: Request,
+    monerail_signature: str | None = Header(default=None, alias="Monerail-Signature"),
+):
+    raw_body = await request.body()
+    if not ticketing_service.verify_monerails_webhook_signature(raw_body, monerail_signature):
+        raise HTTPException(status_code=401, detail="Signature webhook Monerails invalide.")
+
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="Corps webhook Monerails invalide.") from exc
+    if not isinstance(payload, dict) or payload.get("object") != "event":
+        raise HTTPException(status_code=400, detail="Payload webhook Monerails invalide.")
+
+    result = _run(ticketing_service.handle_monerails_webhook, payload)
+    if result.get("status") == "completed" and not result.get("duplicate") and result.get("order_id"):
+        try:
+            email_delivery = _run(
+                ticket_delivery_service.send_paid_order_email,
+                str(result["owner_user_id"]),
+                str(result["event_id"]),
+                str(result["order_id"]),
+            )
+            result["email_delivery"] = email_delivery
+        except Exception:
+            # A mail failure must not cause Monerails to replay ticket fulfillment.
+            logger.exception("Monerails webhook ticket email delivery failed (order_id=%s)", result.get("order_id"))
+    return {"received": True, "result": result}
+
+
 @public_router.post("/webhooks/marzpay")
 async def receive_marzpay_webhook(
     request: Request,
