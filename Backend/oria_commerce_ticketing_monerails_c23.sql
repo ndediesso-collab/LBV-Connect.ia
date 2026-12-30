@@ -2,6 +2,9 @@
 
 -- Adds an isolated Monerails path while preserving the existing manual and MarzPay RPCs.
 
+alter table public.oria_commerce_ticketing_payout_requests
+  add column if not exists payout_recipient_name text;
+
 
 
 alter table public.oria_commerce_ticketing_payment_attempts
