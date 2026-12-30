@@ -1619,3 +1619,10 @@ html, body { width:100%; max-width:100%; margin:0; overflow-x:clip; }
   .event-banner-actions { width:100%; }
   .event-banner-actions .button { flex:1; }
 }
+
+
+.payment-method-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.payment-method-option { display: flex; align-items: center; justify-content: center; gap: 9px; min-height: 46px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 11px; background: #fff; color: var(--ink); font-size: 11px; font-weight: 700; cursor: pointer; transition: border-color .18s ease, background .18s ease, transform .18s ease; }
+.payment-method-option:hover { border-color: #9d8b98; transform: translateY(-1px); }
+.payment-method-option.selected { border-color: var(--deep-prune); background: #f8f2f6; color: var(--deep-prune); box-shadow: inset 0 0 0 1px var(--deep-prune); }
+.manual-code-form { display: grid; gap: 9px; margin: 12px 0; }
