@@ -227,6 +227,12 @@ class PublicPaymentSubmissionBody(BaseModel):
     payer_name: str | None = Field(default=None, min_length=2, max_length=160)
     payer_phone: str | None = Field(default=None, min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
 
+class PublicMonerailsAuthorizeBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    access_token: str = Field(min_length=32, max_length=256)
+    code: str = Field(min_length=1, max_length=32)
+
+
 class EventAssistantLinkBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     assistant_id: UUID
@@ -716,6 +722,16 @@ def quote_public_checkout(slug: str, body: PublicCheckoutQuoteBody):
 @public_router.post("/events/{slug}/orders", status_code=201)
 def create_public_order(slug: str, body: PublicOrderBody):
     return _run(ticketing_service.create_public_order, slug, body.model_dump())
+
+
+@public_router.post("/orders/monerails/authorize")
+def authorize_monerails_collection(body: PublicMonerailsAuthorizeBody):
+    result = _run(
+        ticketing_service.authorize_monerails_collection,
+        body.access_token,
+        body.code,
+    )
+    return {"authorization": result}
 
 
 @public_router.post("/orders/payment-submission")
