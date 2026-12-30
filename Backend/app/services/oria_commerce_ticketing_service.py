@@ -472,6 +472,12 @@ class OriaCommerceTicketingService:
         if expected_amount != ticket_amount or expected_fee != 0:
             raise CommerceError(409, "Le prix du billet a changé. Actualise le récapitulatif.")
 
+        client = SafriPayClient()
+        try:
+            client.ensure_ready()
+        except SafriPayError as exc:
+            raise CommerceError(503, str(exc)) from exc
+
         provider_reference = str(uuid4())
         raw_token, token_hash = _token()
         order = self._object("oria_commerce_public_order_create_safripay_v1", {
@@ -492,6 +498,7 @@ class OriaCommerceTicketingService:
             "p_order_id": _uuid(order.get("id"), "commande"),
             "p_provider_reference": provider_reference,
             "p_checkout_amount": ticket_amount,
+            "p_customer_fee_amount": 0,
         })
 
         redirect_url = os.getenv("SAFRIPAY_REDIRECT_URL", "").strip()
@@ -526,7 +533,7 @@ class OriaCommerceTicketingService:
             )
 
         try:
-            response = SafriPayClient().create_checkout_order(
+            response = client.create_checkout_order(
                 amount=ticket_amount,
                 currency="XAF",
                 client_order_id=provider_reference,
