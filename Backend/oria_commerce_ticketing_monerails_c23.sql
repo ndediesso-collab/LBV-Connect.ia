@@ -285,7 +285,7 @@ end;
 $function$
 
 
-CREATE OR REPLACE FUNCTION public.oria_commerce_ticketing_monerails_payout_prepare_v1(p_user_id uuid, p_business_id uuid, p_amount bigint, p_provider_fee_amount bigint, p_total_debit_amount bigint, p_payout_operator text, p_payout_phone text, p_provider_reference uuid)
+CREATE OR REPLACE FUNCTION public.oria_commerce_ticketing_monerails_payout_prepare_v1(p_user_id uuid, p_business_id uuid, p_amount bigint, p_provider_fee_amount bigint, p_total_debit_amount bigint, p_payout_operator text, p_payout_phone text, p_payout_recipient_name text, p_provider_reference uuid)
  RETURNS jsonb
  LANGUAGE plpgsql
  SECURITY DEFINER
@@ -330,10 +330,10 @@ begin
     end if;
 
     insert into public.oria_commerce_ticketing_payout_requests (
-        business_id,provider,amount,currency,payout_operator,payout_phone,status,
+        business_id,provider,amount,currency,payout_operator,payout_phone,payout_recipient_name,status,
         requested_by_user_id,provider_reference,provider_fee_amount,total_debit_amount
     ) values (
-        p_business_id,'monerails',p_amount,'XAF',p_payout_operator,p_payout_phone,'processing',
+        p_business_id,'monerails',p_amount,'XAF',p_payout_operator,p_payout_phone,p_payout_recipient_name,'processing',
         p_user_id,p_provider_reference::text,p_provider_fee_amount,p_total_debit_amount
     ) returning * into v_request;
 
@@ -541,8 +541,8 @@ revoke all on function public.oria_commerce_ticketing_monerails_collection_compl
 grant execute on function public.oria_commerce_ticketing_monerails_collection_complete_v1(uuid, uuid, bigint, bigint, bigint) to service_role;
 revoke all on function public.oria_commerce_ticketing_monerails_collection_failed_v1(uuid, text, text) from public, anon, authenticated;
 grant execute on function public.oria_commerce_ticketing_monerails_collection_failed_v1(uuid, text, text) to service_role;
-revoke all on function public.oria_commerce_ticketing_monerails_payout_prepare_v1(uuid, uuid, bigint, bigint, bigint, text, text, uuid) from public, anon, authenticated;
-grant execute on function public.oria_commerce_ticketing_monerails_payout_prepare_v1(uuid, uuid, bigint, bigint, bigint, text, text, uuid) to service_role;
+revoke all on function public.oria_commerce_ticketing_monerails_payout_prepare_v1(uuid, uuid, bigint, bigint, bigint, text, text, text, uuid) from public, anon, authenticated;
+grant execute on function public.oria_commerce_ticketing_monerails_payout_prepare_v1(uuid, uuid, bigint, bigint, bigint, text, text, text, uuid) to service_role;
 revoke all on function public.oria_commerce_ticketing_monerails_payout_started_v1(uuid, uuid, bigint) from public, anon, authenticated;
 grant execute on function public.oria_commerce_ticketing_monerails_payout_started_v1(uuid, uuid, bigint) to service_role;
 revoke all on function public.oria_commerce_ticketing_monerails_payout_failed_v1(uuid, text, text) from public, anon, authenticated;
