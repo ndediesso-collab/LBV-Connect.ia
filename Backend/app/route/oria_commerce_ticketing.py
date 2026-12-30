@@ -202,7 +202,7 @@ class PublicOrderBody(BaseModel):
     buyer_email: str | None = Field(default=None, max_length=320)
     payer_name: str = Field(min_length=2, max_length=160)
     payer_phone: str = Field(min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
-    payment_method: Literal["airtel_money", "moov_money"]
+    payment_method: Literal["airtel_money", "moov_money", "safripay_checkout"]
     expected_checkout_amount: int | None = Field(default=None, gt=0)
     expected_checkout_fee_amount: int | None = Field(default=None, ge=0)
 
@@ -652,6 +652,41 @@ async def receive_marzpay_webhook(
         except Exception:
             # A mail failure must not cause MarzPay to retry and replay payment fulfillment.
             logger.exception("MarzPay webhook ticket email delivery failed (order_id=%s)", result.get("order_id"))
+    return {"received": True, "result": result}
+
+
+
+@public_router.post("/webhooks/safripay")
+async def receive_safripay_webhook(
+    request: Request,
+    x_signature: str | None = Header(default=None, alias="X-Signature"),
+):
+    raw_body = await request.body()
+    if not ticketing_service.verify_safripay_webhook(raw_body, x_signature):
+        raise HTTPException(status_code=401, detail="Signature webhook SAFRIPAY invalide.")
+
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="Corps webhook SAFRIPAY invalide.") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Payload webhook SAFRIPAY invalide.")
+
+    result = _run(ticketing_service.handle_safripay_webhook, payload)
+    if result.get("status") == "completed" and not result.get("duplicate") and result.get("order_id"):
+        try:
+            email_delivery = _run(
+                ticket_delivery_service.send_paid_order_email,
+                str(result["owner_user_id"]),
+                str(result["event_id"]),
+                str(result["order_id"]),
+            )
+            result["email_delivery"] = email_delivery
+        except Exception:
+            logger.exception(
+                "SAFRIPAY webhook ticket email delivery failed (order_id=%s)",
+                result.get("order_id"),
+            )
     return {"received": True, "result": result}
 
 
