@@ -361,7 +361,8 @@ CREATE OR REPLACE FUNCTION public.oria_commerce_ticketing_monerails_payout_start
  SET search_path TO 'pg_catalog', 'public'
 AS $function$
 declare
-    v_request public.oria_commerce_ticketing_payout_requests%rowtype;\n    v_fee_delta bigint;
+    v_request public.oria_commerce_ticketing_payout_requests%rowtype;
+    v_fee_delta bigint;
 begin
     select * into v_request
       from public.oria_commerce_ticketing_payout_requests r
@@ -391,7 +392,7 @@ begin
                 'payout:'||v_request.id::text||':fee_adjustment','organizer','payout_fee_adjustment',
                 v_request.business_id,v_request.id,-v_fee_delta,'XAF',
                 'Ajustement des frais réels Monerails après confirmation du payout'
-            ) on conflict (entry_key) do nothing;
+            ) on conflict (entry_key) do update set amount=excluded.amount, description=excluded.description;
             if v_request.status='completed' then
                 update public.oria_commerce_ticketing_ledger_entries
                    set amount=v_request.total_debit_amount,
@@ -442,7 +443,7 @@ begin
         'payout:'||v_request.id::text||':released','organizer','payout_released',
         v_request.business_id,v_request.id,v_request.total_debit_amount,'XAF',
         'Réservation libérée après échec définitif du payout Monerails'
-    ) on conflict (entry_key) do nothing;
+    ) on conflict (entry_key) do update set amount=excluded.amount, description=excluded.description;
 
     return jsonb_build_object(
         'status',p_failure_status,'payout_request_id',v_request.id,
@@ -523,7 +524,7 @@ begin
         'payout:'||v_request.id::text||':clearing','clearing','payout_clearing',
         v_request.id,v_request.total_debit_amount,'XAF',
         'Reversement Monerails confirmé, frais prestataire inclus'
-    ) on conflict (entry_key) do nothing;
+    ) on conflict (entry_key) do update set amount=excluded.amount, description=excluded.description;
 
     return jsonb_build_object(
         'status','completed','duplicate',false,'payout_request_id',v_request.id,
