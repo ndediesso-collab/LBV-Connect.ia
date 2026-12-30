@@ -970,8 +970,8 @@ class OriaCommerceTicketingService:
         if not 32 <= len(token) <= 256:
             raise CommerceError(422, "Lien de commande invalide.")
         payment_code = str(code or "").strip()
-        if not payment_code or len(payment_code) > 32:
-            raise CommerceError(422, "Code de validation Mobile Money invalide.")
+        if not re.fullmatch(r"[0-9]{4,8}", payment_code):
+            raise CommerceError(422, "Le code de validation Mobile Money doit contenir 4 à 8 chiffres.")
         lookup = self._object("oria_commerce_ticketing_monerails_collection_get_for_token_v1", {
             "p_access_token_sha256": _hash_token(token),
         })
