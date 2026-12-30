@@ -77,7 +77,7 @@ begin
        or p_access_token_sha256 is null or p_access_token_sha256 !~ '^[0-9a-f]{64}$'
        or p_checkout_amount is null or p_checkout_fee_amount is null
        or p_checkout_fee_amount < 0 or p_checkout_amount <> v_total + p_checkout_fee_amount then
-        raise exception 'Invalid Monerails marketplace order details' using errcode='22023';
+        raise exception 'Invalid marketplace order details' using errcode='22023';
     end if;
 
     if (v_event.sales_open_at is not null and now()<v_event.sales_open_at)
