@@ -1,7 +1,8 @@
 """ORIA Commerce C3 ticketing service.
 
 One transaction engine serves dashboard sales, public checkout and future assistant sales.
-Payments are manually verified in this MVP; no provider API is called here.
+Manual verification remains available; provider-backed checkout and payout adapters are
+kept behind server-side configuration and signed webhooks.
 """
 from __future__ import annotations
 
