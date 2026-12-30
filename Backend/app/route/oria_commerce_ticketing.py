@@ -171,6 +171,7 @@ class PayoutRequestBody(BaseModel):
     amount: int = Field(gt=0, le=100000000000)
     payout_operator: Literal["airtel_money", "moov_money"]
     payout_phone: str = Field(min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
+    payout_recipient_name: str | None = Field(default=None, min_length=2, max_length=80)
     expected_provider_fee_amount: int | None = Field(default=None, ge=0)
     expected_total_debit_amount: int | None = Field(default=None, gt=0)
 
@@ -323,7 +324,7 @@ def create_ticketing_payout_request(
     request = _run(
         ticketing_service.create_ticketing_payout_request,
         user_id, str(business_id), body.amount, body.payout_operator, body.payout_phone,
-        body.expected_provider_fee_amount, body.expected_total_debit_amount,
+        body.expected_provider_fee_amount, body.expected_total_debit_amount, body.payout_recipient_name,
     )
     return {"payout_request": request}
 
