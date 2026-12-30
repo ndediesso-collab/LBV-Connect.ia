@@ -264,13 +264,16 @@ class OriaCommerceTicketingService:
         payment_mode = os.getenv("TICKETING_PAYMENT_ADAPTER", "manual").strip().lower()
         if payment_mode == "monerails":
             event["payment_mode"] = "ussd_push"
+            event["payment_provider"] = "monerails"
             event["payment_methods"] = ["airtel_money", "moov_money"]
         elif payment_mode == "marzpay":
             # MarzPay currently documents Airtel Money only for Gabon.
             event["payment_mode"] = "ussd_push"
+            event["payment_provider"] = "marzpay"
             event["payment_methods"] = ["airtel_money"]
         else:
             event["payment_mode"] = "manual_transfer"
+            event["payment_provider"] = "manual_mobile_money"
             event["payment_methods"] = [
                 method for method, number in (
                     ("airtel_money", event.get("airtel_money_number")),
