@@ -305,7 +305,7 @@ export default function OrganizerWalletPage() {
             </div>
 
             <p className="wallet-fee-policy">
-              ORIA TICKET retient 250 FCFA sur chaque billet payant confirmé. Cette commission est prélevée sur le prix de vente avant le calcul de votre revenu net, et non ajoutée comme frais de retrait. Les frais d'encaissement MarzPay sont présentés séparément à l'acheteur ; les frais de retrait MarzPay sont à votre charge et sont déduits de votre portefeuille après affichage du devis.
+              ORIA TICKET retient 250 FCFA sur chaque billet payant confirmé. Cette commission est prélevée sur le prix du billet avant le calcul de votre revenu net. Les frais d'encaissement sont présentés séparément à l'acheteur ; les frais de décaissement sont à votre charge et sont déduits de votre portefeuille après affichage du devis.
             </p>
 
             <div className="wallet-layout">
