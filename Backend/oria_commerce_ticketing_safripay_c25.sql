@@ -71,6 +71,14 @@ alter table public.oria_commerce_ticket_orders
     add constraint oria_commerce_ticket_orders_payment_method_check
     check (payment_method in ('airtel_money','moov_money','cash','other','safripay_checkout'));
 
+-- Keep the downstream Commerce payment mirror compatible with SAFRIPAY Checkout.
+-- Ticket order status transitions mirror into oria_commerce_payments.
+alter table public.oria_commerce_payments
+    drop constraint if exists oria_commerce_payments_payment_method_check;
+alter table public.oria_commerce_payments
+    add constraint oria_commerce_payments_payment_method_check
+    check (payment_method in ('airtel_money','moov_money','cash','bank_transfer','card','cheque','other','safripay_checkout'));
+
 alter table public.oria_commerce_ticketing_payment_attempts enable row level security;
 revoke all on table public.oria_commerce_ticketing_payment_attempts
     from public, anon, authenticated, service_role;
