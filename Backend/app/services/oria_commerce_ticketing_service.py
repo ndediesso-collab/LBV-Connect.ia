@@ -1531,7 +1531,8 @@ class OriaCommerceTicketingService:
 
     def _create_monerails_payout_request(
         self, user_id: str, business_id: str, amount: int, payout_operator: str,
-        payout_phone: str, expected_provider_fee_amount: int | None = None,
+        payout_phone: str, payout_recipient_name: str,
+        expected_provider_fee_amount: int | None = None,
         expected_total_debit_amount: int | None = None,
     ) -> dict[str, Any]:
         quote = self.quote_ticketing_payout(amount, payout_operator, payout_phone)
@@ -1543,20 +1544,9 @@ class OriaCommerceTicketingService:
         ):
             raise CommerceError(409, "Les frais de retrait ont changé. Actualisez le devis avant de confirmer.")
 
-        try:
-            response = (
-                self.client.table("oria_commerce_businesses")
-                .select("name")
-                .eq("id", _uuid(business_id, "entreprise"))
-                .limit(1)
-                .execute()
-            )
-            rows = getattr(response, "data", None) or []
-            recipient_name = str(rows[0].get("name") or "").strip() if rows and isinstance(rows[0], dict) else ""
-        except Exception as exc:
-            raise CommerceError(503, "Impossible de récupérer le nom de l'organisateur pour le payout.") from exc
+        recipient_name = str(payout_recipient_name or "").strip()
         if not 2 <= len(recipient_name) <= 80:
-            raise CommerceError(422, "Le nom de l'organisateur doit contenir entre 2 et 80 caractères pour le payout.")
+            raise CommerceError(422, "Saisis le nom légal du titulaire du compte de décaissement (2 à 80 caractères).")
 
         reference = str(uuid4())
         prepared = self._object("oria_commerce_ticketing_monerails_payout_prepare_v1", {
@@ -1567,6 +1557,7 @@ class OriaCommerceTicketingService:
             "p_total_debit_amount": quote["total_debit_amount"],
             "p_payout_operator": payout_operator,
             "p_payout_phone": quote["payout_phone"],
+            "p_payout_recipient_name": recipient_name,
             "p_provider_reference": reference,
         })
         request = prepared.get("request") if isinstance(prepared.get("request"), dict) else {}
@@ -1609,13 +1600,13 @@ class OriaCommerceTicketingService:
                     "p_transferred_amount": quote["amount"],
                 })
                 return {
-                    "request": completed, "available_balance": prepared.get("available_balance"),
+                    "request": completed, "available_balance": max(0, int(prepared.get("available_balance") or 0) - (actual_fee - quote["provider_fee_amount"])),
                     "provider": "monerails", "automatic": True, "status": "completed",
                     "provider_fee_amount": actual_fee,
                     "total_debit_amount": quote["amount"] + actual_fee,
                 }
             return {
-                "request": started, "available_balance": prepared.get("available_balance"),
+                "request": started, "available_balance": max(0, int(prepared.get("available_balance") or 0) - (actual_fee - quote["provider_fee_amount"])),
                 "provider": "monerails", "automatic": True, "status": "processing",
                 "provider_fee_amount": actual_fee,
                 "total_debit_amount": quote["amount"] + actual_fee,
@@ -1672,6 +1663,7 @@ class OriaCommerceTicketingService:
         payout_phone: str,
         expected_provider_fee_amount: int | None = None,
         expected_total_debit_amount: int | None = None,
+        payout_recipient_name: str | None = None,
     ) -> dict[str, Any]:
         try:
             requested_amount = int(amount)
@@ -1683,8 +1675,11 @@ class OriaCommerceTicketingService:
         phone = str(payout_phone or "").strip()
         adapter_mode = os.getenv("TICKETING_PAYMENT_ADAPTER", "manual").strip().lower()
         if adapter_mode == "monerails":
+            if os.getenv("MONERAILS_PAYOUT_ENABLED", "false").strip().lower() != "true":
+                raise CommerceError(503, "Les décaissements Monerails sont désactivés jusqu'à la validation des tests de production.")
             return self._create_monerails_payout_request(
                 user_id, business_id, requested_amount, operator, phone,
+                str(payout_recipient_name or ""),
                 expected_provider_fee_amount, expected_total_debit_amount,
             )
         if adapter_mode == "marzpay":
