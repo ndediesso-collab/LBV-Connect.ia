@@ -60,10 +60,20 @@ class SafriPayClient:
         self.timeout = timeout
         self.transport = transport
 
+    def ensure_ready(self) -> None:
+        """Fail before reserving a ticket order when mandatory secrets are absent."""
+        self._auth_headers()
+        if not self.webhook_secret:
+            raise SafriPayError(
+                "Le secret webhook SAFRIPAY n'est pas configuré côté serveur.",
+                definitive=True,
+            )
+
     def _auth_headers(self) -> dict[str, str]:
         if not self.api_key or not self.api_secret:
             raise SafriPayError(
-                "Les identifiants SAFRIPAY Checkout ne sont pas configurés côté serveur."
+                "Les identifiants SAFRIPAY Checkout ne sont pas configurés côté serveur.",
+                definitive=True,
             )
         return {
             "X-Api-Key": self.api_key,
