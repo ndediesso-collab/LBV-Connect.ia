@@ -206,11 +206,11 @@ export default function EventCheckoutPage() {
               const restoredMethod = savedOrder.order.payment_method as "airtel_money" | "moov_money";
               if (payload.event.payment_mode === "ussd_push") {
                 setPaymentInstructions({
-                  adapter: "marzpay",
+                  adapter: payload.event.payment_provider || "manual_mobile_money",
                   mode: "ussd_push",
-                  provider: "airtel_money",
+                  provider: restoredMethod,
                   status: "processing",
-                  instructions: "Validez la demande de paiement dans votre menu Airtel Money.",
+                  instructions: "Validez la demande de paiement dans votre menu " + (restoredMethod === "moov_money" ? "Moov Money" : "Airtel Money") + ".",
                   automatic_confirmation: true,
                   issues_tickets: false
                 });
