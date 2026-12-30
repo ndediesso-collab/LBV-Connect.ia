@@ -196,6 +196,8 @@ export default function EventCheckoutPage() {
                 const parsed = JSON.parse(savedPayment) as PaymentInstructions;
                 if (
                   parsed?.mode === "ussd_push" ||
+                  parsed?.mode === "otp" ||
+                  parsed?.mode === "redirect" ||
                   (parsed?.mode === "manual_transfer" && parsed.recipient_number)
                 ) setPaymentInstructions(parsed);
               } catch {
@@ -520,8 +522,10 @@ export default function EventCheckoutPage() {
                           <input
                             value={monerailsOtpCode}
                             onChange={(event) => setMonerailsOtpCode(event.target.value)}
-                            maxLength={32}
+                            maxLength={8}
+                            minLength={4}
                             inputMode="numeric"
+                            pattern="[0-9]{4,8}"
                             placeholder="Code reçu de l'opérateur"
                           />
                           <button type="button" className="button button-dark full-button" onClick={submitMonerailsOtp} disabled={saving || !monerailsOtpCode.trim()}>
