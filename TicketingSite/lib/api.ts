@@ -31,6 +31,7 @@ export type PublicEvent = EventSummary & {
   moov_money_number: string | null;
   payment_instructions: string | null;
   payment_mode?: "manual_transfer" | "ussd_push";
+  payment_provider?: "manual_mobile_money" | "marzpay" | "monerails";
   payment_methods?: Array<"airtel_money" | "moov_money">;
   ticket_types: TicketType[];
 };
