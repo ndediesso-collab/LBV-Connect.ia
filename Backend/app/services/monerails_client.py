@@ -139,6 +139,8 @@ class MonerailsClient:
         digits = "".join(character for character in str(phone or "") if character.isdigit())
         if digits.startswith("00"):
             digits = digits[2:]
+        if digits.startswith("0") and len(digits) == 9:
+            return "241" + digits[1:]
         if len(digits) == 8:
             return "241" + digits
         if digits.startswith("241") and len(digits) == 11:
@@ -187,10 +189,9 @@ class MonerailsClient:
         body = {
             "amount": amount,
             "currency": MONERAILS_CURRENCY,
-            "country": MONERAILS_COUNTRY,
             "phone": self.normalize_phone(phone),
             "operator": self.operator_code(operator),
-            "customer": {"name": name},
+            "customer": {"name": name, "country": MONERAILS_COUNTRY},
             "description": str(description or "Billet ORIA TICKET")[:500],
             "client_reference": reference,
             "metadata": dict(metadata or {}),
