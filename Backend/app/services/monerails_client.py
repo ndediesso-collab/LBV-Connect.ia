@@ -39,7 +39,7 @@ class MonerailsError(RuntimeError):
         self.definitive = (
             status_code is not None
             and 400 <= status_code < 500
-            and status_code != 429
+            and status_code != 408
         )
 
 
