@@ -628,7 +628,7 @@ class OriaCommerceTicketingService:
         if status == "paid" or event_type == "order.paid":
             # A paid event is only a hint. The authenticated GET above is authoritative.
             if status != "paid":
-                return {"status": "ignored", "reason": "provider_order_not_paid"}
+                raise CommerceError(503, "SAFRIPAY signale un paiement, mais son statut serveur n'est pas encore payé.")
             amount = SafriPayClient.amount_to_xaf(status_data.get("amount"))
             currency = str(status_data.get("currency") or "").upper()
             result = self._object("oria_commerce_ticketing_safripay_collection_complete_v1", {
@@ -639,9 +639,9 @@ class OriaCommerceTicketingService:
             })
             return result
 
-        if status == "expired" or event_type == "order.expired":
+        if status in {"expired", "cancelled", "failed"} or event_type == "order.expired":
             if status not in {"expired", "cancelled", "failed"}:
-                return {"status": "ignored", "reason": "provider_order_not_expired"}
+                raise CommerceError(503, "SAFRIPAY signale une expiration, mais son statut serveur n'est pas encore final.")
             return self._object("oria_commerce_ticketing_safripay_collection_failed_v1", {
                 "p_provider_reference": provider_reference,
                 "p_failure_note": f"SAFRIPAY order {status or event_type}",

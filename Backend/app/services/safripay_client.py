@@ -207,7 +207,11 @@ class SafriPayClient:
         identifier = str(order_id_or_client_order_id or "").strip()
         if not identifier or len(identifier) > 160:
             raise SafriPayError("Identifiant de commande SAFRIPAY invalide.", definitive=True)
-        return self._request("GET", "/checkout/orders/" + quote(identifier, safe=""))
+        data = self._request("GET", "/checkout/orders/" + quote(identifier, safe=""))
+        nested_order = data.get("order")
+        if isinstance(nested_order, dict):
+            return {**data, **nested_order}
+        return data
 
     def verify_webhook_signature(
         self,

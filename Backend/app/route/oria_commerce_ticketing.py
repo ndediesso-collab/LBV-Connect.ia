@@ -212,7 +212,7 @@ class PublicCheckoutQuoteBody(BaseModel):
     ticket_type_id: UUID
     quantity: int = Field(ge=1, le=8)
     payer_phone: str = Field(min_length=9, max_length=16, pattern=r"^\+[1-9][0-9]{7,14}$")
-    payment_method: Literal["airtel_money", "moov_money"]
+    payment_method: Literal["airtel_money", "moov_money", "safripay_checkout"]
 
 
 class PublicViewTrackBody(BaseModel):
