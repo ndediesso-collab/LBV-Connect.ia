@@ -961,6 +961,28 @@ class OriaCommerceTicketingService:
 
         return {"status": "ignored", "event_type": event_type, "provider_status": status}
 
+
+    def authorize_monerails_collection(self, access_token: str, code: str) -> dict[str, Any]:
+        token = str(access_token or "").strip()
+        if not 32 <= len(token) <= 256:
+            raise CommerceError(422, "Lien de commande invalide.")
+        payment_code = str(code or "").strip()
+        if not payment_code or len(payment_code) > 32:
+            raise CommerceError(422, "Code de validation Mobile Money invalide.")
+        lookup = self._object("oria_commerce_ticketing_monerails_collection_get_for_token_v1", {
+            "p_access_token_sha256": _hash_token(token),
+        })
+        collection_id = _uuid(lookup.get("provider_transaction_uuid"), "encaissement Monerails")
+        try:
+            response = MonerailsClient().authorize_collection(collection_id, payment_code)
+        except MonerailsError as exc:
+            raise CommerceError(422 if exc.definitive else 503, str(exc)) from exc
+        next_action = response.get("next_action") if isinstance(response.get("next_action"), dict) else {}
+        return {
+            "status": str(response.get("status") or "processing"),
+            "instructions": str(next_action.get("message") or "Votre code a été transmis. Le statut sera actualisé après confirmation de l'opérateur."),
+        }
+
     def submit_public_payment(
         self, access_token: str, payer_name: str | None = None, payer_phone: str | None = None,
     ) -> dict[str, Any]:
