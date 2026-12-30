@@ -244,6 +244,20 @@ class MonerailsClient:
             json_body=body,
         )
 
+    def authorize_collection(self, collection_id: str, code: str) -> dict[str, Any]:
+        normalized_id = str(collection_id or "").strip()
+        if not normalized_id:
+            raise MonerailsError("Identifiant d'encaissement Monerails manquant.")
+        payment_code = str(code or "").strip()
+        if not payment_code or len(payment_code) > 32:
+            raise MonerailsError("Code de validation Mobile Money invalide.")
+        return self._request(
+            "POST",
+            f"/collections/{normalized_id}/authorize",
+            idempotency_key=f"authorize_{normalized_id}_{hashlib.sha256(payment_code.encode()).hexdigest()[:16]}",
+            json_body={"code": payment_code},
+        )
+
     def get_collection(self, collection_id: str) -> dict[str, Any]:
         return self._request("GET", f"/collections/{collection_id}")
 
