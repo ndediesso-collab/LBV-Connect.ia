@@ -551,3 +551,43 @@ revoke all on function public.oria_commerce_ticketing_monerails_payout_ambiguous
 grant execute on function public.oria_commerce_ticketing_monerails_payout_ambiguous_v1(uuid, text) to service_role;
 revoke all on function public.oria_commerce_ticketing_monerails_payout_complete_v1(uuid, uuid, bigint) from public, anon, authenticated;
 grant execute on function public.oria_commerce_ticketing_monerails_payout_complete_v1(uuid, uuid, bigint) to service_role;
+
+
+CREATE OR REPLACE FUNCTION public.oria_commerce_ticketing_monerails_collection_get_for_token_v1(p_access_token_sha256 text)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO 'pg_catalog', 'public'
+AS $function$
+declare
+    v_order_id uuid;
+    v_transaction_id uuid;
+    v_attempt_status text;
+begin
+    if p_access_token_sha256 is null or p_access_token_sha256 !~ '^[0-9a-f]{64}$' then
+        raise exception 'Invalid order access token' using errcode='22023';
+    end if;
+    select o.id, a.provider_transaction_uuid, a.status
+      into v_order_id, v_transaction_id, v_attempt_status
+      from public.oria_commerce_ticket_orders o
+      join public.oria_commerce_ticketing_payment_attempts a on a.order_id=o.id
+     where o.access_token_sha256=p_access_token_sha256
+       and a.provider='monerails'
+     order by a.created_at desc
+     limit 1;
+    if not found or v_transaction_id is null then
+        raise exception 'Monerails collection not available for this order' using errcode='P0002';
+    end if;
+    if v_attempt_status in ('completed','failed','cancelled') then
+        raise exception 'Monerails collection is already in a terminal state' using errcode='55000';
+    end if;
+    return jsonb_build_object(
+        'order_id',v_order_id,
+        'provider_transaction_uuid',v_transaction_id,
+        'status',v_attempt_status
+    );
+end;
+$function$;
+
+revoke all on function public.oria_commerce_ticketing_monerails_collection_get_for_token_v1(text) from public, anon, authenticated;
+grant execute on function public.oria_commerce_ticketing_monerails_collection_get_for_token_v1(text) to service_role;
