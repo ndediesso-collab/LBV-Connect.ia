@@ -67,7 +67,7 @@ function phoneForApi(value: string) {
   const digits = trimmed.replace(/\D/g, "");
   if (trimmed.startsWith("+")) return "+" + digits;
   if (digits.startsWith("241")) return "+" + digits;
-  if (digits.startsWith("0")) return "+241" + digits.slice(1);
+  if (digits.length === 8) return "+241" + digits;
   return "+241" + digits;
 }
 
