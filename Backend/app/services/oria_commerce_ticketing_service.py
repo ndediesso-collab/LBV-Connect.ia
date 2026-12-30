@@ -19,6 +19,7 @@ from uuid import UUID, uuid4
 from app.services.oria_commerce_service import CommerceError
 from app.services.oria_commerce_ticketing_payments import get_ticketing_payment_adapter
 from app.services.marzpay_client import MarzPayClient, MarzPayError
+from app.services.monerails_client import MonerailsClient, MonerailsError
 
 
 PAYMENT_METHODS = {"airtel_money", "moov_money", "cash", "other"}
@@ -261,7 +262,10 @@ class OriaCommerceTicketingService:
             path = None
         event["banner_url"] = self._with_banner_url({"banner_storage_path": path}).get("banner_url")
         payment_mode = os.getenv("TICKETING_PAYMENT_ADAPTER", "manual").strip().lower()
-        if payment_mode == "marzpay":
+        if payment_mode == "monerails":
+            event["payment_mode"] = "ussd_push"
+            event["payment_methods"] = ["airtel_money", "moov_money"]
+        elif payment_mode == "marzpay":
             # MarzPay currently documents Airtel Money only for Gabon.
             event["payment_mode"] = "ussd_push"
             event["payment_methods"] = ["airtel_money"]
@@ -313,6 +317,8 @@ class OriaCommerceTicketingService:
 
     def create_public_order(self, slug: str, fields: Mapping[str, Any]) -> dict[str, Any]:
         mode = os.getenv("TICKETING_PAYMENT_ADAPTER", "manual").strip().lower()
+        if mode == "monerails":
+            return self.create_public_order_monerails(slug, fields)
         if mode == "marzpay":
             return self.create_public_order_marzpay(slug, fields)
 
@@ -373,7 +379,18 @@ class OriaCommerceTicketingService:
         payer_phone = str(fields.get("payer_phone") or "").strip()
         mode = os.getenv("TICKETING_PAYMENT_ADAPTER", "manual").strip().lower()
 
-        if mode == "marzpay":
+        if mode == "monerails":
+            if method not in ONLINE_PAYMENT_METHODS:
+                raise CommerceError(422, "Choisis Airtel Money ou Moov Money.")
+            if not re.fullmatch(r"\+241[0-9]{8}", payer_phone):
+                raise CommerceError(422, "Saisis un numéro Mobile Money gabonais au format +241XXXXXXXX.")
+            fee_rate_denominator = 965
+            checkout_amount = (ticket_amount * 1000 + fee_rate_denominator - 1) // fee_rate_denominator
+            fee = checkout_amount - ticket_amount
+            provider = "monerails"
+            total = checkout_amount
+
+        elif mode == "marzpay":
             if method != "airtel_money":
                 raise CommerceError(422, "MarzPay prend actuellement en charge Airtel Money au Gabon.")
             if not re.fullmatch(r"\+241[0-9]{8}", payer_phone):
@@ -680,6 +697,270 @@ class OriaCommerceTicketingService:
         })
 
 
+
+    @staticmethod
+    def _monerails_raw_amount(value: Any) -> int | None:
+        if isinstance(value, dict):
+            value = value.get("raw")
+        try:
+            return int(value) if value is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    def create_public_order_monerails(
+        self, slug: str, fields: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        method = str(fields.get("payment_method") or "").strip()
+        if method not in ONLINE_PAYMENT_METHODS:
+            raise CommerceError(422, "Choisis Airtel Money ou Moov Money.")
+        payer_name = str(fields.get("payer_name") or "").strip()
+        payer_phone = str(fields.get("payer_phone") or "").strip()
+        if not 2 <= len(payer_name) <= 80:
+            raise CommerceError(422, "Saisis le nom du titulaire du compte Mobile Money.")
+        if not re.fullmatch(r"\+241[0-9]{8}", payer_phone):
+            raise CommerceError(422, "Saisis un numéro gabonais au format +241XXXXXXXX.")
+
+        event = self.get_public_event(slug)
+        _ensure_event_not_ended(event)
+        ticket_type_id = _uuid(fields.get("ticket_type_id"), "catégorie de billet")
+        ticket_type = next(
+            (item for item in event.get("ticket_types", []) if str(item.get("id")) == ticket_type_id),
+            None,
+        )
+        if not isinstance(ticket_type, dict):
+            raise CommerceError(404, "Catégorie de billet introuvable.")
+        quantity = int(fields.get("quantity", 0))
+        if quantity < 1 or quantity > 8:
+            raise CommerceError(422, "La quantité doit être comprise entre 1 et 8.")
+        ticket_subtotal = int(ticket_type.get("unit_price") or 0) * quantity
+        if ticket_subtotal <= 0:
+            raise CommerceError(422, "Monerails ne prend pas en charge les commandes gratuites.")
+
+        # 3.5% collection fee is paid by the buyer. Gross-up so that the
+        # published fee rate is covered while the organizer ledger remains
+        # based on the face value of the tickets.
+        checkout_amount = (ticket_subtotal * 1000 + 964) // 965
+        customer_fee = checkout_amount - ticket_subtotal
+
+        expected_checkout_amount = fields.get("expected_checkout_amount")
+        expected_checkout_fee = fields.get("expected_checkout_fee_amount")
+        if expected_checkout_amount is None or expected_checkout_fee is None:
+            raise CommerceError(422, "Le devis des frais doit être confirmé avant le paiement.")
+        try:
+            expected_checkout_amount = int(expected_checkout_amount)
+            expected_checkout_fee = int(expected_checkout_fee)
+        except (TypeError, ValueError) as exc:
+            raise CommerceError(422, "Le devis des frais confirmé est invalide.") from exc
+        if expected_checkout_amount != checkout_amount or expected_checkout_fee != customer_fee:
+            raise CommerceError(409, "Le devis de paiement a changé. Actualisez les frais avant de confirmer.")
+
+        reference = str(uuid4())
+        raw_token, token_hash = _token()
+        try:
+            order = self._object("oria_commerce_public_order_create_v3", {
+                "p_slug": slug,
+                "p_ticket_type_id": ticket_type_id,
+                "p_quantity": quantity,
+                "p_buyer_name": str(fields.get("buyer_name", "")).strip(),
+                "p_buyer_phone": str(fields.get("buyer_phone", "")).strip(),
+                "p_buyer_email": str(fields.get("buyer_email", "")).strip() or None,
+                "p_payer_name": payer_name,
+                "p_payer_phone": payer_phone,
+                "p_payment_method": method,
+                "p_access_token_sha256": token_hash,
+                "p_checkout_amount": checkout_amount,
+                "p_checkout_fee_amount": customer_fee,
+            })
+            self._object("oria_commerce_ticketing_monerails_payment_attempt_create_v1", {
+                "p_order_id": _uuid(order.get("id"), "commande"),
+                "p_provider_reference": reference,
+                "p_checkout_amount": checkout_amount,
+                "p_customer_fee_amount": customer_fee,
+            })
+        except CommerceError:
+            raise
+
+        payment: dict[str, Any] = {
+            "adapter": "monerails",
+            "mode": "ussd_push",
+            "provider": method,
+            "status": "processing",
+            "instructions": "Une demande de paiement a été envoyée sur votre téléphone. Validez-la dans votre menu Mobile Money.",
+            "automatic_confirmation": True,
+            "issues_tickets": False,
+            "ticket_amount": ticket_subtotal,
+            "customer_fee_amount": customer_fee,
+            "checkout_amount": checkout_amount,
+            "provider_reference": reference,
+        }
+
+        try:
+            response = MonerailsClient().create_collection(
+                amount=checkout_amount,
+                phone=payer_phone,
+                customer_name=payer_name,
+                operator=method,
+                client_reference=reference,
+                description=f"Billet {str(event.get('title') or 'événement')}"[:500],
+                metadata={"order_id": str(order["id"])},
+            )
+            collection_id = str(response.get("id") or "")
+            if not collection_id:
+                raise MonerailsError("Monerails n'a pas renvoyé l'identifiant de l'encaissement.")
+            try:
+                UUID(collection_id)
+            except ValueError as exc:
+                raise MonerailsError("Identifiant de transaction Monerails invalide.") from exc
+            self._object("oria_commerce_ticketing_payment_attempt_started_v1", {
+                "p_provider_reference": reference,
+                "p_provider_transaction_uuid": collection_id,
+            })
+
+            next_action = response.get("next_action") if isinstance(response.get("next_action"), dict) else {}
+            action_type = str(next_action.get("type") or "customer_approval")
+            action_message = str(next_action.get("message") or "").strip()
+            if action_message:
+                payment["instructions"] = action_message
+            if next_action.get("ussd_code"):
+                payment["ussd_code"] = str(next_action["ussd_code"])
+            if next_action.get("url"):
+                payment["payment_url"] = str(next_action["url"])
+                payment["mode"] = "redirect"
+            elif action_type == "otp":
+                payment["mode"] = "otp"
+                payment["instructions"] = action_message or "Saisissez le code reçu de votre opérateur pour confirmer le paiement."
+            provider_status = str(response.get("status") or "pending")
+            payment["provider_status"] = provider_status
+            if provider_status in {"failed", "expired"}:
+                self._object("oria_commerce_ticketing_monerails_collection_failed_v1", {
+                    "p_provider_reference": reference,
+                    "p_failure_status": "cancelled" if provider_status == "expired" else "failed",
+                    "p_failure_note": str(response.get("failure_message") or provider_status)[:1000],
+                })
+                payment["status"] = "failed"
+                payment["instructions"] = "Le prestataire a refusé le paiement. Aucun billet n'a été émis."
+        except MonerailsError as exc:
+            if exc.definitive:
+                try:
+                    self._object("oria_commerce_ticketing_monerails_collection_failed_v1", {
+                        "p_provider_reference": reference,
+                        "p_failure_status": "failed",
+                        "p_failure_note": str(exc)[:1000],
+                    })
+                    payment["status"] = "failed"
+                    payment["instructions"] = "Le prestataire a refusé le paiement. Aucun billet n'a été émis."
+                except CommerceError:
+                    self._object("oria_commerce_ticketing_payment_attempt_ambiguous_v1", {
+                        "p_provider_reference": reference,
+                        "p_failure_note": str(exc)[:1000],
+                    })
+                    payment["status"] = "ambiguous"
+            else:
+                self._object("oria_commerce_ticketing_payment_attempt_ambiguous_v1", {
+                    "p_provider_reference": reference,
+                    "p_failure_note": str(exc)[:1000],
+                })
+                payment["status"] = "ambiguous"
+                payment["instructions"] = (
+                    "La réponse du prestataire est incertaine. Ne relancez pas le paiement ; "
+                    "la commande reste réservée pendant la vérification."
+                )
+        except CommerceError as exc:
+            try:
+                self._object("oria_commerce_ticketing_payment_attempt_ambiguous_v1", {
+                    "p_provider_reference": reference,
+                    "p_failure_note": str(exc)[:1000],
+                })
+            except CommerceError:
+                pass
+            payment["status"] = "ambiguous"
+            payment["instructions"] = "La réponse du prestataire est incertaine. Ne relancez pas le paiement."
+        return {"order": order, "access_token": raw_token, "payment": payment}
+
+    def verify_monerails_webhook_signature(
+        self, raw_body: bytes, signature_header: str | None,
+    ) -> bool:
+        return MonerailsClient.verify_webhook_signature(
+            raw_body=raw_body,
+            signature_header=signature_header,
+        )
+
+    def handle_monerails_webhook(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        event_type = str(payload.get("type") or "")
+        data = payload.get("data")
+        data = data if isinstance(data, dict) else {}
+        operation = data.get("object")
+        operation = operation if isinstance(operation, dict) else {}
+        client_reference = str(operation.get("client_reference") or "").strip()
+        if not client_reference:
+            raise CommerceError(422, "Webhook Monerails sans référence client.")
+        reference = _uuid(client_reference, "référence Monerails")
+        operation_id = _uuid(operation.get("id"), "transaction Monerails")
+        status = str(operation.get("status") or "")
+        if payload.get("livemode") is False and os.getenv("MONERAILS_EXPECT_LIVE_MODE", "").strip().lower() == "true":
+            raise CommerceError(401, "Webhook Monerails de test reçu sur le endpoint de production.")
+        if payload.get("livemode") is True and os.getenv("MONERAILS_EXPECT_LIVE_MODE", "").strip().lower() == "false":
+            raise CommerceError(401, "Webhook Monerails de production reçu sur le endpoint de test.")
+
+        if event_type == "collection.succeeded" and status == "succeeded":
+            amount = self._monerails_raw_amount(operation.get("amount"))
+            fee = self._monerails_raw_amount(operation.get("fee"))
+            net = self._monerails_raw_amount(operation.get("net"))
+            if amount is None or fee is None or net is None or amount < 0 or fee < 0 or net < 0:
+                return self._object("oria_commerce_ticketing_payment_attempt_ambiguous_v1", {
+                    "p_provider_reference": reference,
+                    "p_failure_note": "Webhook Monerails signé incomplet : montant, frais ou net manquant.",
+                })
+            return self._object("oria_commerce_ticketing_monerails_collection_complete_v1", {
+                "p_provider_reference": reference,
+                "p_provider_transaction_uuid": operation_id,
+                "p_collected_amount": amount,
+                "p_provider_fee_amount": fee,
+                "p_provider_net_amount": net,
+            })
+
+        if event_type in {"collection.failed", "collection.expired"} and status in {"failed", "expired"}:
+            return self._object("oria_commerce_ticketing_monerails_collection_failed_v1", {
+                "p_provider_reference": reference,
+                "p_failure_status": "cancelled" if status == "expired" else "failed",
+                "p_failure_note": str(operation.get("failure_message") or operation.get("failure_code") or status)[:1000],
+            })
+
+        if event_type == "payout.succeeded" and status == "succeeded":
+            amount = self._monerails_raw_amount(operation.get("amount"))
+            fee = self._monerails_raw_amount(operation.get("fee"))
+            if amount is None or fee is None or amount <= 0 or fee < 0:
+                return self._object("oria_commerce_ticketing_monerails_payout_ambiguous_v1", {
+                    "p_provider_reference": reference,
+                    "p_admin_note": "Webhook Monerails signé incomplet : montant ou frais payout manquant.",
+                })
+            self._object("oria_commerce_ticketing_monerails_payout_started_v1", {
+                "p_provider_reference": reference,
+                "p_provider_transaction_uuid": operation_id,
+                "p_provider_fee_amount": fee,
+            })
+            return self._object("oria_commerce_ticketing_monerails_payout_complete_v1", {
+                "p_provider_reference": reference,
+                "p_provider_transaction_uuid": operation_id,
+                "p_transferred_amount": amount,
+            })
+
+        if event_type == "payout.failed" and status == "failed":
+            fee = self._monerails_raw_amount(operation.get("fee"))
+            if fee is not None and fee >= 0:
+                self._object("oria_commerce_ticketing_monerails_payout_started_v1", {
+                    "p_provider_reference": reference,
+                    "p_provider_transaction_uuid": operation_id,
+                    "p_provider_fee_amount": fee,
+                })
+            return self._object("oria_commerce_ticketing_monerails_payout_failed_v1", {
+                "p_provider_reference": reference,
+                "p_failure_status": "failed",
+                "p_failure_note": str(operation.get("failure_message") or operation.get("failure_code") or status)[:1000],
+            })
+
+        return {"status": "ignored", "event_type": event_type, "provider_status": status}
+
     def submit_public_payment(
         self, access_token: str, payer_name: str | None = None, payer_phone: str | None = None,
     ) -> dict[str, Any]:
@@ -935,13 +1216,22 @@ class OriaCommerceTicketingService:
 
     def get_public_payment_capabilities(self) -> dict[str, Any]:
         """Expose public payment options without returning any provider credentials."""
-        marzpay = os.getenv("TICKETING_PAYMENT_ADAPTER", "manual").strip().lower() == "marzpay"
+        mode = os.getenv("TICKETING_PAYMENT_ADAPTER", "manual").strip().lower()
+        if mode == "monerails":
+            return {
+                "provider": "monerails",
+                "payment_mode": "ussd_push",
+                "payment_methods": ["airtel_money", "moov_money"],
+                "requires_event_destination": False,
+                "payout_operators": ["airtel_money", "moov_money"],
+            }
+        marzpay = mode == "marzpay"
         return {
             "provider": "marzpay" if marzpay else "manual_mobile_money",
             "payment_mode": "ussd_push" if marzpay else "manual_transfer",
-            "payment_methods": ["airtel_money"],
+            "payment_methods": ["airtel_money"] if marzpay else ["airtel_money", "moov_money"],
             "requires_event_destination": not marzpay,
-            "payout_operators": ["airtel_money"],
+            "payout_operators": ["airtel_money"] if marzpay else ["airtel_money", "moov_money"],
         }
 
     def get_marketplace_commercial_summary(
@@ -1003,7 +1293,11 @@ class OriaCommerceTicketingService:
             "p_user_id": _uuid(user_id, "utilisateur"),
             "p_business_id": _uuid(business_id, "entreprise"),
         })
-        if os.getenv("TICKETING_PAYMENT_ADAPTER", "manual").strip().lower() == "marzpay":
+        if os.getenv("TICKETING_PAYMENT_ADAPTER", "manual").strip().lower() == "monerails":
+            wallet["payout_provider"] = "monerails"
+            wallet["payout_automatic"] = os.getenv("MONERAILS_PAYOUT_ENABLED", "false").strip().lower() == "true"
+            wallet["payout_operators"] = ["airtel_money", "moov_money"]
+        elif os.getenv("TICKETING_PAYMENT_ADAPTER", "manual").strip().lower() == "marzpay":
             wallet["payout_provider"] = "marzpay"
             wallet["payout_automatic"] = os.getenv("MARZPAY_PAYOUT_ENABLED", "false").strip().lower() == "true"
             wallet["payout_operators"] = ["airtel_money"]
@@ -1035,6 +1329,22 @@ class OriaCommerceTicketingService:
         operator = str(payout_operator or "").strip()
         phone = str(payout_phone or "").strip()
         mode = os.getenv("TICKETING_PAYMENT_ADAPTER", "manual").strip().lower()
+        if mode == "monerails":
+            if operator not in {"airtel_money", "moov_money"}:
+                raise CommerceError(422, "Choisis Airtel Money ou Moov Money pour le retrait.")
+            if not re.fullmatch(r"\+241[0-9]{8}", phone):
+                raise CommerceError(422, "Saisis un numéro Mobile Money gabonais au format +241XXXXXXXX.")
+            fee = (requested_amount * 2 + 99) // 100
+            return {
+                "provider": "monerails",
+                "amount": requested_amount,
+                "provider_fee_amount": fee,
+                "total_debit_amount": requested_amount + fee,
+                "currency": "XAF",
+                "payout_operator": operator,
+                "payout_phone": phone,
+            }
+
         if mode == "marzpay":
             if operator != "airtel_money":
                 raise CommerceError(422, "MarzPay ne documente actuellement que les retraits Airtel Money au Gabon.")
@@ -1193,6 +1503,141 @@ class OriaCommerceTicketingService:
                 "detail": "Le résultat du transfert est incertain. Le montant reste réservé pendant la vérification.",
             }
 
+
+    def _create_monerails_payout_request(
+        self, user_id: str, business_id: str, amount: int, payout_operator: str,
+        payout_phone: str, expected_provider_fee_amount: int | None = None,
+        expected_total_debit_amount: int | None = None,
+    ) -> dict[str, Any]:
+        quote = self.quote_ticketing_payout(amount, payout_operator, payout_phone)
+        if expected_provider_fee_amount is None or expected_total_debit_amount is None:
+            raise CommerceError(422, "Le devis des frais de retrait doit être confirmé avant le transfert.")
+        if (
+            int(expected_provider_fee_amount) != int(quote["provider_fee_amount"])
+            or int(expected_total_debit_amount) != int(quote["total_debit_amount"])
+        ):
+            raise CommerceError(409, "Les frais de retrait ont changé. Actualisez le devis avant de confirmer.")
+
+        try:
+            response = (
+                self.client.table("oria_commerce_businesses")
+                .select("name")
+                .eq("id", _uuid(business_id, "entreprise"))
+                .limit(1)
+                .execute()
+            )
+            rows = getattr(response, "data", None) or []
+            recipient_name = str(rows[0].get("name") or "").strip() if rows and isinstance(rows[0], dict) else ""
+        except Exception as exc:
+            raise CommerceError(503, "Impossible de récupérer le nom de l'organisateur pour le payout.") from exc
+        if not 2 <= len(recipient_name) <= 80:
+            raise CommerceError(422, "Le nom de l'organisateur doit contenir entre 2 et 80 caractères pour le payout.")
+
+        reference = str(uuid4())
+        prepared = self._object("oria_commerce_ticketing_monerails_payout_prepare_v1", {
+            "p_user_id": _uuid(user_id, "utilisateur"),
+            "p_business_id": _uuid(business_id, "entreprise"),
+            "p_amount": quote["amount"],
+            "p_provider_fee_amount": quote["provider_fee_amount"],
+            "p_total_debit_amount": quote["total_debit_amount"],
+            "p_payout_operator": payout_operator,
+            "p_payout_phone": quote["payout_phone"],
+            "p_provider_reference": reference,
+        })
+        request = prepared.get("request") if isinstance(prepared.get("request"), dict) else {}
+        request_id = _uuid(request.get("id"), "demande de retrait")
+        client = MonerailsClient()
+        try:
+            response = client.create_payout(
+                amount=quote["amount"],
+                recipient_name=recipient_name,
+                phone=quote["payout_phone"],
+                operator=payout_operator,
+                client_reference=reference,
+                description="Reversement organisateur ORIA TICKET",
+                metadata={"payout_request_id": request_id, "business_id": business_id},
+            )
+            provider_id = _uuid(response.get("id"), "transaction Monerails")
+            actual_fee = self._monerails_raw_amount(response.get("fee"))
+            provider_status = str(response.get("status") or "processing")
+            if actual_fee is None or actual_fee < 0:
+                raise MonerailsError("Monerails n'a pas renvoyé les frais réels du payout.")
+            started = self._object("oria_commerce_ticketing_monerails_payout_started_v1", {
+                "p_provider_reference": reference,
+                "p_provider_transaction_uuid": provider_id,
+                "p_provider_fee_amount": actual_fee,
+            })
+            if provider_status == "failed":
+                failed = self._object("oria_commerce_ticketing_monerails_payout_failed_v1", {
+                    "p_provider_reference": reference,
+                    "p_failure_status": "failed",
+                    "p_failure_note": str(response.get("failure_message") or response.get("failure_code") or "Payout refusé.")[:1000],
+                })
+                return {
+                    "request": failed, "available_balance": prepared.get("available_balance", 0) + quote["total_debit_amount"],
+                    "provider": "monerails", "automatic": True, "status": "failed",
+                }
+            if provider_status == "succeeded":
+                completed = self._object("oria_commerce_ticketing_monerails_payout_complete_v1", {
+                    "p_provider_reference": reference,
+                    "p_provider_transaction_uuid": provider_id,
+                    "p_transferred_amount": quote["amount"],
+                })
+                return {
+                    "request": completed, "available_balance": prepared.get("available_balance"),
+                    "provider": "monerails", "automatic": True, "status": "completed",
+                    "provider_fee_amount": actual_fee,
+                    "total_debit_amount": quote["amount"] + actual_fee,
+                }
+            return {
+                "request": started, "available_balance": prepared.get("available_balance"),
+                "provider": "monerails", "automatic": True, "status": "processing",
+                "provider_fee_amount": actual_fee,
+                "total_debit_amount": quote["amount"] + actual_fee,
+                "provider_status": provider_status,
+            }
+        except MonerailsError as exc:
+            try:
+                if exc.definitive:
+                    failed = self._object("oria_commerce_ticketing_monerails_payout_failed_v1", {
+                        "p_provider_reference": reference,
+                        "p_failure_status": "failed",
+                        "p_failure_note": str(exc)[:1000],
+                    })
+                    return {
+                        "request": failed,
+                        "available_balance": prepared.get("available_balance", 0) + quote["total_debit_amount"],
+                        "provider": "monerails", "automatic": True, "status": "failed",
+                        "detail": str(exc),
+                    }
+                ambiguous = self._object("oria_commerce_ticketing_monerails_payout_ambiguous_v1", {
+                    "p_provider_reference": reference,
+                    "p_admin_note": str(exc)[:1000],
+                })
+                return {
+                    "request": ambiguous, "available_balance": prepared.get("available_balance"),
+                    "provider": "monerails", "automatic": True, "status": "ambiguous",
+                    "detail": "Résultat du transfert incertain. Les fonds restent réservés pendant vérification.",
+                }
+            except CommerceError:
+                return {
+                    "request": request, "available_balance": prepared.get("available_balance"),
+                    "provider": "monerails", "automatic": True, "status": "ambiguous",
+                    "detail": "Résultat du transfert incertain. Les fonds restent réservés pendant vérification.",
+                }
+        except CommerceError as exc:
+            try:
+                self._object("oria_commerce_ticketing_monerails_payout_ambiguous_v1", {
+                    "p_provider_reference": reference, "p_admin_note": str(exc)[:1000],
+                })
+            except CommerceError:
+                pass
+            return {
+                "request": request, "available_balance": prepared.get("available_balance"),
+                "provider": "monerails", "automatic": True, "status": "ambiguous",
+                "detail": "Résultat du transfert incertain. Les fonds restent réservés pendant vérification.",
+            }
+
     def create_ticketing_payout_request(
         self,
         user_id: str,
@@ -1211,7 +1656,13 @@ class OriaCommerceTicketingService:
             raise CommerceError(422, "Le montant du reversement doit être supérieur à zéro.")
         operator = str(payout_operator or "").strip()
         phone = str(payout_phone or "").strip()
-        if os.getenv("TICKETING_PAYMENT_ADAPTER", "manual").strip().lower() == "marzpay":
+        adapter_mode = os.getenv("TICKETING_PAYMENT_ADAPTER", "manual").strip().lower()
+        if adapter_mode == "monerails":
+            return self._create_monerails_payout_request(
+                user_id, business_id, requested_amount, operator, phone,
+                expected_provider_fee_amount, expected_total_debit_amount,
+            )
+        if adapter_mode == "marzpay":
             if operator != "airtel_money":
                 raise CommerceError(422, "MarzPay ne documente actuellement que les retraits Airtel Money au Gabon.")
             return self._create_marzpay_payout_request(
