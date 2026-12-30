@@ -29,6 +29,7 @@ type PayoutRequest = {
   currency: string;
   payout_operator: "airtel_money" | "moov_money";
   payout_phone: string;
+  payout_recipient_name?: string;
   status: "pending_review" | "processing" | "ambiguous" | "completed" | "failed" | "cancelled";
   provider_reference: string | null;
   admin_note: string | null;
@@ -48,7 +49,7 @@ type WalletData = {
   reserved_payout_total: number;
   recent_entries: LedgerEntry[];
   payout_requests: PayoutRequest[];
-  payout_provider?: "marzpay" | "manual";
+  payout_provider?: "marzpay" | "monerails" | "manual";
   payout_automatic?: boolean;
   payout_operators?: Array<"airtel_money" | "moov_money">;
 };
@@ -110,6 +111,7 @@ export default function OrganizerWalletPage() {
   const [amount, setAmount] = useState("");
   const [operator, setOperator] = useState<"airtel_money" | "moov_money">("airtel_money");
   const [phone, setPhone] = useState("");
+  const [payoutRecipientName, setPayoutRecipientName] = useState("");
   const [payoutQuote, setPayoutQuote] = useState<PayoutQuote | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -159,15 +161,15 @@ export default function OrganizerWalletPage() {
 
   const payoutQuoteKey = [amount, operator, phoneForApi(phone)].join("|");
   const visiblePayoutQuote = payoutQuote?.key === payoutQuoteKey ? payoutQuote : null;
-  const allowedPayoutOperators: Array<"airtel_money" | "moov_money"> = (wallet?.payout_operators || ["airtel_money"]).filter((item) => item === "airtel_money");
+  const allowedPayoutOperators: Array<"airtel_money" | "moov_money"> = (wallet?.payout_operators || ["airtel_money", "moov_money"]).filter((item) => item === "airtel_money" || item === "moov_money");
   const payoutAutomatic = Boolean(wallet?.payout_automatic);
-  const payoutBlockedByProvider = wallet?.payout_provider === "marzpay" && !payoutAutomatic;
+  const payoutBlockedByProvider = wallet?.payout_provider !== "manual" && !payoutAutomatic;
 
   async function requestPayout(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
     if (!wallet) return;
-    if (operator !== "airtel_money" || !allowedPayoutOperators.includes("airtel_money")) {
-      setError("Seuls les retraits Airtel Money sont disponibles sur ORIA TICKET.");
+    if (!allowedPayoutOperators.includes(operator)) {
+      setError("Cet opérateur Mobile Money n'est pas disponible pour les retraits.");
       return;
     }
     setSaving(true);
@@ -200,6 +202,7 @@ export default function OrganizerWalletPage() {
             amount: Number(amount),
             payout_operator: operator,
             payout_phone: normalizedPhone,
+            payout_recipient_name: payoutRecipientName.trim() || null,
             expected_provider_fee_amount: visiblePayoutQuote.provider_fee_amount,
             expected_total_debit_amount: visiblePayoutQuote.total_debit_amount
           })
@@ -208,13 +211,14 @@ export default function OrganizerWalletPage() {
       const request = result.payout_request?.request;
       setAmount("");
       setPhone("");
+      setPayoutRecipientName("");
       setPayoutQuote(null);
       if (request?.status === "completed") {
         setNotice("Votre retrait a été confirmé par le prestataire.");
       } else if (request?.status === "failed" || result.payout_request?.status === "failed") {
         setError(result.payout_request?.detail || "Le prestataire a refusé le retrait. Le solde réservé a été libéré.");
       } else if (payoutAutomatic) {
-        setNotice("Votre retrait a été transmis à MarzPay. Le solde reste réservé jusqu'à la confirmation du transfert.");
+        setNotice("Votre retrait a été transmis au prestataire. Le solde reste réservé jusqu'à la confirmation du transfert.");
       } else {
         setNotice("Votre demande de reversement a été enregistrée. Elle est en attente de vérification.");
       }
@@ -326,7 +330,24 @@ export default function OrganizerWalletPage() {
                       placeholder="Ex. 15000"
                     />
                   </label>
-                  <div className="payout-operator"><span>Opérateur de retrait</span><strong><Wallet size={15} /> Airtel Money</strong></div>
+                  <label>Nom complet du titulaire du compte
+                    <input
+                      required minLength={2} maxLength={80}
+                      value={payoutRecipientName}
+                      onChange={(event) => setPayoutRecipientName(event.target.value)}
+                      placeholder="Nom identique au compte Mobile Money"
+                    />
+                  </label>
+                  <label>Opérateur de retrait
+                    <select
+                      value={operator}
+                      onChange={(event) => { setOperator(event.target.value as "airtel_money" | "moov_money"); setPayoutQuote(null); }}
+                    >
+                      {allowedPayoutOperators.map((item) => (
+                        <option key={item} value={item}>{item === "moov_money" ? "Moov Money" : "Airtel Money"}</option>
+                      ))}
+                    </select>
+                  </label>
                   <label>Numéro du compte bénéficiaire
                     <input
                       required inputMode="tel" maxLength={20}
