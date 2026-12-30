@@ -9,8 +9,8 @@ import { API_URL, formatDate, formatMoney, PublicEvent, publicApi } from "@/lib/
 
 type PaymentInstructions = {
   adapter: string;
-  mode: "manual_transfer" | "ussd_push";
-  provider: "airtel_money" | "moov_money";
+  mode: "manual_transfer" | "ussd_push" | "redirect";
+  provider: "airtel_money" | "moov_money" | "safripay";
   status: string;
   recipient_number?: string;
   instructions: string;
@@ -20,6 +20,8 @@ type PaymentInstructions = {
   customer_fee_amount?: number;
   checkout_amount?: number;
   provider_reference?: string;
+  payment_url?: string;
+  provider_order_id?: string;
 };
 
 type OrderData = {
@@ -80,7 +82,7 @@ export default function EventCheckoutPage() {
   const [buyerEmail, setBuyerEmail] = useState("");
   const [payerName, setPayerName] = useState("");
   const [payerPhone, setPayerPhone] = useState("");
-  const [paymentMethod, setPaymentMethod] = useState<"airtel_money">("airtel_money");
+  const [paymentMethod, setPaymentMethod] = useState<"airtel_money" | "moov_money" | "safripay_checkout">("airtel_money");
   const [accessToken, setAccessToken] = useState("");
   const [order, setOrder] = useState<OrderData | null>(null);
   const [paymentInstructions, setPaymentInstructions] = useState<PaymentInstructions | null>(null);
@@ -176,8 +178,17 @@ export default function EventCheckoutPage() {
         }
         const firstAvailable = payload.event.ticket_types?.find((item) => item.available > 0);
         setSelectedType(firstAvailable?.id || payload.event.ticket_types?.[0]?.id || "");
-        const available = ["airtel_money"] as const;
-        if (available.length && !available.includes(paymentMethod)) setPaymentMethod(available[0]);
+        if (payload.event.payment_mode === "hosted_checkout") {
+          setPaymentMethod("safripay_checkout");
+        } else {
+          const available = payload.event.payment_methods?.filter(
+            (method): method is "airtel_money" | "moov_money" =>
+              method === "airtel_money" || method === "moov_money"
+          ) || ["airtel_money"];
+          if (available.length && !available.includes(paymentMethod as "airtel_money" | "moov_money")) {
+            setPaymentMethod(available[0]);
+          }
+        }
 
         const savedToken = typeof window !== "undefined"
           ? window.sessionStorage.getItem("ticket-order:" + slug)
@@ -193,6 +204,7 @@ export default function EventCheckoutPage() {
                 const parsed = JSON.parse(savedPayment) as PaymentInstructions;
                 if (
                   parsed?.mode === "ussd_push" ||
+                  parsed?.mode === "redirect" ||
                   (parsed?.mode === "manual_transfer" && parsed.recipient_number)
                 ) setPaymentInstructions(parsed);
               } catch {
@@ -257,7 +269,8 @@ export default function EventCheckoutPage() {
               ticket_type_id: selectedType,
               quantity,
               payer_phone: phoneForApi(payerPhone),
-              payment_method: paymentMethod
+              payment_method: paymentMethod,
+              payer_phone: phoneForApi(event.payment_mode === "hosted_checkout" ? buyerPhone : payerPhone)
             })
           }
         );
@@ -273,8 +286,8 @@ export default function EventCheckoutPage() {
           buyer_name: buyerName.trim(),
           buyer_phone: phoneForApi(buyerPhone),
           buyer_email: buyerEmail.trim() || null,
-          payer_name: payerName.trim(),
-          payer_phone: phoneForApi(payerPhone),
+          payer_name: event.payment_mode === "hosted_checkout" ? buyerName.trim() : payerName.trim(),
+          payer_phone: phoneForApi(event.payment_mode === "hosted_checkout" ? buyerPhone : payerPhone),
           payment_method: paymentMethod,
           expected_checkout_amount: visibleCheckoutQuote?.checkout_amount,
           expected_checkout_fee_amount: visibleCheckoutQuote?.customer_fee_amount
@@ -286,6 +299,10 @@ export default function EventCheckoutPage() {
       window.sessionStorage.setItem("ticket-order:" + slug, payload.access_token);
       window.sessionStorage.setItem("ticket-payment:" + slug, JSON.stringify(payload.payment));
       await loadOrder(payload.access_token);
+      if (payload.payment.mode === "redirect" && payload.payment.payment_url) {
+        window.location.assign(payload.payment.payment_url);
+        return;
+      }
       setNotice(
         payload.payment.mode === "ussd_push"
           ? "Votre demande de paiement a été envoyée. Validez-la sur votre téléphone Airtel Money."
@@ -419,22 +436,35 @@ export default function EventCheckoutPage() {
 
               <div className="form-section">
                 <label className="field-label" htmlFor="payment-method">Moyen de paiement</label>
-                <div className="payment-method-static"><Wallet size={16} /><span>Airtel Money</span></div>
-                <div className="form-fields payer-fields">
-                  <input required maxLength={160} value={payerName} onChange={(e) => setPayerName(e.target.value)} placeholder="Nom du titulaire du compte payeur" />
-                  <input required inputMode="tel" value={payerPhone} onChange={(e) => { setPayerPhone(e.target.value); setCheckoutQuote(null); }} placeholder="Numéro utilisé pour payer" />
-                </div>
+                {event.payment_mode === "hosted_checkout" ? (
+                  <div className="payment-method-static"><Wallet size={16} /><span>Airtel Money ou Moov Money via SAFRIPAY</span></div>
+                ) : (
+                  <>
+                    <div className="payment-method-static"><Wallet size={16} /><span>Airtel Money</span></div>
+                    <div className="form-fields payer-fields">
+                      <input required maxLength={160} value={payerName} onChange={(e) => setPayerName(e.target.value)} placeholder="Nom du titulaire du compte payeur" />
+                      <input required inputMode="tel" value={payerPhone} onChange={(e) => { setPayerPhone(e.target.value); setCheckoutQuote(null); }} placeholder="Numéro utilisé pour payer" />
+                    </div>
+                  </>
+                )}
               </div>
 
               {visibleCheckoutQuote && (
                 <div className="order-summary">
                   <div><span>Prix des billets</span><strong>{formatMoney(visibleCheckoutQuote.ticket_amount, visibleCheckoutQuote.currency)}</strong></div>
-                  <div><span>{visibleCheckoutQuote.provider === "marzpay" ? "Frais MarzPay · à votre charge" : "Frais d'encaissement"}</span><strong>{formatMoney(visibleCheckoutQuote.customer_fee_amount, visibleCheckoutQuote.currency)}</strong></div>
+                  {visibleCheckoutQuote.customer_fee_amount > 0 && (
+                    <div><span>{visibleCheckoutQuote.provider === "marzpay" ? "Frais MarzPay · à votre charge" : "Frais d'encaissement"}</span><strong>{formatMoney(visibleCheckoutQuote.customer_fee_amount, visibleCheckoutQuote.currency)}</strong></div>
+                  )}
                 </div>
               )}
               {visibleCheckoutQuote?.provider === "marzpay" && (
                 <p className="fee-disclosure">
                   Ces frais d'encaissement sont facturés par MarzPay et restent à votre charge. Le montant exact est calculé selon le tarif applicable à la transaction et vous est présenté avant confirmation.
+                </p>
+              )}
+              {visibleCheckoutQuote?.provider === "safripay" && (
+                <p className="fee-disclosure">
+                  Vous serez redirigé vers SAFRIPAY. Les frais éventuels du prestataire et le montant final seront affichés sur sa page sécurisée avant validation.
                 </p>
               )}
               <p className="fee-disclosure">
@@ -444,7 +474,7 @@ export default function EventCheckoutPage() {
                 <span>{visibleCheckoutQuote ? "Total à payer" : "Sous-total billets"}</span>
                 <strong>{formatMoney(visibleCheckoutQuote?.checkout_amount ?? total, visibleCheckoutQuote?.currency || event.currency)}</strong>
               </div>
-              <button className="button button-dark full-button" type="submit" disabled={saving || !chosenType || !buyerName.trim() || !buyerPhone.trim() || !payerName.trim() || !payerPhone.trim()}>
+              <button className="button button-dark full-button" type="submit" disabled={saving || !chosenType || !buyerName.trim() || !buyerPhone.trim() || (event.payment_mode !== "hosted_checkout" && (!payerName.trim() || !payerPhone.trim()))}>
                 {saving ? <LoaderCircle className="spin" size={18} /> : <Ticket size={18} />}
                 {visibleCheckoutQuote ? "Confirmer et lancer le paiement" : "Voir les frais et continuer"}
               </button>
@@ -470,7 +500,13 @@ export default function EventCheckoutPage() {
               {!isPaid && (
                 <div className="payment-instructions">
                   <div className="instruction-title"><Wallet size={18} /><strong>Instructions de paiement</strong></div>
-                  {paymentInstructions?.mode === "ussd_push" ? (
+                  {paymentInstructions?.mode === "redirect" ? (
+                    <>
+                      <p>Votre commande est enregistrée. Terminez le paiement sur la page sécurisée SAFRIPAY, où vous pourrez choisir Airtel Money ou Moov Money.</p>
+                      {paymentInstructions.payment_url && <a className="button button-dark full-button" href={paymentInstructions.payment_url}>Reprendre le paiement SAFRIPAY</a>}
+                      <p className="instruction-note">Après confirmation par SAFRIPAY, ORIA TICKET validera automatiquement votre commande et vos billets seront disponibles ici.</p>
+                    </>
+                  ) : paymentInstructions?.mode === "ussd_push" ? (
                     <>
                       <p>Une demande de paiement Airtel Money a été envoyée au numéro renseigné. Confirmez-la sur votre téléphone.</p>
                       <strong className="payment-number">{formatMoney(order.order.checkout_amount ?? order.order.total_amount, order.order.currency)}</strong>
