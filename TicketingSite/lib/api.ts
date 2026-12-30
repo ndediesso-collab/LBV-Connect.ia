@@ -30,8 +30,9 @@ export type PublicEvent = EventSummary & {
   airtel_money_number: string | null;
   moov_money_number: string | null;
   payment_instructions: string | null;
-  payment_mode?: "manual_transfer" | "ussd_push";
-  payment_methods?: Array<"airtel_money" | "moov_money">;
+  payment_mode?: "manual_transfer" | "ussd_push" | "hosted_checkout";
+  payment_provider?: "manual_mobile_money" | "marzpay" | "safripay";
+  payment_methods?: Array<"airtel_money" | "moov_money" | "safripay_checkout">;
   ticket_types: TicketType[];
 };
 
