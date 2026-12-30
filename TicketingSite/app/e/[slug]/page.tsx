@@ -268,14 +268,15 @@ export default function EventCheckoutPage() {
             body: JSON.stringify({
               ticket_type_id: selectedType,
               quantity,
-              payer_phone: phoneForApi(payerPhone),
-              payment_method: paymentMethod,
-              payer_phone: phoneForApi(event.payment_mode === "hosted_checkout" ? buyerPhone : payerPhone)
+              payer_phone: phoneForApi(event.payment_mode === "hosted_checkout" ? buyerPhone : payerPhone),
+              payment_method: paymentMethod
             })
           }
         );
         setCheckoutQuote({ ...quote, key: checkoutQuoteKey });
-        setNotice("Voici le détail des frais avant paiement. Vérifiez le total puis confirmez pour recevoir la demande USSD.");
+        setNotice(event.payment_mode === "hosted_checkout"
+          ? "Vérifiez le prix des billets puis confirmez pour ouvrir la page de paiement SAFRIPAY."
+          : "Voici le détail des frais avant paiement. Vérifiez le total puis confirmez pour continuer.");
         return;
       }
       const payload = await publicApi<{ access_token: string; payment: PaymentInstructions }>("/public/commerce/events/" + encodeURIComponent(slug) + "/orders", {
