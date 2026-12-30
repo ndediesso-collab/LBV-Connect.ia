@@ -19,6 +19,7 @@ from uuid import UUID, uuid4
 from app.services.oria_commerce_service import CommerceError
 from app.services.oria_commerce_ticketing_payments import get_ticketing_payment_adapter
 from app.services.marzpay_client import MarzPayClient, MarzPayError
+from app.services.safripay_client import SafriPayClient, SafriPayError
 
 
 PAYMENT_METHODS = {"airtel_money", "moov_money", "cash", "other"}
@@ -261,9 +262,14 @@ class OriaCommerceTicketingService:
             path = None
         event["banner_url"] = self._with_banner_url({"banner_storage_path": path}).get("banner_url")
         payment_mode = os.getenv("TICKETING_PAYMENT_ADAPTER", "manual").strip().lower()
-        if payment_mode == "marzpay":
+        if payment_mode == "safripay_checkout":
+            event["payment_mode"] = "hosted_checkout"
+            event["payment_provider"] = "safripay"
+            event["payment_methods"] = ["safripay_checkout"]
+        elif payment_mode == "marzpay":
             # MarzPay currently documents Airtel Money only for Gabon.
             event["payment_mode"] = "ussd_push"
+            event["payment_provider"] = "marzpay"
             event["payment_methods"] = ["airtel_money"]
         else:
             event["payment_mode"] = "manual_transfer"
@@ -313,6 +319,8 @@ class OriaCommerceTicketingService:
 
     def create_public_order(self, slug: str, fields: Mapping[str, Any]) -> dict[str, Any]:
         mode = os.getenv("TICKETING_PAYMENT_ADAPTER", "manual").strip().lower()
+        if mode == "safripay_checkout":
+            return self.create_public_order_safripay(slug, fields)
         if mode == "marzpay":
             return self.create_public_order_marzpay(slug, fields)
 
@@ -373,7 +381,17 @@ class OriaCommerceTicketingService:
         payer_phone = str(fields.get("payer_phone") or "").strip()
         mode = os.getenv("TICKETING_PAYMENT_ADAPTER", "manual").strip().lower()
 
-        if mode == "marzpay":
+        if mode == "safripay_checkout":
+            if method != "safripay_checkout":
+                raise CommerceError(422, "Choisis le paiement sécurisé SAFRIPAY.")
+            if ticket_amount <= 0:
+                raise CommerceError(422, "SAFRIPAY Checkout ne prend pas en charge les commandes gratuites.")
+            # Le Checkout hébergé présente les frais appliqués par SAFRIPAY et laisse
+            # le client choisir son opérateur. Aucun tarif fixe n'est inventé ici.
+            fee = 0
+            total = ticket_amount
+            provider = "safripay"
+        elif mode == "marzpay":
             if method != "airtel_money":
                 raise CommerceError(422, "MarzPay prend actuellement en charge Airtel Money au Gabon.")
             if not re.fullmatch(r"\+241[0-9]{8}", payer_phone):
@@ -407,6 +425,222 @@ class OriaCommerceTicketingService:
             "provider": provider,
             "payment_method": method,
         }
+
+
+    def create_public_order_safripay(
+        self, slug: str, fields: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Create an internal ticket order and a SAFRIPAY hosted checkout order."""
+        if str(fields.get("payment_method") or "").strip() != "safripay_checkout":
+            raise CommerceError(422, "Choisis le paiement sécurisé SAFRIPAY.")
+
+        buyer_name = str(fields.get("buyer_name") or "").strip()
+        buyer_phone = str(fields.get("buyer_phone") or "").strip()
+        buyer_email = str(fields.get("buyer_email") or "").strip() or None
+        if not 2 <= len(buyer_name) <= 160:
+            raise CommerceError(422, "Saisis ton nom complet.")
+        if not re.fullmatch(r"\+241[0-9]{8}", buyer_phone):
+            raise CommerceError(422, "Saisis un numéro gabonais au format +241XXXXXXXX.")
+
+        event = self.get_public_event(slug)
+        _ensure_event_not_ended(event)
+        ticket_type_id = _uuid(fields.get("ticket_type_id"), "catégorie de billet")
+        ticket_type = next(
+            (item for item in event.get("ticket_types", []) if str(item.get("id")) == ticket_type_id),
+            None,
+        )
+        if not isinstance(ticket_type, dict):
+            raise CommerceError(404, "Catégorie de billet introuvable.")
+        quantity = int(fields.get("quantity", 0))
+        if quantity < 1 or quantity > 8:
+            raise CommerceError(422, "La quantité doit être comprise entre 1 et 8.")
+        ticket_amount = int(ticket_type.get("unit_price") or 0) * quantity
+        if ticket_amount <= 0:
+            raise CommerceError(422, "SAFRIPAY Checkout ne prend pas en charge les commandes gratuites.")
+        if (event.get("currency") or "XAF") != "XAF":
+            raise CommerceError(422, "SAFRIPAY Checkout est configuré ici uniquement en FCFA (XAF).")
+
+        expected_amount = fields.get("expected_checkout_amount")
+        expected_fee = fields.get("expected_checkout_fee_amount")
+        if expected_amount is None or expected_fee is None:
+            raise CommerceError(422, "Confirme d'abord le récapitulatif avant de lancer SAFRIPAY.")
+        try:
+            expected_amount = int(expected_amount)
+            expected_fee = int(expected_fee)
+        except (TypeError, ValueError) as exc:
+            raise CommerceError(422, "Le récapitulatif de paiement est invalide.") from exc
+        if expected_amount != ticket_amount or expected_fee != 0:
+            raise CommerceError(409, "Le prix du billet a changé. Actualise le récapitulatif.")
+
+        provider_reference = str(uuid4())
+        raw_token, token_hash = _token()
+        order = self._object("oria_commerce_public_order_create_safripay_v1", {
+            "p_slug": slug,
+            "p_ticket_type_id": ticket_type_id,
+            "p_quantity": quantity,
+            "p_buyer_name": buyer_name,
+            "p_buyer_phone": buyer_phone,
+            "p_buyer_email": buyer_email,
+            "p_payer_name": buyer_name,
+            "p_payer_phone": buyer_phone,
+            "p_payment_method": "safripay_checkout",
+            "p_access_token_sha256": token_hash,
+            "p_checkout_amount": ticket_amount,
+            "p_checkout_fee_amount": 0,
+        })
+        self._object("oria_commerce_ticketing_safripay_attempt_create_v1", {
+            "p_order_id": _uuid(order.get("id"), "commande"),
+            "p_provider_reference": provider_reference,
+            "p_checkout_amount": ticket_amount,
+        })
+
+        redirect_url = os.getenv("SAFRIPAY_REDIRECT_URL", "").strip()
+        if redirect_url:
+            redirect_url = redirect_url.replace("{slug}", quote(slug, safe=""))
+        payment: dict[str, Any] = {
+            "adapter": "safripay",
+            "mode": "redirect",
+            "provider": "safripay",
+            "status": "processing",
+            "instructions": "Tu vas être redirigé vers la page sécurisée SAFRIPAY pour choisir Airtel Money ou Moov Money et confirmer le paiement.",
+            "automatic_confirmation": True,
+            "issues_tickets": False,
+            "ticket_amount": ticket_amount,
+            "customer_fee_amount": 0,
+            "checkout_amount": ticket_amount,
+            "provider_reference": provider_reference,
+        }
+
+        def mark_ambiguous(note: str) -> None:
+            try:
+                self._object("oria_commerce_ticketing_safripay_attempt_ambiguous_v1", {
+                    "p_provider_reference": provider_reference,
+                    "p_failure_note": note[:1000],
+                })
+            except CommerceError:
+                pass
+            payment["status"] = "ambiguous"
+            payment["instructions"] = (
+                "La réponse de SAFRIPAY est incertaine. Ne relance pas le paiement ; "
+                "la commande reste réservée pendant la vérification."
+            )
+
+        try:
+            response = SafriPayClient().create_checkout_order(
+                amount=ticket_amount,
+                currency="XAF",
+                client_order_id=provider_reference,
+                customer_name=buyer_name,
+                customer_mobile=buyer_phone,
+                note=f"ORIA TICKET - {str(event.get('title') or 'Billet')}"[:50],
+                redirect_url=redirect_url or None,
+            )
+            provider_order_id = str(response["order_id"])
+            self._object("oria_commerce_ticketing_safripay_attempt_started_v1", {
+                "p_provider_reference": provider_reference,
+                "p_provider_order_id": provider_order_id,
+            })
+            payment["payment_url"] = response["payment_url"]
+            payment["provider_order_id"] = provider_order_id
+            payment["provider_status"] = str(response.get("status") or "pending")
+        except SafriPayError as exc:
+            if exc.definitive:
+                try:
+                    self._object("oria_commerce_ticketing_safripay_collection_failed_v1", {
+                        "p_provider_reference": provider_reference,
+                        "p_failure_note": str(exc)[:1000],
+                    })
+                    payment["status"] = "failed"
+                    payment["instructions"] = "SAFRIPAY a refusé la commande. Aucun billet n'a été émis."
+                except CommerceError:
+                    mark_ambiguous(str(exc))
+            else:
+                # A timeout may happen after SAFRIPAY created the hosted order.
+                # Never submit a second order automatically with a new reference.
+                mark_ambiguous(str(exc))
+        except CommerceError as exc:
+            # SAFRIPAY may have created the order before a local persistence failure.
+            mark_ambiguous(str(exc))
+
+        return {"order": order, "access_token": raw_token, "payment": payment}
+
+    def verify_safripay_webhook(self, raw_body: bytes, signature_header: str | None) -> bool:
+        return SafriPayClient().verify_webhook_signature(
+            raw_body=raw_body,
+            signature_header=signature_header,
+        )
+
+    def handle_safripay_webhook(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        """Verify the live SAFRIPAY order state before changing ticket order state."""
+        event_type = str(
+            payload.get("event") or payload.get("type") or payload.get("event_type") or ""
+        ).strip().lower()
+        data = payload.get("data")
+        data = data if isinstance(data, dict) else payload
+        nested = data.get("order")
+        if isinstance(nested, dict):
+            data = {**data, **nested}
+
+        client_order_id = str(data.get("client_order_id") or "").strip()
+        provider_order_id = str(data.get("order_id") or data.get("id") or "").strip()
+        lookup_key = provider_order_id or client_order_id
+        if not lookup_key:
+            raise CommerceError(422, "Webhook SAFRIPAY sans identifiant de commande.")
+
+        try:
+            status_data = SafriPayClient().get_checkout_order(lookup_key)
+        except SafriPayError as exc:
+            raise CommerceError(503, f"Vérification SAFRIPAY impossible : {exc}") from exc
+
+        status = str(status_data.get("status") or "").strip().lower()
+        client_order_id = str(
+            status_data.get("client_order_id") or client_order_id
+        ).strip()
+        provider_order_id = str(
+            status_data.get("order_id") or provider_order_id
+        ).strip()
+
+        if client_order_id:
+            try:
+                provider_reference = str(UUID(client_order_id))
+            except (TypeError, ValueError, AttributeError) as exc:
+                raise CommerceError(422, "Référence interne SAFRIPAY invalide.") from exc
+        elif provider_order_id:
+            reference_result = self._object(
+                "oria_commerce_ticketing_safripay_attempt_reference_v1",
+                {"p_provider_order_id": provider_order_id},
+            )
+            provider_reference = str(reference_result.get("provider_reference") or "")
+            try:
+                provider_reference = str(UUID(provider_reference))
+            except (TypeError, ValueError, AttributeError) as exc:
+                raise CommerceError(422, "Commande SAFRIPAY inconnue.") from exc
+        else:
+            raise CommerceError(422, "La commande SAFRIPAY ne permet pas de retrouver la commande ORIA.")
+
+        if status == "paid" or event_type == "order.paid":
+            # A paid event is only a hint. The authenticated GET above is authoritative.
+            if status != "paid":
+                return {"status": "ignored", "reason": "provider_order_not_paid"}
+            amount = SafriPayClient.amount_to_xaf(status_data.get("amount"))
+            currency = str(status_data.get("currency") or "").upper()
+            result = self._object("oria_commerce_ticketing_safripay_collection_complete_v1", {
+                "p_provider_reference": provider_reference,
+                "p_provider_order_id": provider_order_id,
+                "p_paid_amount": amount,
+                "p_currency": currency,
+            })
+            return result
+
+        if status == "expired" or event_type == "order.expired":
+            if status not in {"expired", "cancelled", "failed"}:
+                return {"status": "ignored", "reason": "provider_order_not_expired"}
+            return self._object("oria_commerce_ticketing_safripay_collection_failed_v1", {
+                "p_provider_reference": provider_reference,
+                "p_failure_note": f"SAFRIPAY order {status or event_type}",
+            })
+
+        return {"status": "ignored", "provider_status": status or event_type}
 
     def create_public_order_marzpay(
         self, slug: str, fields: Mapping[str, Any],
@@ -935,7 +1169,16 @@ class OriaCommerceTicketingService:
 
     def get_public_payment_capabilities(self) -> dict[str, Any]:
         """Expose public payment options without returning any provider credentials."""
-        marzpay = os.getenv("TICKETING_PAYMENT_ADAPTER", "manual").strip().lower() == "marzpay"
+        mode = os.getenv("TICKETING_PAYMENT_ADAPTER", "manual").strip().lower()
+        if mode == "safripay_checkout":
+            return {
+                "provider": "safripay",
+                "payment_mode": "hosted_checkout",
+                "payment_methods": ["safripay_checkout"],
+                "requires_event_destination": False,
+                "payout_operators": [],
+            }
+        marzpay = mode == "marzpay"
         return {
             "provider": "marzpay" if marzpay else "manual_mobile_money",
             "payment_mode": "ussd_push" if marzpay else "manual_transfer",
