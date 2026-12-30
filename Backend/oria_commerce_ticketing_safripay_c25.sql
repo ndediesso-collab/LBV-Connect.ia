@@ -307,7 +307,6 @@ $function$;
 
 create or replace function public.oria_commerce_ticketing_safripay_collection_failed_v1(
     p_provider_reference uuid,
-    p_failed_status text,
     p_failure_note text
 ) returns jsonb
 language plpgsql
@@ -317,12 +316,9 @@ as $function$
 declare
     v_attempt public.oria_commerce_ticketing_payment_attempts%rowtype;
 begin
-    if p_failed_status not in ('failed','cancelled') then
-        raise exception 'Invalid collection failure status' using errcode='22023';
-    end if;
     select * into v_attempt
       from public.oria_commerce_ticketing_payment_attempts a
-     where a.provider_reference=p_provider_reference
+     where a.provider_reference=p_provider_reference and a.provider='safripay'
      for update;
     if not found then raise exception 'SAFRIPAY collection reference not found' using errcode='P0002'; end if;
     if v_attempt.status='completed' then
@@ -330,8 +326,8 @@ begin
     end if;
 
     update public.oria_commerce_ticketing_payment_attempts
-       set status=p_failed_status,
-           failure_note=left(coalesce(nullif(btrim(p_failure_note),''),'SAFRIPAY collection failed'),1000),
+       set status='failed',
+           failure_note=left(coalesce(nullif(btrim(p_failure_note),''),'SAFRIPAY checkout expired'),1000),
            updated_at=now()
      where id=v_attempt.id;
 
@@ -340,10 +336,9 @@ begin
      where id=v_attempt.order_id
        and payment_status in ('pending_payment','payment_submitted');
 
-    return jsonb_build_object('status',p_failed_status,'order_id',v_attempt.order_id);
+    return jsonb_build_object('status','failed','order_id',v_attempt.order_id);
 end;
 $function$;
-
 
 create or replace function public.oria_commerce_ticketing_safripay_attempt_reference_v1(
     p_provider_order_id text
@@ -452,7 +447,7 @@ revoke all on function public.oria_commerce_public_order_create_safripay_v1(text
 revoke all on function public.oria_commerce_ticketing_safripay_attempt_create_v1(uuid,uuid,bigint,bigint) from public,anon,authenticated;
 revoke all on function public.oria_commerce_ticketing_safripay_attempt_started_v1(uuid,text) from public,anon,authenticated;
 revoke all on function public.oria_commerce_ticketing_safripay_attempt_ambiguous_v1(uuid,text) from public,anon,authenticated;
-revoke all on function public.oria_commerce_ticketing_safripay_collection_failed_v1(uuid,text,text) from public,anon,authenticated;
+revoke all on function public.oria_commerce_ticketing_safripay_collection_failed_v1(uuid,text) from public,anon,authenticated;
 revoke all on function public.oria_commerce_ticketing_safripay_attempt_reference_v1(text) from public,anon,authenticated;
 revoke all on function public.oria_commerce_ticketing_safripay_collection_complete_v1(uuid,text,bigint,text) from public,anon,authenticated;
 
@@ -460,7 +455,7 @@ grant execute on function public.oria_commerce_public_order_create_safripay_v1(t
 grant execute on function public.oria_commerce_ticketing_safripay_attempt_create_v1(uuid,uuid,bigint,bigint) to service_role;
 grant execute on function public.oria_commerce_ticketing_safripay_attempt_started_v1(uuid,text) to service_role;
 grant execute on function public.oria_commerce_ticketing_safripay_attempt_ambiguous_v1(uuid,text) to service_role;
-grant execute on function public.oria_commerce_ticketing_safripay_collection_failed_v1(uuid,text,text) to service_role;
+grant execute on function public.oria_commerce_ticketing_safripay_collection_failed_v1(uuid,text) to service_role;
 grant execute on function public.oria_commerce_ticketing_safripay_attempt_reference_v1(text) to service_role;
 grant execute on function public.oria_commerce_ticketing_safripay_collection_complete_v1(uuid,text,bigint,text) to service_role;
 
